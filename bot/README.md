@@ -15,7 +15,7 @@ Setup, settings, usage and troubleshooting for each one are in its guide:
 
 The reviewer also runs without a chat platform: [docs/guides/cli.md](../docs/guides/cli.md).
 GitHub links, private repositories and the bot account are described under "GitHub links" in
-the [main README](../README.md#github-links).
+the [main README](../docs/github-links.md).
 
 ## How the code is split
 

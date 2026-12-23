@@ -1,0 +1,37 @@
+# Login, usage caps and settings
+
+[← Back to the README](../README.md)
+
+The reviewer uses this PC's Claude Code login (a Claude subscription) unless
+`ANTHROPIC_API_KEY` is set, in which case reviews are billed to that key with no code change.
+
+Each review is capped by `REVIEW_MAX_BUDGET_USD` and `REVIEW_MAX_TURNS`. The dollar figure is
+the SDK's estimate at API prices, not a charge: on a subscription nothing is billed, but
+reviews count against the plan's usage limits. A review that hits a cap is cut short and says
+what it didn't cover.
+
+> [!TIP]
+> In one test, a full review of a LaTeX folder took 52 turns and about 3 dollars
+> API-equivalent. The example values (2 dollars, 40 turns) stop a review of that size early,
+> so raise them for whole-paper reviews of LaTeX source.
+
+> [!NOTE]
+> Anthropic's Agent SDK docs say: "Unless previously approved, Anthropic does not allow third
+> party developers to offer claude.ai login or rate limits for their products, including
+> agents built on the Claude Agent SDK." If you run the bot on a subscription, keep it to a
+> small private group, or switch to an API key.
+
+### Shared settings
+
+These `.env` settings apply to every connector. Each guide lists its connector's own settings.
+
+| Name | What it does | Empty means |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | Bills reviews to this API key. | The Claude Code login on this PC is used. |
+| `REVIEW_MAX_BUDGET_USD` | Cap on one review, as an API-equivalent estimate in dollars. | 2.00 |
+| `REVIEW_MAX_TURNS` | Cap on the number of turns in one review. | 40 |
+| `REVIEW_MAX_TOOL_CALLS` | After this many tool calls the reviewer is told to write the review now. | The turn cap minus 6, and at least 5. |
+| `REVIEW_MODEL` | Model alias passed to the Agent SDK for reviews. | The Claude Code default. |
+| `ACK_STYLE` | `model`: a small model writes the first reply. `template`: fixed text only. Chat connectors only. | `model` |
+| `ACK_MODEL` | The model that writes first replies. | `haiku` |
+| `GITHUB_TOKEN` | The token of the bot account, which GitHub repositories are read as. | The `gh` CLI login on this PC is used, which is the owner's own account. With neither, only public repositories work. |

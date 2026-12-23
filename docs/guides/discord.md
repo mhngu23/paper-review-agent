@@ -64,7 +64,7 @@ All of these go in `.env`. IDs are separated by commas.
 
 Settings shared by every connector (`REVIEW_MAX_BUDGET_USD`, `REVIEW_MAX_TURNS`,
 `REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `ACK_STYLE`, `ACK_MODEL`, `GITHUB_TOKEN`,
-`ANTHROPIC_API_KEY`) are listed in the [README](../../README.md#shared-settings).
+`ANTHROPIC_API_KEY`) are listed in the [README](../settings.md#shared-settings).
 
 ## 4. Run it
 
