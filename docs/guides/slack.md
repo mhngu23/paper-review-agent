@@ -270,9 +270,9 @@ For a private repository the bot needs access as its bot account:
    names the GitHub account to invite.
 3. On GitHub, open the repository's **Settings → Collaborators → Add people** and invite that
    account. Read access is enough.
-4. Say "done" ("invited", "added you" and "try again" work too), or send the link again. Only
-   those words make the bot retry the link. Any other message is answered as usual, and the
-   link stays waiting.
+4. Say "done" ("invited", "added you" and "try again" work too) in the same channel or direct
+   message where you sent the link, or send the link again. Only those words make the bot
+   retry the link. Any other message is answered as usual, and the link stays waiting.
 5. The bot fetches the link again and reviews it as a normal review, with the note from your
    first message.
 
@@ -437,14 +437,14 @@ Don't post an unpublished paper in a channel other people can read.
 | "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID" | Your ID is not in `SLACK_ALLOWED_USER_IDS`. | Send the owner the ID in the reply. The owner adds it and restarts the bot. |
 | The help reply to a channel mention that had a paper attached | Slack may not have sent the file with the mention. | The owner adds the events described under the [app manifest](#step-2-create-the-slack-app). Until then, send the paper in a direct message. |
 | "I couldn't find an earlier paper of yours to review again." after "re-review" in a thread | The thread has no paper from you, or the bot could not read it: the app lacks `channels:history` (or `groups:history` in a private channel). | Send the new version with the word "re-review". The owner adds the scopes and reinstalls the app (see the [app manifest](#step-2-create-the-slack-app)). |
-| "I couldn't download `name` from Slack." | The download with the bot token failed, for example because the `files:read` scope is missing. | Send it again or in a direct message. The owner checks the app's scopes. |
+| "I couldn't download `name` from Slack." | The download with the bot token failed, for example because the `files:read` scope is missing, or the file is not stored on Slack (a Google Drive or other linked file). | Send it again or in a direct message. The owner checks the app's scopes. |
 | "I can review .docx, .pdf, .tex, .zip files; `name` isn't one." | Wrong file type. | Convert it, or zip the LaTeX source. |
 | "`name` is over 20 MB." | File too large. | Send a zip of just the paper, or a repository link. |
 | "Please send one paper per message (zip several files together)." | Two or more acceptable files in one message. | Zip them into one file. |
 | "Review incomplete", with "it reached the per-review usage cap" or "the per-review turn cap" | The review stopped at a cap. The reply includes what was written so far, if anything. | The owner raises `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS` in `.env` and restarts. |
 | "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | The owner renews `GITHUB_TOKEN` or runs `gh auth login`. |
 | "I can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
-| "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, or there was none. | Send the link again. |
+| "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, there was none, or you sent the link in a different channel or direct message. | Send the link again. |
 | "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
 | "You already have a review in progress. I'll do one paper at a time." | Your earlier review has not finished. | Wait for it. |
 | The review arrives as several text messages | The file upload failed, for example because the `files:write` scope is missing. | The owner checks the app's scopes. |

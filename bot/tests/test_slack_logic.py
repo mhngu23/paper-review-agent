@@ -677,3 +677,50 @@ def test_a_front_without_a_thread_reader_asks_for_the_new_version(env):
         world.front.thread = None
         assert await world.get(rereview()) == [slack_logic.REREVIEW_NEEDS_PAPER]
     play(scene)
+
+
+# ---------- found in review: where a waiting link is retried, whose review, where the token goes ----------
+
+def test_done_said_in_another_channel_does_not_bring_a_waiting_link_there(env):
+    async def scene(world):
+        await world.get(dm(text=f"<{LINK}>", ts="1.1"))              # the access request, in a direct message
+        world.github.visible.add("alice/paper")
+        said = await world.get(mention(text=f"<@{BOT}> are you done with the other one?", ts="2.1"))
+        assert said == [slack_logic.NOTHING_WAITING]
+        assert len(world.github.calls) == 1 and world.reviews == [] and "U1" in world.handler.pending
+        await world.get(dm(text="done", ts="1.2"))                   # where the link was sent: retried
+        assert [r["paper"] for r in world.reviews] == ["repo.zip"] and world.uploads[0][:2] == ("D1", "1.2")
+    play(scene)
+
+
+def test_without_its_own_id_the_bot_takes_no_review_from_a_thread(env):
+    async def scene(world):
+        posted_by_no_user = world.review_in_thread("# Not the bot's")
+        del posted_by_no_user["user"]                                # e.g. an integration's bot_message
+        world.threads[("C1", "300.1")] = [said_in_thread(files=[pdf("draft.pdf")]), posted_by_no_user]
+        event = mention(text="please re-review", ts="300.9", thread_ts="300.1", channel_type="im")
+        await world.front.on_event(event, None)
+        assert world.downloads == [] and world.thread_reads == []
+        assert world.posts[-1][2] == slack_logic.REREVIEW_NEEDS_PAPER
+    play(scene)
+
+
+@pytest.mark.parametrize("url, ok", [
+    ("https://files.slack.com/files-pri/T1-F1/download/p.pdf", True),
+    ("https://acme.enterprise.slack.com/files/p.pdf", True),
+    ("https://docs.google.com/document/d/abc", False),              # a linked file: url_private is elsewhere
+    ("https://files.slack.com.evil.example/p.pdf", False),
+    ("https://evilslack.com/p.pdf", False),
+    ("https://files.slack.com@evil.example/p.pdf", False),
+    ("http://files.slack.com/p.pdf", False),
+    ("https://[bad", False),
+    ("", False), (None, False),
+])
+def test_the_bot_token_is_sent_only_to_slacks_own_hosts(url, ok):
+    assert slack_logic.is_slack_file_url(url) is ok
+
+
+def test_the_adapter_downloads_nothing_from_a_host_that_is_not_slack(capsys):
+    import slack_bot
+    assert asyncio.run(slack_bot.download("https://example.invalid/p.pdf", "xoxb-secret")) is None
+    assert "xoxb-secret" not in "".join(capsys.readouterr())

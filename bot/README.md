@@ -10,7 +10,7 @@ Setup, settings, usage and troubleshooting for each one are in its guide:
 | File | Platform | Guide | Status |
 |---|---|---|---|
 | `discord_bot.py` | Discord | [docs/guides/discord.md](../docs/guides/discord.md) | Verified live in a server channel |
-| `slack_bot.py` | Slack (Socket Mode) | [docs/guides/slack.md](../docs/guides/slack.md) | Unit tests only, not run in a workspace |
+| `slack_bot.py` | Slack (Socket Mode) | [docs/guides/slack.md](../docs/guides/slack.md) | Verified live in a public channel |
 | `teams_bot.py` | Microsoft Teams | [docs/guides/teams.md](../docs/guides/teams.md) | Unit tests only, not run against a tenant |
 
 The reviewer also runs without a chat platform: [docs/guides/cli.md](../docs/guides/cli.md).

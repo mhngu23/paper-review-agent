@@ -214,7 +214,7 @@ bot and `scripts/discord_smoke.py`; the [Slack guide](docs/guides/slack.md) does
 | `bot/chat_logic.py`, `bot/teams_logic.py`, `bot/slack_logic.py` | What the Teams and Slack bots do with a message: the shared decisions, and each platform's settings and wording |
 | `bot/replies.py` | First replies: model-written, with fixed text as the fallback |
 | `skills/` | Default skill set (locked: list and pinned hashes, changes need code-owner approval) and optional local extras; skill files are synced, not committed ([details](skills/README.md)) |
-| `scripts/` | `sync_skills.py`; `discord_smoke.py` sends one message as the test bot |
+| `scripts/` | `sync_skills.py`; `discord_smoke.py` and `slack_smoke.py` send one message as the test bot |
 | `infra/` | Pointers to the guides, and the Teams manifest template ([infra/teams/manifest.json](infra/teams/manifest.json)) |
 
 </details>

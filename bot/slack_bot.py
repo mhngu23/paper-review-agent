@@ -17,7 +17,8 @@ bot/chat_logic.py, which have no Slack import and are what the tests run. Import
 module connects to nothing and needs no token.
 
 Run live in a Slack workspace by a test bot on 2026-12-24 (docs/guides/slack.md says what was
-covered). Reading a thread has unit tests for the decisions only, not for this file.
+covered), including a re-review inside a thread. The unit tests cover the decisions in
+bot/slack_logic.py, not this file.
 """
 
 from __future__ import annotations
@@ -40,9 +41,13 @@ THREAD_PAGES = 5           # so at most the first 1000 messages of a thread are 
 
 
 async def download(url: str, token: str) -> bytes | None:
-    """The file at a Slack url_private address, read with the bot token; None if Slack refuses.
+    """The file at a Slack url_private address, read with the bot token; None if Slack refuses
+    or the address is not on Slack's own hosts (the token is never sent anywhere else).
     Stops after core.MAX_FILE_BYTES + 1 bytes, which is enough for the file to be refused as too big."""
     import aiohttp
+    if not slack_logic.is_slack_file_url(url):
+        print("Slack file download refused: the file is not stored on Slack", file=sys.stderr)
+        return None
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
             async with session.get(url, headers={"Authorization": f"Bearer {token}"}) as response:

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import html
 import re
+import urllib.parse
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,7 +27,7 @@ from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 
 # The shared wording is re-exported so the adapter and the tests only import this module.
 __all__ = ["CONSENT_NOTE", "NO_EARLIER_REVIEW", "NOTHING_WAITING", "Action", "Front", "Handler", "decide",
-           "missing_settings", "note_of", "plain", "to_mrkdwn"]
+           "is_slack_file_url", "missing_settings", "note_of", "plain", "to_mrkdwn"]
 
 HELP = ("Send me a paper in a direct message, or @mention me with it in a channel I've been added to: attach "
         "a .pdf, .docx, .tex, or a .zip of the LaTeX source, or paste a GitHub repo link "
@@ -41,6 +42,7 @@ REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper of yours to review aga
 CANT_DOWNLOAD = "I couldn't download `{name}` from Slack. Please send it again, or send it to me in a direct message."
 SETTINGS = ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
 TEXT_LIMIT = 3500          # characters per message when a review has to be posted as text
+_SLACK_HOSTS = ("slack.com", "slack-files.com", "slack-gov.com")   # where Slack serves url_private
 _LINK = re.compile(r"<((?:https?://|mailto:)[^|>\s]+)(?:\|[^>]*)?>")
 
 DownloadFn = Callable[[str], Awaitable[bytes | None]]            # (url) -> the bytes, None if it failed
@@ -72,6 +74,18 @@ def to_mrkdwn(text: str) -> str:
     """Text written with **bold** as Slack shows it (*bold*). A first reply is partly written by
     a model from the requester's words, so it must not notify a whole channel or a group."""
     return re.sub(r"\*\*(.+?)\*\*", r"*\1*", quiet(text))
+
+
+def is_slack_file_url(url: str | None) -> bool:
+    """True if url is an https address on Slack's own hosts. The bot token is sent only to
+    these: a file kept elsewhere (Google Drive, a remote file added by another app) has a
+    url_private on that other host, which must never receive the token."""
+    try:
+        parts = urllib.parse.urlsplit(url or "")
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return False
+    return parts.scheme == "https" and any(host == d or host.endswith("." + d) for d in _SLACK_HOSTS)
 
 
 def missing_settings(env: Mapping[str, str]) -> list[str]:
@@ -172,8 +186,8 @@ class Front:
         has_paper: the message brings its own paper, so only the earlier review is looked for.
         Empty when there is no thread, it can't be read (e.g. missing_scope) or it has nothing."""
         root, uid, note = event.get("thread_ts"), event["user"], note_of(text, bot_id)
-        if not self.thread or not root or root == event["ts"]:
-            return Earlier()
+        if not self.thread or not bot_id or not root or root == event["ts"]:
+            return Earlier()             # without its own ID the bot can't tell which review is its own
         if not (note and chat_logic.REREVIEW_WORDS.search(note)):
             return Earlier()
         found = Earlier()
@@ -236,7 +250,7 @@ class Front:
         from_thread = bool(found.files or found.failed or found.link)
         await self.handler.handle(uid, text, files or found.files, failed or found.failed, send, deliver,
                                   bot_name=bot_id, previous=found.previous, earlier_link=found.link,
-                                  earlier=from_thread)
+                                  earlier=from_thread, place=channel)
 
     async def _send_review(self, channel: str, thread: str, uid: str, label: str,
                            result: core.ReviewResult) -> None:

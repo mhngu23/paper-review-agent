@@ -9,7 +9,8 @@ mention is taken out of a note. bot/teams_logic.py and bot/slack_logic.py each d
 
 Two things are remembered per requester, in memory only and lost on restart:
 - the repository link that is waiting on an invitation, retried (as a normal review) when
-  the requester says the invitation is done ("done", "invited", "try again": core.DONE_WORDS).
+  the requester says the invitation is done ("done", "invited", "try again": core.DONE_WORDS)
+  in the conversation where they sent the link, when the front end names it (Slack does).
   Any other message without a paper is answered as usual and leaves the link waiting;
 - the text of the bot's last successful review, which a paper sent with the word
   "re-review" is compared against. The paper itself is never kept.
@@ -109,7 +110,8 @@ class Handler:
         self.allowed_users = core.id_set(platform.allowed_env)
         self.owners = core.id_set(platform.owners_env)
         self.greeted: set[str] = set()                # requesters who have seen the consent note
-        self.pending: dict[str, tuple[object, str | None]] = {}   # requester -> (link, note) awaiting an invitation
+        # requester -> (link, note, place) awaiting an invitation; place is where the link was sent
+        self.pending: dict[str, tuple[object, str | None, str | None]] = {}
         self.last_review: dict[str, str] = {}         # requester -> text of the last successful review
 
     def permits(self, uid: str) -> bool:
@@ -123,7 +125,8 @@ class Handler:
 
     async def handle(self, uid: str, text: str | None, files: Sequence, attachments: Sequence[str],
                      send: SendFn, deliver: DeliverFn, *, bot_name: str | None = None,
-                     previous: str | None = None, earlier_link: object = None, earlier: bool = False) -> None:
+                     previous: str | None = None, earlier_link: object = None, earlier: bool = False,
+                     place: str | None = None) -> None:
         """files have .filename and .content (bytes); one that was refused before its download has
         .declared_size instead of its bytes. send posts a first reply now; deliver(label, result)
         posts the review later and must work after this call has returned.
@@ -131,12 +134,18 @@ class Handler:
         What the front end found in earlier messages, if it can read them: previous is the text
         of an earlier review for this requester, used for a re-review before the remembered one;
         earlier_link is the link of their earlier paper; earlier says the paper (a file or that
-        link) was taken from an earlier message, not sent with this one."""
+        link) was taken from an earlier message, not sent with this one.
+
+        place names the conversation the message is in (a Slack channel ID). A link that is
+        waiting on an invitation is retried only where it was sent, so "done" said in a channel
+        never brings the review of a link from a direct message into that channel."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
         sizes = [(f.filename, getattr(f, "declared_size", None) or len(f.content)) for f in files]
-        action = decide(self.platform, text, sizes, attachments=attachments, pending=uid in self.pending,
+        waiting = self.pending.get(uid)
+        action = decide(self.platform, text, sizes, attachments=attachments,
+                        pending=waiting is not None and waiting[2] == place,
                         remembered=previous is not None or uid in self.last_review, bot_name=bot_name,
                         earlier_link=earlier_link)
         said = action.note
@@ -146,7 +155,7 @@ class Handler:
 
         note, link = action.note, action.link
         if action.kind == "retry":                    # a normal review of the link asked about earlier
-            link, note = self.pending[uid]
+            link, note = waiting[0], waiting[1]
         # A paper sent now replaces a link that was waiting. A paper looked up from earlier
         # messages leaves it waiting, unless it is that very link.
         if not earlier or (uid in self.pending and self.pending[uid][0] == link):
@@ -168,7 +177,7 @@ class Handler:
             except core.SourceError as e:
                 core._rmtree(inbox)
                 if isinstance(e, core.AccessNeeded):
-                    self.pending[uid] = (link, note)
+                    self.pending[uid] = (link, note, place)
                 await send(await replies.natural(str(e), said))
                 return
             except Exception:                         # anything unexpected: still keep no copy
