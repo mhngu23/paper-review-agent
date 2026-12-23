@@ -4,9 +4,11 @@
 mention format. `Front` turns one Slack event (a dict) into a call to `Handler`: it drops
 events that are not for the bot, handles a message once even when Slack sends it as both
 `app_mention` and `message`, refuses strangers before any download, downloads the one paper,
-and posts first replies and the review in a thread on the requester's message. When
-"re-review" is said inside a thread, it reads that thread for the requester's earlier paper
-and the bot's earlier review of it.
+and posts first replies and the result in a thread on the requester's message. When
+"re-review" is said inside a thread, it reads that thread for the most recent paper an
+allowlisted member sent there and the bot's most recent complete review in it, so co-authors
+in a thread can ask about each other's paper. Another task named in a thread without a paper
+("summarize this") uses the thread's paper the same way.
 bot/slack_bot.py is the thin adapter that connects to Slack and gives `Front` four
 callables: download a file, post a message, upload a file, read a thread.
 """
@@ -31,12 +33,13 @@ __all__ = ["CONSENT_NOTE", "NO_EARLIER_REVIEW", "NOTHING_WAITING", "Action", "Fr
 
 HELP = ("Send me a paper in a direct message, or @mention me with it in a channel I've been added to: attach "
         "a .pdf, .docx, .tex, or a .zip of the LaTeX source, or paste a GitHub repo link "
-        "(e.g. https://github.com/user/repo/tree/main/paper). Anything else you write goes to the reviewer "
-        "as a note. To have a new version compared with my last review, send it with the word "
-        "\"re-review\"; to have the same paper reviewed again, say \"re-review\" in the thread where you "
-        f"sent it. {CONSENT_NOTE}")
+        "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "
+        "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
+        "Anything else you write goes to the reviewer as a note. To have a new version compared with my last "
+        "review, send it with the word \"re-review\"; to have the paper of a thread reviewed again, say "
+        f"\"re-review\" in that thread. {CONSENT_NOTE}")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID: `{id}`"
-REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper of yours to review again. Send the new version (the "
+REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper in this thread to review again. Send the new version (the "
                         "file or the repository link) in the same message as the word \"re-review\", and I'll "
                         "compare it with my last review.")
 CANT_DOWNLOAD = "I couldn't download `{name}` from Slack. Please send it again, or send it to me in a direct message."
@@ -124,16 +127,21 @@ class File:
 
 @dataclass
 class Earlier:
-    """What a thread holds for a requester who says "re-review" in it. Empty if nothing was found."""
-    files: list[File] = field(default_factory=list)     # the files of their latest message with a paper
+    """What a thread holds for a requester who asks about its paper. Empty if nothing was found."""
+    files: list[File] = field(default_factory=list)     # the files of the latest message with a paper
     failed: list[str] = field(default_factory=list)     # the paper's name, if its download failed
     link: object = None                                 # or the GitHub link of that message
-    previous: str | None = None                         # the bot's latest review addressed to them
+    previous: str | None = None                         # the bot's latest complete review in the thread
 
 
-def _review_head(uid: str, ok: bool = True) -> str:
-    """How the message that carries a review starts; also how an earlier review is recognised."""
-    return f"<@{uid}> {'Review ready' if ok else 'Review incomplete'}"
+def _head(uid: str, task: str, ok: bool = True) -> str:
+    """How the message that carries a result starts: "<@U1> Summary ready"."""
+    return f"<@{uid}> {core.tasks.status(task, ok)}"
+
+
+# How the bot's message with a complete review starts, whoever it was addressed to. A summary,
+# a check or an incomplete review starts differently and is never taken for an earlier review.
+_REVIEW_READY = re.compile(r"^<@\w+> Review ready\b")
 
 
 def _is_review_file(shared: Mapping) -> bool:
@@ -179,16 +187,30 @@ class Front:
         paper.content, paper.declared_size = content, len(content)   # the real size is what counts
         return files, []
 
+    def _may_share(self, message: Mapping, bot_id: str) -> bool:
+        """True if a thread message is from an allowlisted member, so its paper may be used for
+        whoever asks in that thread. Strangers never count, nor bots other than a listed test bot."""
+        user = message.get("user")
+        if not user or user == bot_id or message.get("subtype") not in (None, "file_share"):
+            return False
+        if message.get("bot_id") and user not in self.test_bots:
+            return False
+        return self.handler.permits(user)
+
     async def _earlier(self, event: Mapping, bot_id: str | None, text: str, has_paper: bool) -> Earlier:
-        """What the thread of event holds for its requester, read only when event is a reply
-        inside a thread that says "re-review". Only the requester's own papers count, and only
-        a review the bot addressed to them, so nobody is handed someone else's paper or review.
+        """What the thread of event holds for a requester who asks about its paper: read only when
+        event is a reply inside a thread that says "re-review", or that names another task and
+        brings no paper. The paper is the most recent one an allowlisted member sent in the
+        thread (co-authors can ask about each other's paper; a stranger's paper is never used).
+        For a re-review, the previous review is the bot's most recent complete review there.
         has_paper: the message brings its own paper, so only the earlier review is looked for.
         Empty when there is no thread, it can't be read (e.g. missing_scope) or it has nothing."""
-        root, uid, note = event.get("thread_ts"), event["user"], note_of(text, bot_id)
+        root, note = event.get("thread_ts"), note_of(text, bot_id)
         if not self.thread or not bot_id or not root or root == event["ts"]:
             return Earlier()             # without its own ID the bot can't tell which review is its own
-        if not (note and chat_logic.REREVIEW_WORDS.search(note)):
+        rereview = bool(note and chat_logic.REREVIEW_WORDS.search(note))
+        other_task = core.tasks.choose(core.without_github_link(note)) != core.tasks.DEFAULT
+        if not rereview and (has_paper or not other_task):
             return Earlier()
         found = Earlier()
         try:
@@ -196,8 +218,8 @@ class Front:
             messages = await self.thread(event["channel"], root)
             before = sorted((m for m in messages if float(m["ts"]) < now), key=lambda m: float(m["ts"]),
                             reverse=True)                        # latest first
-            for m in before:
-                if m.get("user") != bot_id or not (m.get("text") or "").startswith(_review_head(uid)):
+            for m in before if rereview else ():
+                if m.get("user") != bot_id or not _REVIEW_READY.match(m.get("text") or ""):
                     continue
                 review = next((f for f in m.get("files") or [] if _is_review_file(f)), None)
                 if review is None:
@@ -208,7 +230,7 @@ class Front:
                     found.previous = data.decode("utf-8", errors="replace")
                 break
             for m in () if has_paper else before:
-                if m.get("user") != uid:
+                if not self._may_share(m, bot_id):
                     continue
                 shared = m.get("files") or []
                 names = [(f.get("name") or f.get("title") or "file", int(f.get("size") or 0)) for f in shared]
@@ -255,14 +277,14 @@ class Front:
     async def _send_review(self, channel: str, thread: str, uid: str, label: str,
                            result: core.ReviewResult) -> None:
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]
-        head = f"{_review_head(uid, not result.is_error)} for `{quiet(label)}`."
+        head = f"{_head(uid, result.task, not result.is_error)} for `{quiet(label)}`."
         if len(result.text) <= 1800 and result.is_error:
             await self.post(channel, thread, f"{head}\n{result.text}")
             return
         try:
-            await self.upload(channel, thread, f"review-{stem}.md", result.text, head)
+            await self.upload(channel, thread, core.tasks.filename(result.task, stem), result.text, head)
         except Exception as e:                       # e.g. no files:write scope: the review is not lost
-            print(f"Slack file upload failed ({e!r}); posting the review as text")
+            print(f"Slack file upload failed ({e!r}); posting the result as text")
             await self.post(channel, thread, f"{head} I couldn't upload it as a file, so here it is as text.")
             for start in range(0, len(result.text), TEXT_LIMIT):
                 await self.post(channel, thread, result.text[start:start + TEXT_LIMIT])

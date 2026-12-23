@@ -118,11 +118,12 @@ class World:
     """A handler wired to a fake GitHub and a fake reviewer; `reviews` lists what was reviewed."""
 
     def __init__(self):
-        self.github, self.reviews = GitHub(), []
+        self.github, self.reviews, self.tasks = GitHub(), [], []
         self.handler = discord_bot.Handler(core.ReviewQueue(review_fn=self._review), fetch=self.github)
         self.handler.me = BOT
 
-    async def _review(self, paper, *, note=None, previous_review=None):
+    async def _review(self, paper, *, task="review", note=None, previous_review=None):
+        self.tasks.append(task)
         self.reviews.append({"paper": paper.name, "note": note, "previous": previous_review})
         return core.ReviewResult(f"# Review {len(self.reviews)}", 0.1, 3, False, "success")
 
@@ -513,3 +514,66 @@ def test_the_bot_does_not_start_without_a_real_token(monkeypatch, capsys, value)
     monkeypatch.setattr(discord_bot.ReviewBot, "run", lambda self, token: pytest.fail("connected"))
     assert discord_bot.main() == 2
     assert "DISCORD_TOKEN" in capsys.readouterr().err
+
+
+# ---------- tasks ----------
+
+@pytest.mark.parametrize("text, task, filename, status", [
+    ("summarize this", "summarize", "summary-p.md", "Summary ready"),
+    ("proofread", "writing", "writing-p.md", "Writing check ready"),
+    ("reference check", "references", "references-p.md", "Reference check ready"),
+    ("focus on the summary of results", "review", "review-p.md", "Review ready"),
+])
+def test_the_note_selects_the_task_and_the_result_is_named_after_it(env, text, task, filename, status):
+    async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, text, attachments=[Attachment("p.pdf")]))
+        assert world.tasks == [task]
+        assert core.tasks.get(task).noun in msg.said[0]
+        assert msg.replies[-1].attachments[0].filename == filename
+        assert msg.said[-1] == f"{ALICE.mention} {status} for `p.pdf`."
+    play(scene)
+
+
+def test_summarize_with_nothing_attached_finds_the_latest_paper_and_is_not_a_re_review(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(ch.post(ALICE, "summarize it"))
+        assert world.tasks == ["review", "summarize"]
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("p.pdf", None), ("p.pdf", None)]
+    play(scene)
+
+
+def test_the_bots_summary_is_never_taken_for_an_earlier_review(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, "tl;dr", attachments=[Attachment("p.pdf")]))
+        summary = first.replies[-1]
+        assert not world.handler._is_review(summary)
+        await world.send(ch.post(ALICE, "re-review"))
+        assert world.tasks == ["summarize", "review"] and world.reviews[1]["previous"] is None
+        # Replying to the summary still finds the paper it was about, with nothing to compare against.
+        await world.send(ch.post(ALICE, "review this", reply_to=summary))
+        assert [(r["paper"], r["previous"]) for r in world.reviews][2] == ("p.pdf", "# Review 2")
+    play(scene)
+
+
+def test_replying_to_a_review_with_a_task_runs_that_task_without_the_review(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(ch.post(ALICE, "check the references", reply_to=first.replies[-1]))
+        assert world.tasks == ["review", "references"]
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("p.pdf", None), ("p.pdf", None)]
+    play(scene)
+
+
+def test_a_link_that_waited_on_an_invitation_keeps_its_task(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, f"{LINK} check the writing"))
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, "done"))
+        assert world.tasks == ["writing"]
+    play(scene)
+
+
+def test_help_names_the_tasks():
+    for word in ("summarize", "check the writing", "check the references"):
+        assert word in discord_bot.HELP

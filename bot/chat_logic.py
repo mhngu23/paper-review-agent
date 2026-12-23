@@ -13,10 +13,14 @@ Two things are remembered per requester, in memory only and lost on restart:
   in the conversation where they sent the link, when the front end names it (Slack does).
   Any other message without a paper is answered as usual and leaves the link waiting;
 - the text of the bot's last successful review, which a paper sent with the word
-  "re-review" is compared against. The paper itself is never kept.
+  "re-review" is compared against. Only a review is remembered, never a summary or a check.
+  The paper itself is never kept.
+
+The requester's note also selects the task (core.tasks.choose): a review unless it asks for a
+summary, a writing check or a reference check.
 
 A front end that is able to read earlier messages (Slack, inside a thread) may hand `Handler`
-what it found there: an earlier paper to review again and the earlier review to compare with.
+what it found there: an earlier paper to work on again and the earlier review to compare with.
 """
 
 from __future__ import annotations
@@ -67,6 +71,7 @@ class Action:
     text: str | None = None      # say: the fixed message
     rereview: bool = False       # compare against the remembered review
     no_previous: bool = False    # a re-review was asked for, but nothing is remembered
+    task: str = core.tasks.DEFAULT   # review, fetch: what to do with the paper
 
 
 def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]], *,
@@ -74,11 +79,13 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
            bot_name: str | None = None, earlier_link: object = None) -> Action:
     """files: (name, size) of each file. attachments: the names of files the bot could not
     download. pending: a link is waiting on an invitation. remembered: the bot holds an earlier
-    review for this requester. earlier_link: the GitHub link of the requester's earlier paper,
-    when the front end found one, used for a "re-review" that has no paper of its own."""
+    review for this requester. earlier_link: the GitHub link of an earlier paper, when the
+    front end found one, used for a "re-review" or another task that has no paper of its own."""
     note = platform.note_of(text, bot_name)
     wants_rereview = bool(note and REREVIEW_WORDS.search(note))
-    compare = {"rereview": wants_rereview and remembered, "no_previous": wants_rereview and not remembered}
+    task = core.tasks.choose(core.without_github_link(note))    # a link's own words select nothing
+    compare = {"rereview": wants_rereview and remembered, "no_previous": wants_rereview and not remembered,
+               "task": task}
     if files:
         ok = [i for i, (name, size) in enumerate(files) if not core.check_file(name, size)]
         if len(ok) > 1:
@@ -93,7 +100,7 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         return Action("say", note, text=core.OVERLEAF_HELP)
     if attachments:       # e.g. a channel file stored in SharePoint
         return Action("say", note, text=platform.cant_download.format(name=attachments[0]))
-    if wants_rereview and earlier_link:
+    if (wants_rereview or task != core.tasks.DEFAULT) and earlier_link:
         return Action("fetch", note, link=earlier_link, **compare)
     if note and DONE_WORDS.search(note):      # "done", "invited", ...: the invitation should be done
         return Action("retry", note) if pending else Action("say", note, text=NOTHING_WAITING)
@@ -133,7 +140,7 @@ class Handler:
 
         What the front end found in earlier messages, if it can read them: previous is the text
         of an earlier review for this requester, used for a re-review before the remembered one;
-        earlier_link is the link of their earlier paper; earlier says the paper (a file or that
+        earlier_link is the link of an earlier paper; earlier says the paper (a file or that
         link) was taken from an earlier message, not sent with this one.
 
         place names the conversation the message is in (a Slack channel ID). A link that is
@@ -153,9 +160,10 @@ class Handler:
             await send(await replies.natural(action.text, said))
             return
 
-        note, link = action.note, action.link
-        if action.kind == "retry":                    # a normal review of the link asked about earlier
+        note, link, task = action.note, action.link, action.task
+        if action.kind == "retry":                    # the link asked about earlier, with the task asked then
             link, note = waiting[0], waiting[1]
+            task = core.tasks.choose(note)
         # A paper sent now replaces a link that was waiting. A paper looked up from earlier
         # messages leaves it waiting, unless it is that very link.
         if not earlier or (uid in self.pending and self.pending[uid][0] == link):
@@ -187,12 +195,14 @@ class Handler:
         previous = (previous or self.last_review.get(uid)) if action.rereview else None
 
         async def reply(result: core.ReviewResult) -> None:
-            if not result.is_error:                   # a failed or partial review never replaces a good one
+            # Only a complete review is remembered: a failed or partial one never replaces a good
+            # one, and a summary or a check is never used as a previous review.
+            if not result.is_error and task == core.tasks.DEFAULT:
                 self.last_review[uid] = result.text
             await deliver(label, result)
 
         try:
-            ahead = self.queue.submit(core.Job(uid, path, reply, note=note, previous_review=previous))
+            ahead = self.queue.submit(core.Job(uid, path, reply, note=note, previous_review=previous, task=task))
         except core.AlreadyQueued:
             await send(await replies.natural("You already have a review in progress. I'll do one paper at a time.",
                                              said))
@@ -200,7 +210,7 @@ class Handler:
         except core.QueueFull:
             await send(await replies.natural("The queue is full right now. Please try again later.", said))
             return
-        first = await replies.ack(label, ahead, followup=previous is not None, note=note)
+        first = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
         if action.no_previous:
             first += f" {NO_EARLIER_REVIEW}"
         if uid not in self.greeted:

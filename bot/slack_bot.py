@@ -7,8 +7,9 @@ tokens from .env: SLACK_BOT_TOKEN (xoxb-..., acts in the workspace) and SLACK_AP
 Triggers: a direct message to the bot, or an @mention in a channel the bot was added to,
 with the paper attached or a GitHub repo link pasted. The bot answers at once in a thread
 on that message, runs the review in the shared queue (bot/core.py), and uploads the review
-to the same thread as review-<name>.md. "re-review" said inside a thread makes it read that
-thread (conversations.replies) for the requester's earlier paper and its own earlier review.
+to the same thread as review-<name>.md (summary-, writing- or references-<name>.md for the
+other tasks). "re-review" said inside a thread makes it read that thread
+(conversations.replies) for the latest paper an allowlisted member sent and its own latest review.
 
 This file is only the adapter: it connects, downloads a shared file with the bot token,
 posts a message, uploads a file and reads a thread. Which events count, what a message means, the first

@@ -158,10 +158,12 @@ class World:
 
     def __init__(self):
         self.github, self.reviews, self.said, self.delivered = GitHub(), [], [], []
+        self.tasks = []
         self.fail_next = False
         self.handler = teams_logic.Handler(core.ReviewQueue(review_fn=self._review), fetch=self.github)
 
-    async def _review(self, paper, *, note=None, previous_review=None):
+    async def _review(self, paper, *, task="review", note=None, previous_review=None):
+        self.tasks.append(task)
         self.reviews.append({"paper": paper.name, "note": note, "previous": previous_review})
         if self.fail_next:
             self.fail_next = False
@@ -509,3 +511,56 @@ def test_no_copy_is_left_when_fetching_a_repository_fails_unexpectedly(env):
             await world.send("alice", LINK)
         assert set(core.WORK_ROOT.glob("inbox-*")) == before
     play(scene)
+
+
+# ---------- tasks ----------
+
+@pytest.mark.parametrize("text, task", [
+    ("summarize this", "summarize"), ("can you give me a summary", "summarize"), ("tl;dr", "summarize"),
+    ("check the references", "references"), ("verify the citations", "references"),
+    ("check the writing", "writing"), ("does it sound AI-written", "writing"),
+    ("focus on the summary of results", "review"), ("review the writing of section 3 too", "review"),
+    ("the references section is unfinished, please review", "review"), ("re-review", "review"), ("", "review"),
+])
+def test_the_note_selects_the_task_of_a_paper(text, task):
+    assert teams_logic.decide(text, [("p.pdf", 10)]).task == task
+    assert teams_logic.decide(f"{text} {LINK}", []).task == task
+
+
+def test_a_task_word_in_a_mention_or_a_link_selects_nothing():
+    assert teams_logic.decide("<at>Bot</at> https://github.com/alice/summarize", [], bot_name="Bot").task == "review"
+
+
+def test_a_summary_is_run_as_one_named_in_the_first_reply_and_delivered_as_one(env):
+    async def scene(world):
+        said = await world.send("alice", "summarize this", [File("p.pdf")])
+        assert world.tasks == ["summarize"] and "summary" in said[0] and "review" not in said[0].split("\n")[0]
+        assert world.delivered[0][1].task == "summarize"
+    play(scene)
+
+
+def test_only_a_review_is_remembered_for_a_re_review(env):
+    async def scene(world):
+        await world.send("alice", "check the references", [File("p.pdf")])
+        assert world.handler.last_review == {}
+        said = await world.send("alice", "re-review", [File("p.pdf")])
+        assert world.reviews[1]["previous"] is None and teams_logic.NO_EARLIER_REVIEW in said[0]
+        await world.send("alice", "proofread", [File("p.pdf")])
+        await world.send("alice", "re-review", [File("p.pdf")])
+        assert world.tasks == ["references", "review", "writing", "review"]
+        assert world.reviews[3]["previous"] == "# Review 2"          # the review, not the writing check after it
+    play(scene)
+
+
+def test_a_link_that_waited_on_an_invitation_keeps_its_task(env):
+    async def scene(world):
+        await world.send("alice", f"{LINK} tl;dr")
+        world.github.visible.add("alice/paper")
+        await world.send("alice", "done")
+        assert world.tasks == ["summarize"]
+    play(scene)
+
+
+def test_help_names_the_tasks():
+    for word in ("summarize", "check the writing", "check the references"):
+        assert word in teams_logic.HELP

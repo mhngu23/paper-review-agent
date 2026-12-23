@@ -73,7 +73,9 @@ async def on_message(context: TurnContext, state: TurnState) -> None:
 
     async def deliver(label: str, result: core.ReviewResult) -> None:
         async def send(ctx: TurnContext) -> None:
-            status = "Review ready" if not result.is_error else f"Review incomplete ({result.subtype})"
+            status = core.tasks.status(result.task, not result.is_error)
+            if result.is_error:
+                status += f" ({result.subtype})"
             mention = f"<at>{requester.name}</at>"
             msg = MessageFactory.text(f"{mention} {status} for `{label}`.\n\n{result.text}")
             msg.entities = [{"type": "mention", "text": mention,

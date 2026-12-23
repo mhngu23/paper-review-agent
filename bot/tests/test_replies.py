@@ -119,3 +119,29 @@ def test_got_your_paper_reply_is_written_from_the_facts(model):
     assert asyncio.run(replies.ack("p.pdf", 2, note="focus on section 3")) == model.answer
     facts = model.calls[0]
     assert "p.pdf" in facts and "2 reviews ahead" in facts and "focus on section 3" in facts
+
+
+# ---------- the first reply names the task ----------
+
+@pytest.mark.parametrize("task, noun", [("review", "review"), ("summarize", "summary"),
+                                        ("writing", "writing check"), ("references", "reference check")])
+def test_every_fixed_got_your_paper_reply_names_the_task(model, monkeypatch, task, noun):
+    monkeypatch.setenv("ACK_STYLE", "template")
+    for _ in range(40):                                   # the wording is picked at random
+        text = asyncio.run(replies.ack("p.pdf", 0, task=task))
+        assert noun in text and "`p.pdf`" in text
+        if task != "review":
+            assert "review" not in text
+
+
+def test_the_model_is_told_the_task_and_its_reply_is_used_when_it_names_it(model):
+    model.answer = "Got p.pdf, I'll have a summary for you in a few minutes."
+    assert asyncio.run(replies.ack("p.pdf", 0, task="summarize")) == model.answer
+    assert "Task: summary" in model.calls[0]
+
+
+def test_a_model_reply_that_does_not_name_the_task_falls_back_to_the_fixed_text(model):
+    model.answer = "Got p.pdf, starting now. Back in a few minutes!"
+    text = asyncio.run(replies.ack("p.pdf", 0, task="references"))
+    assert text != model.answer and "reference check" in text
+    assert asyncio.run(replies.ack("p.pdf", 0)) == model.answer        # a review needs no naming

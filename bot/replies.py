@@ -1,7 +1,8 @@
 """The bot's first reply to a message, written to sound natural rather than canned.
 
 A small, fast model writes it. `ack` covers "got your paper" (from the facts: what was
-received, the queue position, the requester's note, whether it's a re-review). `natural`
+received, which task is starting, the queue position, the requester's note, whether it's a
+re-review). It always names the task, so a requester can tell when the bot picked the wrong one. `natural`
 covers every other first reply (help, access request, a refused file, ...): it rewords a
 fixed message in answer to what the requester wrote, and the result is used only if it
 kept every name, link and command of the fixed message. If the model call fails or takes
@@ -15,26 +16,32 @@ import asyncio
 import os
 import random
 import re
+import sys
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+import tasks  # noqa: E402
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, TextBlock, query
 
 ACK_TIMEOUT_S = 12
 
 _SYSTEM = """\
-You write the first, immediate reply of a research-paper review bot in a chat app.
+You write the first, immediate reply of a research-paper bot in a chat app. The bot does one
+task per paper: a review, a summary, a writing check or a reference check.
 Write 1-2 short, friendly sentences, like a helpful colleague; vary your wording.
-Facts you must convey: you received the paper (name it as given), and either that you're
-starting now or how many reviews are ahead. If it's a re-review, say you'll check what changed
-since the last review. If the requester asked for something (a focus, a section), acknowledge it
-briefly and don't promise more than a review can do. Mention the review takes a few minutes.
+Facts you must convey: you received the paper (name it as given), which task you are starting
+(use the exact words given as Task), and either that you're starting now or how many requests
+are ahead. If it's a re-review, say you'll check what changed since the last review. If the
+requester asked for something (a focus, a section), acknowledge it briefly and don't promise
+more than the task can do. Mention it takes a few minutes.
 No emoji spam (one at most), no markdown headings, no greetings like "Hello!".
 Never comment on the paper's quality: you haven't read it yet. Output only the message."""
 
 _TEMPLATES = [
-    "Got `{label}`, {where}. I'll post the review here in a few minutes.",
-    "Thanks! `{label}` is in, {where}. Give me a few minutes.",
-    "On it: `{label}`, {where}. The review will land here when it's done.",
-    "Received `{label}`. {Where}; it usually takes a few minutes.",
+    "Got `{label}`, {where}. I'll post the {noun} here in a few minutes.",
+    "Thanks! `{label}` is in for a {noun}, {where}. Give me a few minutes.",
+    "On it: a {noun} of `{label}`, {where}. It will land here when it's done.",
+    "Received `{label}` for a {noun}. {Where}; it usually takes a few minutes.",
 ]
 
 
@@ -42,9 +49,11 @@ def _where(ahead: int) -> str:
     return "starting now" if ahead == 0 else f"{ahead} review{'s' if ahead > 1 else ''} ahead of yours"
 
 
-def template_ack(label: str, ahead: int, *, followup: bool = False, note: str | None = None) -> str:
+def template_ack(label: str, ahead: int, *, followup: bool = False, note: str | None = None,
+                 task: str = tasks.DEFAULT) -> str:
     where = _where(ahead)
-    text = random.choice(_TEMPLATES).format(label=label, where=where, Where=where[0].upper() + where[1:])
+    text = random.choice(_TEMPLATES).format(label=label, where=where, Where=where[0].upper() + where[1:],
+                                            noun=tasks.get(task).noun)
     if followup:
         text += " I'll check what changed since the last review."
     if note:
@@ -86,12 +95,16 @@ async def _ask(system: str, prompt: str) -> str:
     return text.strip()
 
 
-async def _model_ack(label: str, ahead: int, followup: bool, note: str | None) -> str:
-    facts = (f"Paper received: {label}\nQueue: {_where(ahead)}\nRe-review: {'yes' if followup else 'no'}\n"
-             f"Requester's note: {note[:500] if note else '(none)'}")
+async def _model_ack(label: str, ahead: int, followup: bool, note: str | None, task: str) -> str:
+    noun = tasks.get(task).noun
+    facts = (f"Paper received: {label}\nTask: {noun}\nQueue: {_where(ahead)}\n"
+             f"Re-review: {'yes' if followup else 'no'}\nRequester's note: {note[:500] if note else '(none)'}")
     text = await _ask(_SYSTEM, facts)
     if not text or len(text) > 600:
         raise ValueError("unusable reply")
+    # A task other than the default must be named, or the requester can't tell what was picked.
+    if task != tasks.DEFAULT and noun.split()[0] not in text.lower():
+        raise ValueError("the reply does not name the task")
     return text
 
 
@@ -120,10 +133,12 @@ async def natural(fixed: str, said: str | None = None) -> str:
         return fixed
 
 
-async def ack(label: str, ahead: int, *, followup: bool = False, note: str | None = None) -> str:
+async def ack(label: str, ahead: int, *, followup: bool = False, note: str | None = None,
+              task: str = tasks.DEFAULT) -> str:
+    """The "got your paper" reply. It names the task that is starting."""
     if _template_mode():
-        return template_ack(label, ahead, followup=followup, note=note)
+        return template_ack(label, ahead, followup=followup, note=note, task=task)
     try:
-        return await asyncio.wait_for(_model_ack(label, ahead, followup, note), ACK_TIMEOUT_S)
+        return await asyncio.wait_for(_model_ack(label, ahead, followup, note, task), ACK_TIMEOUT_S)
     except Exception:
-        return template_ack(label, ahead, followup=followup, note=note)
+        return template_ack(label, ahead, followup=followup, note=note, task=task)

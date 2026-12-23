@@ -61,6 +61,7 @@ class World:
 
     def __init__(self):
         self.github, self.reviews, self.posts, self.uploads, self.downloads = GitHub(), [], [], [], []
+        self.tasks = []
         self.content = b"%PDF-1.4 test"     # what a download returns; None = it fails
         self.served = {}                    # url -> bytes, for downloads that differ from `content`
         self.threads, self.thread_reads, self.thread_error = {}, [], None
@@ -69,7 +70,8 @@ class World:
         self.front = slack_logic.Front(self.handler, download=self._download, post=self._post, upload=self._upload,
                                        thread=self._thread)
 
-    async def _review(self, paper, *, note=None, previous_review=None):
+    async def _review(self, paper, *, task="review", note=None, previous_review=None):
+        self.tasks.append(task)
         self.reviews.append({"paper": paper.name, "note": note, "previous": previous_review,
                              "bytes": paper.read_bytes()})
         if self.fail_next:
@@ -570,18 +572,170 @@ def test_a_review_that_cannot_be_downloaded_falls_back_to_the_remembered_one(env
     play(scene)
 
 
-def test_nobody_gets_another_requesters_paper_or_review_from_a_thread(env):
+def test_a_co_author_who_says_re_review_in_a_thread_gets_the_threads_paper_and_review(env):
     async def scene(world):
-        world.threads[("C1", "300.1")] = [said_in_thread(user="U2", text=LINK, files=[pdf("theirs.pdf")]),
-                                          world.review_in_thread("# Theirs", user="U2")]
+        world.threads[("C1", "300.1")] = [said_in_thread(user="U2", files=[pdf("theirs.pdf")]),
+                                          world.review_in_thread("# Of theirs", user="U2")]
+        said = await world.get(rereview(user="U1"))
+        assert world.reviews == [{"paper": "theirs.pdf", "note": "re-review", "previous": "# Of theirs",
+                                  "bytes": b"%PDF-1.4 test"}]
+        assert "what changed" in said[0]
+        assert world.uploads[0][2] == "review-theirs.md" and world.uploads[0][4].startswith("<@U1> Review ready")
+    play(scene)
+
+
+def test_re_review_in_a_thread_takes_the_most_recent_paper_of_any_allowlisted_member(env):
+    async def scene(world):
+        world.github.visible.add("alice/paper")
+        world.threads[("C1", "300.1")] = [
+            said_in_thread(user="U1", files=[pdf("v1.pdf")]),
+            world.review_in_thread("# Of v1", user="U1", ts="300.2"),
+            said_in_thread(user="U2", files=[pdf("v2.pdf")], ts="300.4"),
+            world.review_in_thread("# Of v2", user="U2", ts="300.5"),
+        ]
+        await world.get(rereview(user="UOWN"))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("v2.pdf", "# Of v2")]
+    play(scene)
+
+
+def test_a_co_authors_link_in_the_thread_is_fetched_for_whoever_asks_with_their_own_owner_flag(env):
+    async def scene(world):
+        world.github.visible.add("alice/paper")
+        world.threads[("C1", "300.1")] = [said_in_thread(user="UOWN", text=f"<@{BOT}> {LINK}")]
+        await world.get(rereview(user="U1"))
+        assert world.github.calls == [("alice/paper", False)]       # the asker is not the owner
+        assert [r["paper"] for r in world.reviews] == ["repo.zip"]
+    play(scene)
+
+
+def test_a_strangers_or_another_bots_paper_in_a_thread_is_never_used(env):
+    async def scene(world):
+        env.setenv("SLACK_TEST_BOT_IDS", "UTEST")
+        world.front.test_bots = {"UTEST"}
+        other_bot = {**said_in_thread(user="U2", files=[pdf("from-a-bot.pdf")], ts="300.3"), "bot_id": "B9"}
+        unlisted_test_bot = {**said_in_thread(user="UTEST", files=[pdf("test.pdf")], ts="300.4"), "bot_id": "B1"}
+        world.threads[("C1", "300.1")] = [said_in_thread(user="USTRANGER", text=LINK, files=[pdf("theirs.pdf")]),
+                                          said_in_thread(user=BOT, files=[pdf("mine.pdf")], ts="300.2"),
+                                          other_bot, unlisted_test_bot]
         assert await world.get(rereview(user="U1")) == [slack_logic.REREVIEW_NEEDS_PAPER]
         assert world.downloads == [] and world.github.calls == [] and world.reviews == []
-        # With their own new version in that thread, the other requester's review is still not used.
-        await world.get(rereview(user="U1", ts="301.1", files=[pdf("mine.pdf")]))
-        assert world.reviews == [{"paper": "mine.pdf", "note": "re-review", "previous": None,
-                                  "bytes": b"%PDF-1.4 test"}]
-        assert not any("review-p.md" in url for url in world.downloads)
     play(scene)
+
+
+def test_an_allowlisted_test_bots_paper_in_a_thread_counts(env):
+    async def scene(world):
+        env.setenv("SLACK_ALLOWED_USER_IDS", "U1, UTEST")
+        world.handler.allowed_users = {"U1", "UTEST"}
+        world.front.test_bots = {"UTEST"}
+        world.threads[("C1", "300.1")] = [{**said_in_thread(user="UTEST", files=[pdf("test.pdf")]), "bot_id": "B1"}]
+        await world.get(rereview(user="U1"))
+        assert [r["paper"] for r in world.reviews] == ["test.pdf"]
+    play(scene)
+
+
+def test_a_stranger_who_says_re_review_in_a_thread_is_refused_before_the_thread_is_read(env):
+    async def scene(world):
+        world.threads[("C1", "300.1")] = [said_in_thread(user="U1", files=[pdf("draft.pdf")]),
+                                          world.review_in_thread()]
+        said = await world.get(rereview(user="USTRANGER"))
+        assert said == [slack_logic.NOT_ALLOWED.format(id="USTRANGER")]
+        assert world.thread_reads == [] and world.downloads == [] and world.reviews == []
+    play(scene)
+
+
+def test_a_new_version_in_a_co_authors_thread_is_compared_with_the_threads_review(env):
+    async def scene(world):
+        world.threads[("C1", "300.1")] = [said_in_thread(user="U2", files=[pdf("v1.pdf")]),
+                                          world.review_in_thread("# Of v1", user="U2")]
+        await world.get(rereview(user="U1", files=[pdf("v2.pdf")]))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("v2.pdf", "# Of v1")]
+        assert world.downloads.count("https://files.slack.com/dl/v1.pdf") == 0
+    play(scene)
+
+
+# ---------- tasks ----------
+
+@pytest.mark.parametrize("text, task, filename, head", [
+    ("summarize this", "summarize", "summary-p.md", "<@U1> Summary ready for `p.pdf`."),
+    ("check the writing", "writing", "writing-p.md", "<@U1> Writing check ready for `p.pdf`."),
+    ("check the references", "references", "references-p.md", "<@U1> Reference check ready for `p.pdf`."),
+    ("focus on the summary of results", "review", "review-p.md", "<@U1> Review ready for `p.pdf`."),
+    ("", "review", "review-p.md", "<@U1> Review ready for `p.pdf`."),
+])
+def test_the_note_selects_the_task_and_the_result_is_named_after_it(env, text, task, filename, head):
+    async def scene(world):
+        said = await world.get(dm(text=text, files=[pdf()]))
+        assert world.tasks == [task]
+        assert core.tasks.get(task).noun in said[0]              # the first reply names the task
+        assert world.uploads[0][2] == filename and world.uploads[0][4] == head
+    play(scene)
+
+
+def test_a_task_that_stops_at_a_cap_is_reported_under_its_own_name(env):
+    async def scene(world):
+        world.fail_next = True
+        await world.get(dm(text="tl;dr", files=[pdf()]))
+        assert world.posts[-1][2].startswith("<@U1> Summary incomplete for `p.pdf`.")
+    play(scene)
+
+
+def test_a_summary_is_never_remembered_or_found_as_a_previous_review(env):
+    async def scene(world):
+        await world.get(dm(text="summarize", files=[pdf()], ts="1.1"))
+        assert world.handler.last_review == {}
+        said = await world.get(dm(text="re-review", files=[pdf()], ts="2.1"))
+        assert world.reviews[1]["previous"] is None and slack_logic.NO_EARLIER_REVIEW in said[0]
+        # In a thread, the bot's summary upload is not taken for a review either.
+        summary = world.review_in_thread("# Summary: x", name="summary-p.md")
+        summary["text"] = "<@U1> Summary ready for `p.pdf`."
+        world.threads[("C1", "300.1")] = [said_in_thread(files=[pdf("draft.pdf")]), summary]
+        world.handler.last_review.clear()
+        await world.get(rereview())
+        assert [(r["paper"], r["previous"]) for r in world.reviews[2:]] == [("draft.pdf", None)]
+    play(scene)
+
+
+def test_a_task_named_in_a_thread_without_a_paper_uses_the_threads_paper_and_no_previous_review(env):
+    async def scene(world):
+        world.threads[("C1", "300.1")] = [said_in_thread(user="U2", files=[pdf("draft.pdf")]),
+                                          world.review_in_thread("# Of draft", user="U2")]
+        await world.get(mention(user="U1", text=f"<@{BOT}> summarize this", ts="300.9", thread_ts="300.1"))
+        assert world.tasks == ["summarize"]
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("draft.pdf", None)]
+        assert not any("review-p.md" in url for url in world.downloads)      # the review was not even fetched
+        assert world.uploads[0][2] == "summary-draft.md"
+    play(scene)
+
+
+def test_a_plain_message_in_a_thread_does_not_read_the_thread(env):
+    async def scene(world):
+        world.threads[("C1", "300.1")] = [said_in_thread(files=[pdf("draft.pdf")])]
+        said = await world.get(mention(text=f"<@{BOT}> focus on the summary of results", ts="300.9",
+                                       thread_ts="300.1"))
+        assert said == [slack_logic.HELP] and world.thread_reads == [] and world.reviews == []
+    play(scene)
+
+
+def test_a_link_with_a_task_keeps_the_task_through_an_access_request(env):
+    async def scene(world):
+        await world.get(dm(text=f"check the references {LINK}", ts="1.1"))
+        world.github.visible.add("alice/paper")
+        await world.get(dm(text="done", ts="2.1"))
+        assert world.tasks == ["references"] and world.uploads[0][2] == "references-paper.md"
+    play(scene)
+
+
+def test_words_inside_a_repository_link_select_no_task(env):
+    async def scene(world):
+        world.github.visible.add("alice/summarize")
+        await world.get(dm(text="https://github.com/alice/summarize"))
+        assert world.tasks == ["review"]
+    play(scene)
+
+
+def test_help_names_the_tasks():
+    for word in ("summarize", "check the writing", "check the references"):
+        assert word in slack_logic.HELP
 
 
 def test_an_incomplete_review_or_a_file_someone_else_named_like_a_review_is_not_the_earlier_review(env):

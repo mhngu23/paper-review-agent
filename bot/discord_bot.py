@@ -11,6 +11,10 @@ Triggers (DM, or a message that @mentions the bot in an allowed channel):
 - "re-review" / "review it again" with nothing attached: the bot finds your latest paper
   in this chat (and its latest review, if any) and reviews it again.
 Any other text in the message ("focus on the method section") is passed to the reviewer.
+The text also selects the task (core.tasks.choose): a review unless it asks for a summary, a
+writing check or a reference check. "summarize" with nothing attached works like "re-review":
+the bot finds your latest paper in this chat. Only a review is compared with an earlier
+review, and only files named review-*.md are taken for the bot's earlier reviews.
 
 Other bots are ignored, except the test bots listed in DISCORD_TEST_BOT_IDS, which are
 treated like any requester (they still have to be on the allowlist).
@@ -44,7 +48,9 @@ CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have r
                 "I delete my copy when the review is done; you can delete your message too.")
 HELP = ("Send me a paper in a DM, or @mention me with it: attach a .pdf, .docx, .tex, or a .zip "
         "of the LaTeX source, or paste a GitHub repo link "
-        "(e.g. https://github.com/user/repo/tree/main/paper). To review something again, reply to it "
+        "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "
+        "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
+        "To review something again, reply to it "
         f"(or to my review) and mention me, or just say \"re-review\". {CONSENT_NOTE}")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
@@ -223,7 +229,8 @@ class Handler:
             if previous is None:
                 review_msg = await self._latest_review_for(msg)
                 previous = await self._review_text(review_msg) if review_msg else None
-        elif note and REREVIEW_WORDS.search(note):  # "re-review" with nothing attached
+        elif note and (REREVIEW_WORDS.search(note) or core.tasks.choose(note) != core.tasks.DEFAULT):
+            # "re-review" or "summarize" with nothing attached
             source_msg, found = await self._paper_for_request(msg)
             if found is None:
                 await self._say(msg, f"I couldn't find a paper from you in the last {HISTORY_LIMIT} messages "
@@ -268,11 +275,16 @@ class Handler:
         await self._submit(msg, path, label, note=note, previous=previous)
 
     async def _submit(self, msg, path: Path, label: str, *, note: str | None, previous: str | None) -> None:
+        task = core.tasks.choose(note)
+        if task != core.tasks.DEFAULT:
+            previous = None                        # only a review is compared with an earlier review
+
         async def reply(result: core.ReviewResult) -> None:
             await self._send_review(msg, label, result)
 
         try:
-            ahead = self.queue.submit(core.Job(str(msg.author.id), path, reply, note=note, previous_review=previous))
+            ahead = self.queue.submit(core.Job(str(msg.author.id), path, reply, note=note,
+                                               previous_review=previous, task=task))
         except core.AlreadyQueued:
             await self._say(msg, "You already have a review in progress. I'll do one paper at a time.")
             return
@@ -280,7 +292,7 @@ class Handler:
             await self._say(msg, "The queue is full right now. Please try again later.")
             return
         async with msg.channel.typing():
-            text = await replies.ack(label, ahead, followup=previous is not None, note=note)
+            text = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
         if msg.author.id not in self.greeted:
             self.greeted.add(msg.author.id)
             text += f"\n-# {CONSENT_NOTE}"
@@ -288,12 +300,11 @@ class Handler:
 
     async def _send_review(self, msg, label: str, result: core.ReviewResult) -> None:
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]
-        status = "Review ready" if not result.is_error else "Review incomplete"
-        head = f"{msg.author.mention} {status} for `{label}`."
+        head = f"{msg.author.mention} {core.tasks.status(result.task, not result.is_error)} for `{label}`."
         if len(result.text) <= 1800 and result.is_error:
             await msg.reply(f"{head}\n{result.text}")
             return
-        file = discord.File(io.BytesIO(result.text.encode("utf-8")), filename=f"review-{stem}.md")
+        file = discord.File(io.BytesIO(result.text.encode("utf-8")), filename=core.tasks.filename(result.task, stem))
         await msg.reply(head, file=file)
 
 

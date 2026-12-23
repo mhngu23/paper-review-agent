@@ -20,14 +20,17 @@ __all__ = ["CONSENT_NOTE", "NO_EARLIER_REVIEW", "NOTHING_WAITING", "Action", "Ha
 
 HELP = ("Send me a paper in this 1:1 chat, or @mention me with it: attach a .pdf, .docx, .tex, "
         "or a .zip of the LaTeX source, or paste a GitHub repo link "
-        "(e.g. https://github.com/user/repo/tree/main/paper). Anything else you write goes to the reviewer "
-        "as a note. To have a new version compared with my last review, send it with the word "
+        "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "
+        "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
+        "Anything else you write goes to the reviewer as a note. To have a new version compared with my last "
+        "review, send it with the word "
         f"\"re-review\". {CONSENT_NOTE}")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. Ask its owner to add you."
 REREVIEW_NEEDS_PAPER = ("I can't look up earlier papers in Teams. Send the new version (the file or the "
                         "repository link) in the same message as the word \"re-review\", and I'll compare it "
                         "with my last review.")
-CANT_DOWNLOAD = "I couldn't download `{name}`. Channel files need extra permissions; please send it to me in a 1:1 chat."
+CANT_DOWNLOAD = ("I couldn't download `{name}`. Channel files need extra permissions; please send it to me in a "
+                 "1:1 chat.")
 
 
 def note_of(text: str | None, bot_name: str | None = None) -> str | None:
