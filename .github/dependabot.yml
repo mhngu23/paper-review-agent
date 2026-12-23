@@ -1,0 +1,15 @@
+# Monthly pull requests for outdated dependencies and GitHub Actions versions.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /bot
+    schedule:
+      interval: monthly
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: monthly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

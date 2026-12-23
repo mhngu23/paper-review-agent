@@ -17,9 +17,13 @@ Python 3.12 or newer is required.
 ```powershell
 python -m pytest -q backend/tests bot/tests
 python -m pyflakes backend bot scripts
+python scripts/check_docs.py
 ```
 
-Both must pass. CI runs the same two commands on Linux, so avoid Windows-only assumptions in tests.
+All three must pass. CI runs them on every push and pull request: the tests on Linux and
+Windows with Python 3.12 and 3.13, so avoid assumptions that hold on one system only. A pull
+request can't be merged until the "all checks passed" check is green and a code owner has
+approved it.
 
 ## How the code is organized
 

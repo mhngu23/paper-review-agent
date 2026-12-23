@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mhngu23/paper-review-agent/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/mhngu23/paper-review-agent/actions/workflows/tests.yml/badge.svg"></a>
+  <a href="https://github.com/mhngu23/paper-review-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mhngu23/paper-review-agent/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
   <img alt="Built on the Claude Agent SDK" src="https://img.shields.io/badge/built%20on-Claude%20Agent%20SDK-d97757">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-green"></a>

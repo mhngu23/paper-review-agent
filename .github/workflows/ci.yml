@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push to the same branch or pull request cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyflakes
+      - name: Syntax check (every file compiles)
+        run: python -m compileall -q backend bot scripts
+      - name: pyflakes
+        run: python -m pyflakes backend bot scripts
+
+  test:
+    name: test (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            bot/requirements.txt
+      - name: Install dependencies
+        run: pip install -r bot/requirements.txt pytest
+      # Includes a check that skills/defaults.txt and defaults.lock.json agree.
+      - name: Tests
+        run: python -m pytest -q backend/tests bot/tests
+
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Links, anchors and settings named in the docs
+        run: python scripts/check_docs.py
+
+  # One check for branch protection to require, whatever the matrix above grows into.
+  all-checks:
+    name: all checks passed
+    if: always()
+    needs: [lint, test, docs]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every job succeeded
+        run: |
+          echo "lint=${{ needs.lint.result }} test=${{ needs.test.result }} docs=${{ needs.docs.result }}"
+          test "${{ needs.lint.result }}" = "success"
+          test "${{ needs.test.result }}" = "success"
+          test "${{ needs.docs.result }}" = "success"
