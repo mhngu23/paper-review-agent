@@ -162,6 +162,29 @@ Anything else you write in the message is the note, which sets the review's focu
 "focus on the method section". The bot's mention and the GitHub link that is the paper are
 taken out of the note.
 
+### Pick a task
+
+A task is one kind of help with one paper. Say which one in the message that has the paper;
+with none named, the task is a review.
+
+| Task | Say, for example | You get |
+|---|---|---|
+| Review | nothing, or "review this" | Major and minor issues, writing, figures, references and questions, as a message |
+| Summarize | "summarize this", "tl;dr", "can you give me a summary" | About one page for a co-author who has not read the paper: problem, approach, results with their numbers and locations, what the evidence does and does not support, what is left open. No evaluation.  |
+| Writing check | "check the writing", "proofread", "does it sound AI-written" | Passages quoted with their location and a concrete rewrite, plus the abstract and title. No judgement of the science.  |
+| Reference check | "check the references", "verify the citations", "reference check" | A table of the cited works with a status and how each was checked, duplicates and malformed entries, and what could not be checked.  |
+
+The first reply names the task it is starting, so you can tell at once if the bot picked the
+wrong one. Only words that ask for a task select it: "focus on the summary of results" or
+"the references section is unfinished, please review" is a note on a review. A message that
+asks for a review as well, or for two tasks, gets a review, and "re-review" always means a
+review. The rest of your message still goes along as the note.
+
+A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
+DataCite, OpenAlex and arXiv, and never the paper's own text.
+
+These three tasks have unit tests only so far; none has been run against a model.
+
 ### GitHub links
 
 A public repository is downloaded without credentials.

@@ -259,6 +259,29 @@ Anything else you write in the message is the note, which sets the review's focu
 "focus on the method section". The bot's mention and the GitHub link that is the paper are
 taken out of the note.
 
+### Pick a task
+
+A task is one kind of help with one paper. Say which one in the message that has the paper;
+with none named, the task is a review.
+
+| Task | Say, for example | You get |
+|---|---|---|
+| Review | nothing, or "review this" | Major and minor issues, writing, figures, references and questions, as `review-<name>.md` |
+| Summarize | "summarize this", "tl;dr", "can you give me a summary" | About one page for a co-author who has not read the paper: problem, approach, results with their numbers and locations, what the evidence does and does not support, what is left open. No evaluation. File: `summary-<name>.md`. |
+| Writing check | "check the writing", "proofread", "does it sound AI-written" | Passages quoted with their location and a concrete rewrite, plus the abstract and title. No judgement of the science. File: `writing-<name>.md`. |
+| Reference check | "check the references", "verify the citations", "reference check" | A table of the cited works with a status and how each was checked, duplicates and malformed entries, and what could not be checked. File: `references-<name>.md`. |
+
+The first reply names the task it is starting, so you can tell at once if the bot picked the
+wrong one. Only words that ask for a task select it: "focus on the summary of results" or
+"the references section is unfinished, please review" is a note on a review. A message that
+asks for a review as well, or for two tasks, gets a review, and "re-review" always means a
+review. The rest of your message still goes along as the note.
+
+A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
+DataCite, OpenAlex and arXiv, and never the paper's own text.
+
+These three tasks have unit tests only so far; none has been run against a model.
+
 ### GitHub links
 
 A public repository is downloaded without credentials.
@@ -299,20 +322,32 @@ There are two ways to ask. Both need the word "re-review" or "review it again".
 | You do this | Paper reviewed | Compared with |
 |---|---|---|
 | Send the new version (the file or the repository link) with "re-review", anywhere | The paper in that message | The last review the bot finished for you, which it holds in memory |
-| Reply in the thread of an earlier review with "re-review" and nothing attached (in a channel, mention the bot) | Your latest paper in that thread before your reply: the attached file is downloaded again, or the GitHub link is fetched again | The bot's latest review for you in that thread; if there is none, the one it holds in memory |
+| Reply in the thread of an earlier review with "re-review" and nothing attached (in a channel, mention the bot) | The most recent paper in that thread before your reply, sent by anyone on the allowlist: the attached file is downloaded again, or the GitHub link is fetched again | The bot's most recent complete review in that thread; if there is none, the last one it finished for you |
 | Reply in that thread with the new version attached and "re-review" | The paper in that message | The same: the thread's review first, then the one in memory |
 
-The reply and the new review go in the same thread.
+The reply and the new review go in the same thread, addressed to whoever asked.
 
-Inside a thread the bot only uses papers that you sent yourself and a review that it addressed
-to you, so nobody gets another requester's paper or review this way. A GitHub link from the
-thread is fetched like a new one, so it can end in an access request.
+A thread is shared work. Any requester on the allowlist can say "re-review" in it, whoever
+sent the paper: a co-author can ask for another pass on the draft the first author posted.
+The rules that keep this safe:
+
+- The person asking must be on the allowlist. That is checked first, before the thread is read.
+- Only a paper sent by someone on the allowlist is used. A file or link posted in the thread
+  by anyone else, or by another bot, is ignored.
+- Only the bot's own complete review counts as the earlier review: not an incomplete one, not
+  a summary or a check, and not a file someone else named like a review.
+- A GitHub link from the thread is fetched like a new one, so it can end in an access request.
+  Whether a private repository owned by the bot account may be read depends on the person
+  asking, not on who posted the link.
+
+The other tasks work the same way in a thread: "summarize this" with nothing attached, as a
+reply in the thread (with a mention in a channel), uses the thread's most recent paper.
 
 If the bot has no earlier review to compare with, it says so and does a normal review. It
 replies by asking you to send the new version with the word "re-review" when:
 
 - you say "re-review" outside a thread with no paper;
-- the thread has no paper from you;
+- the thread has no paper from anyone on the allowlist;
 - the bot can't read the thread, for example because the app lacks the `channels:history`
   scope (see the [app manifest](#step-2-create-the-slack-app)).
 
@@ -327,7 +362,7 @@ restart, because Slack holds it.
 - Answer someone who is not on the allowlist, apart from the refusal that shows their member
   ID. Their file is not downloaded.
 - React to channel messages that don't mention it. It reads other messages only in the thread
-  where you mention it and ask for a re-review.
+  where you mention it and ask for a re-review, or name another task without a paper.
 - Look up an earlier paper or review anywhere but that thread.
 - Open Overleaf links.
 - Review two papers from one message, or two papers for one requester at the same time.
@@ -370,6 +405,10 @@ event means and what the bot answers, are tested without Slack's SDK.
 
 Not verified live:
 
+- the summarize, writing check and reference check tasks (unit tests only; not run against a
+  model);
+- a re-review asked for in a thread by someone other than the person who sent the paper (unit
+  tests only; the live check above was the same person asking);
 - direct messages (a test bot can't send one) and private channels;
 - `.pdf` and `.docx` through Slack (they have unit tests);
 - posting the review as text when the file upload fails;

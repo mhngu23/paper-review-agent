@@ -55,7 +55,8 @@ python backend/review.py paper.zip -o review.md
 | Argument | Meaning |
 |---|---|
 | `paper` | A `.pdf`, `.docx`, `.tex` or `.zip` file, or a GitHub repository URL. |
-| `-o FILE`, `--output FILE` | Write the review to this file. Without it, the review is printed. |
+| `--task NAME` | What to do with the paper: `review` (the default), `summarize`, `writing` or `references`. |
+| `-o FILE`, `--output FILE` | Write the result to this file. Without it, the result is printed. |
 | `-v`, `--verbose` | Log each tool call to the error stream while the review runs. |
 
 When it ends, it prints one line to the error stream, for example
@@ -84,9 +85,25 @@ On the command line you are the requester and the owner.
 
 A folder can't be passed directly: zip it first.
 
+### Pick a task
+
+A task is one kind of help with one paper. Name it with `--task`; without it, the task is a review.
+
+| Task | Command | You get |
+|---|---|---|
+| Review | `python backend/review.py paper.zip -o review.md` | Major and minor issues, writing, figures, references and questions |
+| Summarize | `python backend/review.py paper.zip --task summarize -o summary.md` | About one page for a co-author who has not read the paper: problem, approach, results with their numbers and locations, what the evidence does and does not support, what is left open. No evaluation. |
+| Writing check | `python backend/review.py paper.zip --task writing -o writing.md` | Passages quoted with their location and a concrete rewrite, plus the abstract and title. No judgement of the science. |
+| Reference check | `python backend/review.py paper.zip --task references -o references.md` | A table of the cited works with a status and how each was checked, duplicates and malformed entries, and what could not be checked. |
+
+A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
+DataCite, OpenAlex and arXiv, and never the paper's own text.
+
+The three tasks other than a review have unit tests only so far; none has been run against a model.
+
 ### Add a note
 
-Not available. The command takes no note, so every review covers the whole paper. Use a chat
+Not available. The command takes no note, so every task covers the whole paper. Use a chat
 connector to set a focus.
 
 ### GitHub links

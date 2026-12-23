@@ -5,7 +5,7 @@ A bot that helps authors with their own research paper drafts, starting with rev
 ## Language
 
 **Requester**:
-An allowlisted person who asks the bot for a review.
+An allowlisted person who asks the bot for a task on a paper.
 _Avoid_: User, sender, author (the author may be someone else)
 
 **Paper**:
@@ -15,6 +15,22 @@ _Avoid_: Document, submission, manuscript
 **Task**:
 One kind of help the agent gives with one paper, such as a review or a summary. A requester picks the task in their message; with none named, the task is a review.
 _Avoid_: Mode, command, feature, skill (a skill is a tool a task uses)
+
+**Summary**:
+The result of the summarize task: about one page that tells a co-author who has not read the paper what it claims and shows, with no evaluation.
+_Avoid_: Abstract, digest, overview
+
+**Writing check**:
+The result of the writing task: quoted passages with a location and a rewrite, with no judgement of the science.
+_Avoid_: Proofread, edit, polish
+
+**Reference check**:
+The result of the references task: for each cited work, whether it exists and matches, and how that was checked.
+_Avoid_: Citation audit, bibliography review
+
+**Own skill**:
+A skill written for this repo and committed under `skills/own/`, as opposed to a default skill, which is someone else's work and only pinned here.
+_Avoid_: Custom skill, built-in skill
 
 **Review**:
 The written assessment of one paper that the bot posts when it has finished reading it.
@@ -29,7 +45,7 @@ The bot's single immediate answer to a requester's message, written to read like
 _Avoid_: Ack, first responder, greeting
 
 **Note**:
-What a requester writes alongside a paper to set the review's focus or scope.
+What a requester writes alongside a paper. It selects the task and sets its focus or scope.
 _Avoid_: Instruction, prompt, comment
 
 **Bot account**:

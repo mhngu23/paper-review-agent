@@ -47,16 +47,17 @@ top is an illustration.</sub>
 
 ## What it can do
 
-Each kind of help is a **task**. Reviewing is available now; the rest are being built on the
-same connectors and safety rules.
+Each kind of help is a **task**. Say which one in your message ("summarize this", "check the
+references"); with none named, it is a review. The rest are being built on the same connectors
+and safety rules.
 
 | Task | What you get | State |
 |---|---|---|
 | **Review** | Major and minor issues, writing, figures, references and questions, each with its location in the paper | ✅ Available |
 | **Re-review** | Which earlier issues the new version fixed | ✅ Available |
-| **Summarize** | A faithful summary with locations | 🔜 Planned |
-| **Writing check** | AI-sounding prose, unclear claims, abstract and title | 🔜 Planned |
-| **Reference check** | Whether each cited work exists and matches | 🔜 Planned |
+| **Summarize** | A faithful one-page summary for a co-author, with numbers and locations and no evaluation | ✅ Available (unit tests; live run pending) |
+| **Writing check** | AI-sounding prose, unclear claims, abstract and title, each with a concrete rewrite | ✅ Available (unit tests; live run pending) |
+| **Reference check** | Whether each cited work exists and matches, with how it was checked | ✅ Available (unit tests; live run pending) |
 | **Reference finder**, **correctness check**, **idea check**, **code check**, **rebuttal** | | 🔜 Planned |
 
 It reads a `.pdf`, a `.docx`, a `.tex` file, a `.zip` of LaTeX source, or a GitHub link, public
@@ -106,6 +107,6 @@ Then pick where your team talks and follow its guide:
 
 ## Licence
 
-[MIT](LICENSE). It covers this repository's own code and documentation. The review skills are
-other people's work, are not in this repository, and keep their own licences
-([details](skills/README.md)).
+[MIT](LICENSE). It covers this repository's own code and documentation, including the one skill
+written for it (`skills/own/`). The other skills are other people's work, are not in this
+repository, and keep their own licences ([details](skills/README.md)).
