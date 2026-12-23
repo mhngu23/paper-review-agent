@@ -27,7 +27,7 @@ PLAYGROUND = not os.environ.get(_SC + "CLIENTID")
 if PLAYGROUND:  # no Azure app registration yet: local, unauthenticated, Agents Playground only
     os.environ[_SC + "ANONYMOUS_ALLOWED"] = "True"
 
-from microsoft_agents.activity import Attachment, load_configuration_from_env  # noqa: E402
+from microsoft_agents.activity import load_configuration_from_env  # noqa: E402
 from microsoft_agents.authentication.msal import MsalConnectionManager  # noqa: E402
 from microsoft_agents.hosting.aiohttp import (CloudAdapter, jwt_authorization_middleware,  # noqa: E402
                                               start_agent_process)

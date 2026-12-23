@@ -126,6 +126,9 @@ def download_github(link: GitHubLink, dest_dir: Path, token: str | None = None, 
         _download(url, raw, token)
     except urllib.error.HTTPError as e:
         if e.code == 404:
+            if repo_exists and link.ref:
+                raise SourceError(f"`{link.owner}/{link.repo}` has no branch `{link.ref}`. "
+                                  "Check the branch name in the link.") from None
             what = f"`{link.label}`" + (" (check the branch name too)" if link.ref else "")
             if token or repo_exists:
                 raise SourceError(f"I couldn't find {what}.") from None
@@ -133,6 +136,7 @@ def download_github(link: GitHubLink, dest_dir: Path, token: str | None = None, 
                               "download the repo as a zip and send that instead.") from None
         raise SourceError(f"GitHub returned an error ({e.code}) for `{link.label}`.") from None
     except urllib.error.URLError as e:
+        raw.unlink(missing_ok=True)
         raise SourceError(f"I couldn't reach GitHub: {e.reason}") from None
     except SourceError:
         raw.unlink(missing_ok=True)
@@ -140,6 +144,7 @@ def download_github(link: GitHubLink, dest_dir: Path, token: str | None = None, 
     try:
         return _repack(raw, link, dest_dir)
     except zipfile.BadZipFile:
+        raw.unlink(missing_ok=True)
         raise SourceError(f"GitHub didn't return a usable archive for `{link.label}`.") from None
 
 

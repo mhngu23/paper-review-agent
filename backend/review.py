@@ -272,7 +272,7 @@ def _stopped_early(subtype: str, last_text: str, budget: float, max_turns: int,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("paper", help="a .pdf/.tex/.zip/.docx file, or a public GitHub repo URL")
+    parser.add_argument("paper", help="a .pdf/.tex/.zip/.docx file, or a GitHub repo URL")
     parser.add_argument("-o", "--output", type=Path, help="write the review here (default: stdout)")
     parser.add_argument("-v", "--verbose", action="store_true", help="log tool calls to stderr")
     args = parser.parse_args()
@@ -283,7 +283,7 @@ def main() -> int:
         WORK_ROOT.mkdir(parents=True, exist_ok=True)
         download_dir = Path(tempfile.mkdtemp(prefix="inbox-", dir=WORK_ROOT))
         try:
-            paper = sources.download_github(link, download_dir)
+            paper = sources.fetch_github(link, download_dir, requester_is_owner=True)
         except sources.SourceError as e:
             _rmtree(download_dir)
             parser.error(str(e))
