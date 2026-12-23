@@ -1,0 +1,6 @@
+-r ../backend/requirements.txt
+# Discord
+discord.py>=2.4
+# Teams (needs a work/school Microsoft 365 tenant)
+microsoft-agents-hosting-aiohttp>=1.11
+microsoft-agents-authentication-msal>=1.11

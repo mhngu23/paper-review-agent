@@ -1,0 +1,11 @@
+# Changes to these files need approval from a code owner (turn on "Require review from
+# Code Owners" in the branch protection rule for main). Replace @mhngu23 with
+# a different owner if the repo moves.
+#
+# The default skill set: which skills every deployment loads, and their pinned versions.
+/skills/defaults.txt          @mhngu23
+/skills/defaults.lock.json    @mhngu23
+# The code that enforces the pins and the tool policy, so the lock can't be bypassed.
+/backend/skillset.py          @mhngu23
+/backend/policy.py            @mhngu23
+/.github/                     @mhngu23

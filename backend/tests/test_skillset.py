@@ -1,0 +1,66 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import skillset as ss  # noqa: E402
+
+
+def _skill(root: Path, name: str, body="# skill\n") -> Path:
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(body, encoding="utf-8", newline="")
+    return d
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    for attr, rel in [("SKILLS", ""), ("DEFAULTS_LIST", "defaults.txt"), ("DEFAULTS_LOCK", "defaults.lock.json"),
+                      ("LOCAL_LIST", "local.txt"), ("DEFAULT_DIR", "default"), ("LOCAL_DIR", "local")]:
+        monkeypatch.setattr(ss, attr, skills / rel if rel else skills)
+    d = _skill(skills / "default", "alpha")
+    (skills / "defaults.txt").write_text("# comment\nalpha\n")
+    (skills / "defaults.lock.json").write_text(json.dumps({"skills": {"alpha": ss.tree_hash(d)}}))
+    return skills
+
+
+def test_hash_ignores_line_endings(tmp_path):
+    a = _skill(tmp_path / "a", "s", "x\r\ny\r\n")
+    b = _skill(tmp_path / "b", "s", "x\ny\n")
+    assert ss.tree_hash(a) == ss.tree_hash(b)
+
+
+def test_defaults_verified(repo):
+    assert ss.verify_defaults() == []
+    assert [p.name for p in ss.skill_dirs()] == ["alpha"]
+
+
+def test_changed_default_blocks_reviews(repo):
+    (repo / "default" / "alpha" / "SKILL.md").write_text("# tampered\n")
+    assert ss.verify_defaults() == ["alpha: differs from the pinned version"]
+    with pytest.raises(ss.SkillsetError):
+        ss.skill_dirs()
+
+
+def test_list_and_lock_must_agree(repo):
+    (repo / "defaults.txt").write_text("alpha\nbeta\n")
+    with pytest.raises(ss.SkillsetError):
+        ss.default_names()
+
+
+def test_local_extras_added_not_replacing(repo):
+    _skill(repo / "local", "extra")
+    (repo / "local.txt").write_text("extra\n")
+    assert [p.name for p in ss.skill_dirs()] == ["alpha", "extra"]
+    (repo / "local.txt").write_text("alpha\n")
+    with pytest.raises(ss.SkillsetError):
+        ss.local_names()
+
+
+def test_real_repo_lock_matches_list():
+    names = ss.read_list(ss.DEFAULTS_LIST)
+    assert sorted(names) == sorted(ss.load_lock())

@@ -1,0 +1,15 @@
+{
+  "note": "Pinned default skills. Changes need code-owner approval; see skills/README.md.",
+  "skills": {
+    "paper-self-review": "258d40c5dfed0620b96767209413d0a9045542fa37e4f13c4cb4224987ec3ebe",
+    "peer-review": "c627b29f4e7e2986eefbcc17000ad01955a973c4ddd05890e1853e24c763ccf8",
+    "scientific-critical-thinking": "81822fc91d61ebf8061cdc42e89cc5e954bdad3397e9ba601672f718612ad53c",
+    "ml-paper-writing": "553dd9d7cb489ec4d0152da26246f267119c5701c65897a065b1a6a1d748c7e2",
+    "unslop-academic-writing": "e1b5c5787e41a278d2165c02ba3794ad43b9042ce60e82c683a8552dde21b4a6",
+    "writing-anti-ai": "68da5d5f3a6e117b968aea99b8512e0563feccc6bbc5d54770e1f0af3147d721",
+    "abstract-and-title": "fb99a3067a49bca1a7da95ccf5060d510e4ddb7e55271dcace16ab54c6983bc8",
+    "publication-chart-skill": "a8228641c3de312c39fce5ebba66a249d410b1d6e04401f57c8a1a1e3b5d279e",
+    "scientific-visualization": "6a4a2adba885faf70fa29f03098ce00a0e389b4cea462e1362adf22549122a0f",
+    "citation-verification": "50837779b1653fe064f03f0fd3717c8a3109837e6b5a058d7915670ca2a1eb19"
+  }
+}

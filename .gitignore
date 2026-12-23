@@ -1,0 +1,29 @@
+# Secrets: never commit
+.env
+*.env
+!.env.example
+
+# Skills are synced from ~/.claude/skills by scripts/sync_skills.py, not committed
+# (several have no license file or no declared license; see skills/README.md)
+skills/*
+!skills/README.md
+!skills/defaults.txt
+!skills/defaults.lock.json
+!skills/local.txt.example
+
+# Papers and review output: unpublished work of other people
+*.pdf
+*.tex
+*.zip
+work/
+reviews/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Local planning notes (contain local paths)
+BRIEF.md

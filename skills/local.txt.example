@@ -1,0 +1,5 @@
+# Extra skills for THIS deployment, on top of the defaults (this file is gitignored).
+# One skill folder name per line, from ~/.claude/skills (or --source). Then run
+# python scripts/sync_skills.py. Defaults cannot be listed or replaced here.
+# bibtex-hygiene
+# statistical-analysis

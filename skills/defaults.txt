@@ -1,0 +1,12 @@
+# DEFAULT skills: loaded by every deployment. Locked: changes need code-owner approval
+# (see skills/README.md). Add your own skills in skills/local.txt instead.
+paper-self-review
+peer-review
+scientific-critical-thinking
+ml-paper-writing
+unslop-academic-writing
+writing-anti-ai
+abstract-and-title
+publication-chart-skill
+scientific-visualization
+citation-verification
