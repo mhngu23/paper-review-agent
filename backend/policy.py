@@ -35,6 +35,8 @@ _SCRIPT_CMD = re.compile(
 def _inside(path_str: str, root: Path) -> bool:
     p = Path(path_str)
     if not p.is_absolute():
+        if re.match(r"^[A-Za-z]:", path_str):   # a Windows drive path, whatever system this runs on
+            return False
         p = root / p
     try:
         p.resolve().relative_to(root.resolve())
