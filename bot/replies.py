@@ -97,7 +97,8 @@ async def _model_ack(label: str, ahead: int, followup: bool, note: str | None) -
 
 def kept_everything(fixed: str, reply: str) -> bool:
     """True if reply still has every `code` item and URL of the fixed message."""
-    return all(item in reply for item in _MUST_KEEP.findall(fixed))
+    items = (item if item.startswith("`") else item.rstrip(".,;:!?'\"*") for item in _MUST_KEEP.findall(fixed))
+    return all(item in reply for item in items)
 
 
 async def _model_natural(fixed: str, said: str | None) -> str:

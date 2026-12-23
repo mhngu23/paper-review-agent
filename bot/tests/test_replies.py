@@ -1,0 +1,121 @@
+"""First replies, with the small-model call replaced by a fake (no model is ever started)."""
+
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import replies  # noqa: E402
+
+HELP = ("Send me a paper as `.pdf`, `.docx`, `.tex` or `.zip`, or paste a GitHub link "
+        "(e.g. https://github.com/user/repo/tree/main/paper). To review something again, say `re-review`.")
+ACCESS = "I can't see `alice/paper`. If it's private, invite `review-bot` as a collaborator, then tell me it's done."
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """Replace replies._ask; set model.answer to a string, an exception, or a coroutine function."""
+    class Model:
+        answer = ""
+        calls = []
+
+    m = Model()
+    m.calls = []
+
+    async def fake_ask(system, prompt):
+        m.calls.append(prompt)
+        if isinstance(m.answer, Exception):
+            raise m.answer
+        if callable(m.answer):
+            return await m.answer()
+        return m.answer
+
+    monkeypatch.setattr(replies, "_ask", fake_ask)
+    monkeypatch.delenv("ACK_STYLE", raising=False)
+    return m
+
+
+def natural(fixed, said=None):
+    return asyncio.run(replies.natural(fixed, said))
+
+
+def test_rewording_that_keeps_every_backticked_item_and_link_is_used(model):
+    model.answer = ("I review papers! Send a `.pdf`, `.docx`, `.tex` or `.zip`, or a GitHub link like "
+                    "https://github.com/user/repo/tree/main/paper and say `re-review` for another pass.")
+    assert natural(HELP, "hi, what can you do?") == model.answer
+    assert "hi, what can you do?" in model.calls[0] and HELP in model.calls[0]
+
+
+def test_rewording_that_drops_a_file_type_falls_back_to_the_fixed_text(model):
+    model.answer = ("Send a `.pdf`, `.docx` or `.zip`, or a link like "
+                    "https://github.com/user/repo/tree/main/paper and say `re-review` for another pass.")
+    assert natural(HELP, "hi") == HELP
+
+
+def test_rewording_that_changes_the_example_link_falls_back(model):
+    model.answer = ("Send a `.pdf`, `.docx`, `.tex` or `.zip`, or a link like "
+                    "https://github.com/you/repo and say `re-review` for another pass.")
+    assert natural(HELP, "hi") == HELP
+
+
+def test_access_request_keeps_the_account_name_exactly(model):
+    model.answer = "No problem! Invite `Review-Bot` to `alice/paper` and tell me when it's done."
+    assert natural(ACCESS, "here's my repo") == ACCESS
+    model.answer = "No problem! Invite `review-bot` to `alice/paper` and tell me when it's done."
+    assert natural(ACCESS, "here's my repo") == model.answer
+
+
+def test_link_that_ends_a_sentence_may_move_inside_one(model):
+    fixed = "I can't open that link. Download the source and send the zip, or see https://example.org/help."
+    model.answer = "That link is closed to me; https://example.org/help explains how to download the source zip."
+    assert natural(fixed, "can you open it?") == model.answer
+
+
+def test_rewording_that_runs_far_too_long_falls_back(model):
+    model.answer = ACCESS + " And another thing." * 60
+    assert natural(ACCESS, "hi") == ACCESS
+
+
+def test_empty_rewording_falls_back(model):
+    model.answer = ""
+    assert natural(ACCESS, "hi") == ACCESS
+
+
+def test_failing_model_call_falls_back(model):
+    model.answer = RuntimeError("no login")
+    assert natural(ACCESS, "hi") == ACCESS
+    assert asyncio.run(replies.ack("p.pdf", 0)).count("`p.pdf`") == 1
+
+
+def test_slow_model_call_falls_back_within_the_timeout(model, monkeypatch):
+    async def slow():
+        await asyncio.sleep(30)
+        return ACCESS
+
+    model.answer = slow
+    monkeypatch.setattr(replies, "ACK_TIMEOUT_S", 0.05)
+    assert natural(ACCESS, "hi") == ACCESS
+    assert "`p.pdf`" in asyncio.run(replies.ack("p.pdf", 2))
+
+
+def test_message_with_no_text_still_gets_a_reworded_reply(model):
+    model.answer = "Invite `review-bot` to `alice/paper`, then tell me it's done."
+    assert natural(ACCESS, None) == model.answer
+
+
+def test_template_style_skips_the_model_call(model, monkeypatch):
+    monkeypatch.setenv("ACK_STYLE", "template")
+    model.answer = "Invite `review-bot` to `alice/paper`."
+    assert natural(ACCESS, "hi") == ACCESS
+    text = asyncio.run(replies.ack("p.pdf", 1, followup=True, note="focus on section 3"))
+    assert "`p.pdf`" in text and "1 review ahead" in text and "what changed" in text and "note" in text
+    assert model.calls == []
+
+
+def test_got_your_paper_reply_is_written_from_the_facts(model):
+    model.answer = "Got p.pdf, two ahead of you. I'll look at section 3 as you asked."
+    assert asyncio.run(replies.ack("p.pdf", 2, note="focus on section 3")) == model.answer
+    facts = model.calls[0]
+    assert "p.pdf" in facts and "2 reviews ahead" in facts and "focus on section 3" in facts
