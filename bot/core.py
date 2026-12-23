@@ -1,6 +1,6 @@
 """Chat-platform-independent part of the bot: who may ask, the review queue, cleanup.
 
-An adapter (discord_bot.py today, Teams later) downloads the attachment into a
+An adapter (discord_bot.py, teams_bot.py, slack_bot.py) downloads the attachment into a
 folder from `new_inbox()`, then calls `ReviewQueue.submit()`. The queue runs one
 review at a time, so a burst of requests doesn't burn through the subscription,
 and deletes the inbox folder once the review is done or fails.

@@ -2,7 +2,7 @@
 
 Reviews research paper drafts with Claude: .pdf, .docx, .tex, a .zip of LaTeX source, or a
 GitHub repo link, public or private (Overleaf: download the source zip). It uses
-a locked default set of Claude Code review skills. The same reviewer runs in three ways:
+a locked default set of Claude Code review skills. The same reviewer runs in four ways:
 
 ![Replay of a real Discord session](docs/demo.gif)
 
@@ -14,11 +14,13 @@ recording. The paper is a synthetic test paper.*
 | **Local CLI** | `python backend/review.py paper.zip -o review.md` | Claude Code logged in on this PC |
 | **Discord bot** | `python bot/discord_bot.py` | Free Discord bot token ([infra/discord.md](infra/discord.md)) |
 | **Teams bot** | `python bot/teams_bot.py` | **A work/school Microsoft 365 tenant with custom app upload (org developer access)**; personal Teams can't host bots ([infra/teams.md](infra/teams.md)) |
+| **Slack bot** | `python bot/slack_bot.py` | A Slack workspace where you can install an app; Socket Mode, so no public URL. Unit-tested only, not yet run in a workspace ([infra/slack.md](infra/slack.md)) |
 
 ```
 Discord ─┐
          ├─► bot/core.py (allowlist, one-at-a-time queue, deletes paper) ─► backend/review.py
-Teams  ──┘                                                                       │
+Teams  ──┤                                                                       │
+Slack  ──┘                                                                       │
 CLI ─────────────────────────────────────────────────────────────────────────────┤
                                      Claude Agent SDK (= local Claude Code) in a temp
                                      workspace: paper + .claude/skills/, deleted afterwards
@@ -68,7 +70,7 @@ the message is the note for the reviewer.
   It never touches any other invitation. Accepting needs a classic token with the `repo`
   scope.
 - **Owner-only rule.** A private repository owned by the bot account is fetched only for the
-  IDs in `DISCORD_OWNER_USER_IDS` / `TEAMS_OWNER_USER_IDS`. Everyone else gets the access
+  IDs in `DISCORD_OWNER_USER_IDS` / `TEAMS_OWNER_USER_IDS` / `SLACK_OWNER_USER_IDS`. Everyone else gets the access
   request, so requesters can't use the bot to read the owner's own repositories. With those
   settings empty, nobody can. The CLI always acts as the owner.
 - **Limit of that rule.** It covers repositories the bot account owns. Private repositories
@@ -92,6 +94,10 @@ Teams has the same features as Discord, with one difference: a re-review on Team
 against the last review the bot holds in memory for that requester, and the new version has
 to be in the message ([infra/teams.md](infra/teams.md)).
 
+Slack behaves like Teams. It answers a direct message or an @mention in a thread on the
+requester's message and uploads the review there as `review-<name>.md`
+([infra/slack.md](infra/slack.md)).
+
 ## What has been tested
 
 Run live on Discord:
@@ -105,7 +111,8 @@ Run live on Discord:
 Not run live:
 
 - accepting a real invitation (covered by unit tests with GitHub replaced by a fake);
-- the Teams front end. It is covered by unit tests only and has not been run against a tenant.
+- the Teams front end. It is covered by unit tests only and has not been run against a tenant;
+- the Slack front end. It is covered by unit tests only and has not been run in a workspace.
 
 The test bot is a second Discord application that plays a requester, so these checks can be
 repeated without typing them. `scripts/discord_smoke.py` logs in as the test bot
@@ -120,11 +127,11 @@ python scripts/discord_smoke.py --channel ID --text "focus on the method" --file
 
 ## Safety rules
 
-- **Consent:** review a paper only with its author's consent. Both bots say so, answer only
+- **Consent:** review a paper only with its author's consent. The bots say so, answer only
   allowlisted users, and work best in DMs or private channels.
 - **No retention:** the bot deletes its copy of the paper when the review ends, including on
   errors, and wipes leftovers at startup. Review sessions run with `--no-session-persistence`,
-  so no Claude transcript of the paper is saved. Copies uploaded to Discord or Teams stay until
+  so no Claude transcript of the paper is saved. Copies uploaded to Discord, Teams or Slack stay until
   the sender deletes the message.
 - **Untrusted input:** a paper may contain prompt injection. `backend/policy.py` is enforced
   through a hook on every tool call:
@@ -140,10 +147,11 @@ python scripts/discord_smoke.py --channel ID --text "focus on the method" --file
 | Path | What |
 |---|---|
 | `backend/review.py`, `backend/policy.py` | Reviewer and tool policy |
-| `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py`, `bot/teams_logic.py` | Shared bot logic, the two adapters, and what the Teams bot does with a message |
+| `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py`, `bot/slack_bot.py` | Shared queue and file checks, and the three adapters |
+| `bot/chat_logic.py`, `bot/teams_logic.py`, `bot/slack_logic.py` | What the Teams and Slack bots do with a message: the shared decisions, and each platform's settings and wording |
 | `skills/` | Default skill set (locked: list + pinned hashes, changes need code-owner approval) and optional local extras; skill files are synced, not committed ([details](skills/README.md)) |
 | `bot/replies.py` | First replies: model-written, with fixed text as the fallback |
 | `scripts/` | `sync_skills.py`; `discord_smoke.py` sends one message as the test bot |
-| `infra/` | Discord and Teams setup checklists, Teams manifest template |
+| `infra/` | Discord, Teams and Slack setup checklists, Teams manifest template, Slack app manifest |
 
 Tests: `python -m pytest backend/tests bot/tests`
