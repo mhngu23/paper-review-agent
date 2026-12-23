@@ -238,33 +238,41 @@ async def run_review(paper: Path, *, note: str | None = None, previous_review: s
                             print(f"  [{block.name}] {str(detail)[:120]}", file=sys.stderr)
                 elif isinstance(msg, ResultMessage):
                     result = msg
-        except ResultError as e:  # hard cap (budget/turns) or API error: keep what we have
+        except ResultError as e:  # hard cap or API error raised instead of reported
             if result is None:
-                reason = {"error_max_budget_usd": f"it reached the usage cap (${budget:g})",
-                          "error_max_turns": f"it reached the turn cap ({max_turns})"}.get(e.subtype, e.subtype)
-                partial = last_text if last_text.lstrip().startswith("#") else ""
-                text = (f"The review stopped early because {reason}, before it was finished. "
-                        "Raise REVIEW_MAX_BUDGET_USD / REVIEW_MAX_TURNS for full reviews.")
-                if partial:
-                    text += "\n\nWhat it had written so far:\n\n" + partial
-                return ReviewResult(text, None, 0, True, e.subtype or "error")
+                return _stopped_early(e.subtype or "error", last_text, budget, max_turns, None, 0)
 
         if result is None:
             return ReviewResult("No result from the agent.", None, 0, True, "no_result")
-        text = result.result if (result.result and not result.is_error) else last_text
         if result.is_error:
-            text = (f"Review stopped early ({result.subtype}).\n\n" + (text or "")).strip()
-        return ReviewResult(text, result.total_cost_usd, result.num_turns, result.is_error, result.subtype)
+            return _stopped_early(result.subtype, last_text, budget, max_turns,
+                                  result.total_cost_usd, result.num_turns)
+        return ReviewResult(result.result or last_text, result.total_cost_usd, result.num_turns, False,
+                            result.subtype)
     finally:
         _rmtree(workspace)
 
 
+def _stopped_early(subtype: str, last_text: str, budget: float, max_turns: int,
+                   cost: float | None, turns: int) -> ReviewResult:
+    """A clear message for a run that hit a cap, plus any review text it had written."""
+    reason = {"error_max_budget_usd": f"it reached the per-review usage cap (${budget:g} API-equivalent)",
+              "error_max_turns": f"it reached the per-review turn cap ({max_turns} turns)"
+              }.get(subtype, f"of an error ({subtype})")
+    text = (f"The review stopped before it was finished because {reason}. "
+            "The bot's owner can raise REVIEW_MAX_BUDGET_USD / REVIEW_MAX_TURNS in .env for full reviews.")
+    if last_text.lstrip().startswith("#"):
+        text += "\n\nWhat it had written so far:\n\n" + last_text
+    return ReviewResult(text, cost, turns, True, subtype)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("paper", help="a .pdf/.tex/.zip/.docx file, or a public GitHub repo URL")
+    parser.add_argument("paper", help="a .pdf/.tex/.zip/.docx file, or a GitHub repo URL")
     parser.add_argument("-o", "--output", type=Path, help="write the review here (default: stdout)")
     parser.add_argument("-v", "--verbose", action="store_true", help="log tool calls to stderr")
     args = parser.parse_args()
+    load_dotenv(REPO / ".env")   # before a link is fetched, so GITHUB_TOKEN in .env is used
 
     link = sources.find_github_link(args.paper)
     download_dir = None
@@ -272,7 +280,7 @@ def main() -> int:
         WORK_ROOT.mkdir(parents=True, exist_ok=True)
         download_dir = Path(tempfile.mkdtemp(prefix="inbox-", dir=WORK_ROOT))
         try:
-            paper = sources.download_github(link, download_dir)
+            paper = sources.fetch_github(link, download_dir, requester_is_owner=True)
         except sources.SourceError as e:
             _rmtree(download_dir)
             parser.error(str(e))

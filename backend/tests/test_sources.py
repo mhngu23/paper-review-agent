@@ -1,6 +1,7 @@
 import sys
-import zipfile
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import sources  # noqa: E402
@@ -48,3 +49,41 @@ def test_bad_docx(tmp_path):
         raise AssertionError
     except sources.SourceError:
         pass
+
+
+@pytest.mark.parametrize("text, label", [
+    ("please review https://github.com/alice/paper, focus on the proofs", "alice/paper"),
+    ("It is at https://github.com/alice/paper.", "alice/paper"),
+    ("see https://github.com/alice/paper/tree/main/draft, thanks", "alice/paper@main/draft"),
+    ("https://github.com/alice/paper.js", "alice/paper.js"),
+])
+def test_a_link_followed_by_punctuation_is_still_found(text, label):
+    assert sources.find_github_link(text).label == label
+
+
+@pytest.mark.parametrize("text, rest", [
+    ("please review https://github.com/alice/paper, focus on the proofs", "please review, focus on the proofs"),
+    ("https://github.com/alice/paper", None),
+    ("<https://github.com/alice/paper>", None),
+    ("https://github.com/alice/paper/tree/main/paper?tab=readme#top check the proofs", "check the proofs"),
+    ("It is at https://github.com/alice/paper.", "It is at."),
+    ("focus on the method", "focus on the method"),
+    (None, None),
+])
+def test_text_without_its_github_link(text, rest):
+    assert sources.without_github_link(text) == rest
+
+
+@pytest.mark.parametrize("text, ref", [
+    ("<https://github.com/u/r/tree/main> focus on methods", "main"),
+    ("see https://github.com/u/r/tree/main.", "main"),
+    ("https://github.com/u/r/tree/main, thanks", "main"),
+    ("(https://github.com/u/r/tree/v1.0)", "v1.0"),
+])
+def test_a_branch_link_does_not_take_the_punctuation_after_it(text, ref):
+    link = sources.find_github_link(text)
+    assert (link.repo, link.ref, link.subdir) == ("r", ref, None)
+
+
+def test_a_branch_link_in_angle_brackets_leaves_a_clean_note():
+    assert sources.without_github_link("<https://github.com/u/r/tree/main> focus on methods") == "focus on methods"

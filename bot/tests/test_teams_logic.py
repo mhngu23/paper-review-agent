@@ -1,0 +1,492 @@
+"""What the Teams front end does with a message, without the Teams SDK.
+
+`decide` is driven with plain values; `Handler` with a fake repository fetch, a fake reviewer
+and callables that collect what the bot said. No tenant, no network, no model.
+"""
+
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import core  # noqa: E402
+import replies  # noqa: E402
+import teams_logic  # noqa: E402
+from teams_logic import decide  # noqa: E402
+
+LINK = "https://github.com/alice/paper"
+PDF = ("p.pdf", 1000)
+
+
+# ---------- decide: what is this message about? ----------
+
+def test_the_note_is_the_text_without_the_bot_mention():
+    action = decide("<at>Paper Review</at> focus on the method section", [PDF])
+    assert (action.kind, action.file, action.note) == ("review", 0, "focus on the method section")
+
+
+def test_a_message_that_is_only_a_mention_has_no_note():
+    assert decide("<at>Paper Review</at>&nbsp;\n", [PDF]).note is None
+    assert decide(None, [PDF]).note is None
+
+
+def test_only_the_bot_mention_is_removed_when_the_bot_name_is_known():
+    action = decide("<at>Paper Review</at> compare with what <at>Bob</at> said", [PDF], bot_name="Paper Review")
+    assert action.note == "compare with what Bob said"
+
+
+def test_a_github_link_is_fetched_with_the_rest_of_the_text_as_the_note():
+    action = decide(f"<at>Bot</at> {LINK} check the proofs", [])
+    assert action.kind == "fetch" and action.link.label == "alice/paper"
+    assert "check the proofs" in action.note
+
+
+def test_an_attached_paper_wins_over_a_link_in_the_text():
+    assert decide(f"code is at {LINK}", [PDF]).kind == "review"
+
+
+def test_more_than_one_paper_is_refused():
+    action = decide("two", [("a.pdf", 10), ("b.pdf", 10)])
+    assert action.kind == "say" and "one paper per message" in action.text
+
+
+def test_the_one_paper_among_other_files_is_reviewed():
+    action = decide("", [("logo.png", 10), PDF])
+    assert (action.kind, action.file) == ("review", 1)
+
+
+def test_an_unsupported_file_is_refused_by_name():
+    action = decide("my slides", [("talk.pptx", 10)])
+    assert action.kind == "say" and "`talk.pptx`" in action.text
+
+
+def test_a_file_that_is_too_big_is_refused():
+    action = decide("", [("big.pdf", core.MAX_FILE_BYTES + 1)])
+    assert action.kind == "say" and "`big.pdf`" in action.text and "MB" in action.text
+
+
+def test_an_overleaf_link_gets_the_overleaf_instructions():
+    action = decide("here https://www.overleaf.com/project/abc123", [])
+    assert (action.kind, action.text) == ("say", core.OVERLEAF_HELP)
+
+
+def test_a_channel_file_that_could_not_be_downloaded_asks_for_a_one_to_one_chat():
+    action = decide("<at>Bot</at> please", [], attachments=["draft.pdf"])
+    assert action.kind == "say" and "`draft.pdf`" in action.text and "1:1" in action.text
+
+
+def test_plain_text_gets_help():
+    action = decide("hi, what can you do?", [])
+    assert (action.kind, action.text) == ("say", teams_logic.HELP)
+
+
+@pytest.mark.parametrize("words", ["done", "Done!", "invited", "I added you", "ok try again", "what now?"])
+def test_a_pending_link_is_retried_when_the_next_message_has_no_paper(words):
+    assert decide(words, [], pending=True).kind == "retry"
+
+
+def test_a_new_paper_is_reviewed_even_when_a_link_is_pending():
+    assert decide("this one instead", [PDF], pending=True).kind == "review"
+    assert decide(LINK, [], pending=True).kind == "fetch"
+
+
+def test_done_with_nothing_pending_says_to_send_the_link():
+    action = decide("done", [])
+    assert (action.kind, action.text) == ("say", teams_logic.NOTHING_WAITING)
+
+
+@pytest.mark.parametrize("text", ["re-review", "Re-review please, I rewrote section 3", "rereview", "review it again"])
+def test_a_paper_with_the_word_re_review_uses_the_remembered_review(text):
+    action = decide(text, [PDF], remembered=True)
+    assert (action.kind, action.rereview, action.no_previous) == ("review", True, False)
+
+
+def test_re_review_with_nothing_remembered_is_a_normal_review_that_says_so():
+    action = decide("re-review", [PDF], remembered=False)
+    assert (action.kind, action.rereview, action.no_previous) == ("review", False, True)
+
+
+def test_a_link_with_the_word_re_review_uses_the_remembered_review():
+    action = decide(f"re-review {LINK}", [], remembered=True)
+    assert (action.kind, action.rereview) == ("fetch", True)
+
+
+def test_a_paper_without_the_word_is_a_normal_review_even_with_a_remembered_one():
+    action = decide("here is my review of related work", [PDF], remembered=True)
+    assert (action.rereview, action.no_previous) == (False, False)
+
+
+def test_re_review_with_no_paper_asks_for_the_new_version():
+    action = decide("re-review", [], remembered=True)
+    assert (action.kind, action.text) == ("say", teams_logic.REREVIEW_NEEDS_PAPER)
+
+
+# ---------- Handler: carrying it out ----------
+
+class File:
+    def __init__(self, filename, content=b"%PDF-1.4 test"):
+        self.filename, self.content = filename, content
+
+
+class GitHub:
+    """Stands in for core.fetch_github: repositories are invisible until listed in `visible`."""
+
+    def __init__(self):
+        self.visible, self.calls = set(), []
+
+    def __call__(self, link, dest, *, requester_is_owner=False):
+        self.calls.append((link.label, requester_is_owner))
+        if f"{link.owner}/{link.repo}" not in self.visible:
+            raise core.AccessNeeded(link, "review-bot")
+        path = Path(dest) / "repo.zip"
+        path.write_bytes(b"PK")
+        return path
+
+
+class World:
+    """A handler wired to a fake GitHub and a fake reviewer. `reviews` lists what was reviewed,
+    `said` the first replies and `delivered` the (label, result) of each review posted."""
+
+    def __init__(self):
+        self.github, self.reviews, self.said, self.delivered = GitHub(), [], [], []
+        self.fail_next = False
+        self.handler = teams_logic.Handler(core.ReviewQueue(review_fn=self._review), fetch=self.github)
+
+    async def _review(self, paper, *, note=None, previous_review=None):
+        self.reviews.append({"paper": paper.name, "note": note, "previous": previous_review})
+        if self.fail_next:
+            self.fail_next = False
+            return core.ReviewResult("Stopped at the usage cap.", 0.1, 3, True, "error_max_turns")
+        return core.ReviewResult(f"# Review {len(self.reviews)}", 0.1, 3, False, "success")
+
+    async def send(self, uid, text="", files=(), attachments=()):
+        """Deliver a message to the bot, let any review it started finish; return its first replies."""
+        said = []
+
+        async def say(reply):
+            said.append(reply)
+
+        async def deliver(label, result):
+            self.delivered.append((label, result))
+
+        await self.handler.handle(uid, text, list(files), list(attachments), say, deliver, bot_name="Bot")
+        worker = asyncio.create_task(self.handler.queue.worker())
+        await self.handler.queue._queue.join()
+        worker.cancel()
+        self.said += said
+        return said
+
+
+@pytest.fixture
+def env(monkeypatch):
+    """Anyone in the tenant may ask, "owner" is the owner; first replies are fixed text."""
+    monkeypatch.delenv("TEAMS_ALLOWED_USER_IDS", raising=False)
+    monkeypatch.setenv("TEAMS_OWNER_USER_IDS", "owner")
+    monkeypatch.setenv("ACK_STYLE", "template")
+    return monkeypatch
+
+
+@pytest.fixture
+def model(env):
+    """Switch model-written replies on, with the model replaced; model.calls lists the prompts."""
+    class Model:
+        answer = ""
+
+    m = Model()
+    m.calls = []
+
+    async def fake_ask(system, prompt):
+        m.calls.append(prompt)
+        return m.answer
+
+    env.setattr(replies, "_ask", fake_ask)
+    env.delenv("ACK_STYLE")
+    return m
+
+
+def play(scene):
+    """Run scene(world) in a fresh event loop."""
+    async def go():
+        return await scene(World())
+    return asyncio.run(go())
+
+
+def test_an_attached_paper_is_reviewed_with_its_note_and_the_review_is_delivered(env):
+    async def scene(world):
+        said = await world.send("alice", "<at>Bot</at> focus on the method", [File("p.pdf")])
+        assert world.reviews == [{"paper": "p.pdf", "note": "focus on the method", "previous": None}]
+        assert len(said) == 1 and "`p.pdf`" in said[0]
+        assert [(label, r.text) for label, r in world.delivered] == [("p.pdf", "# Review 1")]
+    play(scene)
+
+
+def test_re_review_passes_the_last_review_of_that_requester_only(env):
+    async def scene(world):
+        await world.send("alice", "", [File("p.pdf")])
+        await world.send("bob", "", [File("b.pdf")])
+        said = await world.send("alice", "re-review, I rewrote the intro", [File("p2.pdf")])
+        assert world.reviews[2] == {"paper": "p2.pdf", "note": "re-review, I rewrote the intro",
+                                    "previous": "# Review 1"}
+        assert "what changed" in said[0] and teams_logic.NO_EARLIER_REVIEW not in said[0]
+    play(scene)
+
+
+def test_re_review_with_nothing_remembered_says_so_and_reviews_normally(env):
+    async def scene(world):
+        said = await world.send("alice", "re-review", [File("p.pdf")])
+        assert world.reviews == [{"paper": "p.pdf", "note": "re-review", "previous": None}]
+        assert len(said) == 1 and "`p.pdf`" in said[0] and teams_logic.NO_EARLIER_REVIEW in said[0]
+    play(scene)
+
+
+def test_a_paper_without_the_word_re_review_is_not_compared(env):
+    async def scene(world):
+        await world.send("alice", "", [File("p.pdf")])
+        await world.send("alice", "new version", [File("p2.pdf")])
+        assert [r["previous"] for r in world.reviews] == [None, None]
+    play(scene)
+
+
+def test_an_incomplete_review_does_not_replace_the_remembered_one(env):
+    async def scene(world):
+        await world.send("alice", "", [File("p.pdf")])
+        world.fail_next = True
+        await world.send("alice", "", [File("p2.pdf")])
+        await world.send("alice", "re-review", [File("p3.pdf")])
+        assert [r["previous"] for r in world.reviews] == [None, None, "# Review 1"]
+        assert world.delivered[1][1].is_error            # the incomplete review is still posted
+    play(scene)
+
+
+def test_only_review_text_is_remembered_and_the_paper_is_deleted(env):
+    async def scene(world):
+        before = set(core.WORK_ROOT.glob("inbox-*")) if core.WORK_ROOT.exists() else set()
+        await world.send("alice", "", [File("p.pdf")])
+        assert world.handler.last_review == {"alice": "# Review 1"}
+        assert set(core.WORK_ROOT.glob("inbox-*")) == before
+    play(scene)
+
+
+def test_private_repository_gets_an_access_request_and_done_retries_it_as_a_normal_review(env):
+    async def scene(world):
+        await world.send("alice", "", [File("old.pdf")])           # an earlier review is remembered
+        said = await world.send("alice", f"<at>Bot</at> {LINK} focus on the method")
+        assert len(said) == 1 and "`review-bot`" in said[0] and "`alice/paper`" in said[0]
+        world.github.visible.add("alice/paper")
+        said = await world.send("alice", "done")
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("old.pdf", None), ("repo.zip", None)]
+        assert "focus on the method" in world.reviews[1]["note"]
+        assert len(said) == 1 and "`alice/paper`" in said[0]
+        assert world.delivered[-1][0] == "alice/paper"
+    play(scene)
+
+
+def test_done_when_the_repository_is_still_invisible_asks_again(env):
+    async def scene(world):
+        await world.send("alice", LINK)
+        said = await world.send("alice", "done")
+        assert "`review-bot`" in said[0] and world.reviews == []
+        world.github.visible.add("alice/paper")
+        await world.send("alice", "done")
+        assert len(world.reviews) == 1
+    play(scene)
+
+
+def test_a_pending_link_belongs_to_its_requester(env):
+    async def scene(world):
+        await world.send("alice", LINK)
+        world.github.visible.add("alice/paper")
+        said = await world.send("bob", "done")
+        assert said == [teams_logic.NOTHING_WAITING] and world.reviews == []
+    play(scene)
+
+
+def test_sending_the_link_again_after_the_invitation_starts_the_review_and_clears_the_pending_link(env):
+    async def scene(world):
+        await world.send("alice", LINK)
+        world.github.visible.add("alice/paper")
+        await world.send("alice", LINK)
+        late = await world.send("alice", "done")
+        assert len(world.reviews) == 1 and late == [teams_logic.NOTHING_WAITING]
+    play(scene)
+
+
+def test_a_paper_sent_while_a_link_is_pending_is_reviewed_and_the_link_is_forgotten(env):
+    async def scene(world):
+        await world.send("alice", LINK)
+        await world.send("alice", "use this instead", [File("p.pdf")])
+        late = await world.send("alice", "done")
+        assert [r["paper"] for r in world.reviews] == ["p.pdf"] and late == [teams_logic.NOTHING_WAITING]
+    play(scene)
+
+
+def test_owner_flag_is_passed_only_for_the_owner(env):
+    async def scene(world):
+        await world.send("alice", LINK)
+        await world.send("owner", LINK)
+        assert world.github.calls == [("alice/paper", False), ("alice/paper", True)]
+    play(scene)
+
+
+def test_nobody_is_the_owner_when_the_owner_setting_is_empty(env):
+    env.delenv("TEAMS_OWNER_USER_IDS")
+
+    async def scene(world):
+        await world.send("owner", LINK)
+        assert world.github.calls == [("alice/paper", False)]
+    play(scene)
+
+
+def test_a_download_failure_is_reported_and_leaves_nothing_pending(env):
+    async def scene(world):
+        def broken(link, dest, *, requester_is_owner=False):
+            raise core.SourceError("GitHub didn't answer for `alice/paper`.")
+        world.handler.fetch = broken
+        said = await world.send("alice", LINK)
+        assert said == ["GitHub didn't answer for `alice/paper`."] and world.handler.pending == {}
+    play(scene)
+
+
+# ---------- first replies ----------
+
+def test_allowlist_refusal_is_fixed_text_and_starts_no_model_call(model):
+    async def scene(world):
+        world.handler.allowed_users = {"alice"}
+        said = await world.send("stranger", "hi, what can you do?", [File("p.pdf")])
+        assert said == ["Sorry, you're not on this bot's allowlist. Ask its owner to add you."]
+        assert model.calls == [] and world.reviews == []
+    play(scene)
+
+
+def test_the_allowlist_comes_from_the_teams_setting_and_empty_means_anyone(env):
+    async def anyone(world):
+        await world.send("stranger", "", [File("p.pdf")])
+        assert len(world.reviews) == 1
+    play(anyone)
+    env.setenv("TEAMS_ALLOWED_USER_IDS", "alice, bob")
+
+    async def listed(world):
+        await world.send("stranger", "", [File("p.pdf")])
+        await world.send("bob", "", [File("p.pdf")])
+        assert len(world.reviews) == 1
+    play(listed)
+
+
+def test_help_is_reworded_as_an_answer_to_what_the_requester_wrote(model):
+    model.answer = ("I review paper drafts: send a .pdf or a link like https://github.com/user/repo/tree/main/paper "
+                    "and I'll get to it.")
+
+    async def scene(world):
+        said = await world.send("alice", "<at>Bot</at> hi, what can you do?")
+        assert said == [model.answer]
+        assert "hi, what can you do?" in model.calls[0] and "<at>" not in model.calls[0]
+    play(scene)
+
+
+def test_help_falls_back_to_the_fixed_text_when_the_rewording_drops_the_example_link(model):
+    model.answer = "I review paper drafts, just send one."
+
+    async def scene(world):
+        assert await world.send("alice", "hi") == [teams_logic.HELP]
+    play(scene)
+
+
+def test_access_request_is_reworded_but_keeps_the_account_name(model):
+    model.answer = "Sure! I can't open `alice/paper` yet: invite `review-bot`, then say done."
+
+    async def scene(world):
+        assert await world.send("alice", f"can you review {LINK} please") == [model.answer]
+    play(scene)
+
+
+@pytest.mark.parametrize("text, files, attachments, must_say", [
+    ("here https://www.overleaf.com/project/abc123", [], [], "Overleaf"),
+    ("my slides", [File("talk.pptx")], [], "`talk.pptx`"),
+    ("two", [File("a.pdf"), File("b.pdf")], [], "one paper per message"),
+    ("from the channel", [], ["draft.pdf"], "`draft.pdf`"),
+    ("done", [], [], "link"),
+])
+def test_refusals_go_through_the_rewording(model, text, files, attachments, must_say):
+    async def scene(world):
+        said = await world.send("alice", text, files, attachments)
+        assert len(model.calls) == 1 and text in model.calls[0] and must_say in model.calls[0]
+        assert len(said) == 1 and must_say in said[0]        # the fake's empty answer falls back
+        assert world.reviews == []
+    play(scene)
+
+
+def test_got_your_paper_reply_is_written_from_the_note_and_the_re_review(model):
+    model.answer = "Got it, I'll look at what changed in the intro."
+
+    async def scene(world):
+        await world.send("alice", "", [File("p.pdf")])
+        said = await world.send("alice", "re-review the intro", [File("p2.pdf")])
+        assert said == [model.answer]
+        assert "p2.pdf" in model.calls[-1] and "Re-review: yes" in model.calls[-1]
+        assert "re-review the intro" in model.calls[-1]
+    play(scene)
+
+
+def test_the_consent_note_is_shown_once_per_requester(env):
+    async def scene(world):
+        first = await world.send("alice", "", [File("p.pdf")])
+        second = await world.send("alice", "", [File("q.pdf")])
+        other = await world.send("bob", "", [File("r.pdf")])
+        assert teams_logic.CONSENT_NOTE in first[0] and teams_logic.CONSENT_NOTE in other[0]
+        assert "`q.pdf`" in second[0] and teams_logic.CONSENT_NOTE not in second[0]
+    play(scene)
+
+
+def test_a_second_paper_while_one_is_in_progress_is_refused_and_not_kept(env):
+    async def scene(world):
+        said = []
+
+        async def say(reply):
+            said.append(reply)
+
+        async def deliver(label, result):
+            pass
+
+        await world.handler.handle("alice", "", [File("p.pdf")], [], say, deliver)
+        await world.handler.handle("alice", "", [File("q.pdf")], [], say, deliver)
+        assert "already have a review in progress" in said[1]
+        worker = asyncio.create_task(world.handler.queue.worker())
+        await world.handler.queue._queue.join()
+        worker.cancel()
+        assert [r["paper"] for r in world.reviews] == ["p.pdf"]
+    play(scene)
+
+
+# ---------- the link is the paper, not part of the note ----------
+
+def test_the_github_link_is_not_part_of_the_note_but_the_words_around_it_are():
+    action = decide(f"<at>Bot</at> please review {LINK}, focus on the proofs", [])
+    assert (action.kind, action.note) == ("fetch", "please review, focus on the proofs")
+
+
+def test_a_message_that_is_only_a_github_link_has_no_note():
+    assert decide(f"<at>Bot</at> {LINK}", []).note is None
+    assert decide(f"{LINK}/tree/main/paper", []).note is None
+
+
+def test_a_paper_whose_name_windows_rejects_is_still_reviewed_under_its_own_name(env):
+    async def scene(world):
+        said = await world.send("alice", "", [File('Is this "right"?.pdf')])
+        assert world.reviews[0]["paper"].endswith(".pdf") and "?" not in world.reviews[0]["paper"]
+        assert world.delivered[0][0] == 'Is this "right"?.pdf' and 'Is this "right"?.pdf' in said[0]
+    play(scene)
+
+
+def test_no_copy_is_left_when_fetching_a_repository_fails_unexpectedly(env):
+    async def scene(world):
+        def broken(link, dest, *, requester_is_owner=False):
+            (Path(dest) / "repo-download.zip").write_bytes(b"PK the paper")
+            raise RuntimeError("bad archive")
+        world.handler.fetch = broken
+        before = set(core.WORK_ROOT.glob("inbox-*")) if core.WORK_ROOT.exists() else set()
+        with pytest.raises(RuntimeError):
+            await world.send("alice", LINK)
+        assert set(core.WORK_ROOT.glob("inbox-*")) == before
+    play(scene)

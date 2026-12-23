@@ -1,6 +1,6 @@
 """Chat-platform-independent part of the bot: who may ask, the review queue, cleanup.
 
-An adapter (discord_bot.py today, Teams later) downloads the attachment into a
+An adapter (discord_bot.py, teams_bot.py, slack_bot.py) downloads the attachment into a
 folder from `new_inbox()`, then calls `ReviewQueue.submit()`. The queue runs one
 review at a time, so a burst of requests doesn't burn through the subscription,
 and deletes the inbox folder once the review is done or fails.
@@ -20,8 +20,13 @@ from typing import Awaitable, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 from review import ACCEPTED, WORK_ROOT, ReviewResult, run_review, sweep_work_root  # noqa: E402
-from sources import (OVERLEAF_HELP, SourceError, download_github, find_github_link,  # noqa: E402,F401
-                     has_overleaf_link)
+from sources import (OVERLEAF_HELP, AccessNeeded, SourceError, download_github, fetch_github,  # noqa: E402,F401
+                     find_github_link, has_overleaf_link, without_github_link)
+
+# Re-exported so the front ends only import this module.
+__all__ = ["ACCEPTED", "OVERLEAF_HELP", "AccessNeeded", "ReviewResult", "SourceError", "download_github",
+           "fetch_github", "find_github_link", "has_overleaf_link", "run_review", "sweep_work_root",
+           "without_github_link"]
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 

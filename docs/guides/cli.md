@@ -1,0 +1,153 @@
+# Command line guide
+
+How to review one paper from the command line, with no chat platform. This is the same
+reviewer the bots use, run directly by the owner.
+
+Other connectors: [Discord](discord.md), [Slack](slack.md), [Teams](teams.md).
+Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
+
+## 1. What you need
+
+| Item | Detail |
+|---|---|
+| Python and this repository | On the PC that runs the review. |
+| Claude Code logged in on that PC | The reviewer uses that login (a Claude subscription). Or set `ANTHROPIC_API_KEY` to bill an API key instead. |
+| The default skills | In `~/.claude/skills`, or another folder you pass to the sync script. |
+| Optional: the GitHub CLI, logged in | Only for private repository links. |
+
+No chat account, token or server is needed. Setup takes a few minutes once Claude Code is
+logged in.
+
+## 2. Set up
+
+1. Create a virtual environment and activate it:
+   `python -m venv .venv; .venv\Scripts\Activate.ps1`
+2. Install the backend: `pip install -r backend/requirements.txt`
+   (`bot/requirements.txt` also works, and adds the chat libraries).
+3. Sync the skills: `python scripts/sync_skills.py`. It copies the default skills, checks each
+   against its pinned version, and adds any extras listed in `skills/local.txt`
+   ([skills/README.md](../../skills/README.md)).
+4. Copy the settings file: `copy .env.example .env`. Set the two caps in it (section 3).
+
+## 3. Settings
+
+The command line reads these from `.env`. None of the `DISCORD_`, `SLACK_`, `TEAMS_` or `ACK_`
+settings apply.
+
+| Name | What it does | Empty means |
+|---|---|---|
+| `REVIEW_MAX_BUDGET_USD` | Cap on one review, as an API-equivalent estimate in dollars. | 2.00 |
+| `REVIEW_MAX_TURNS` | Cap on the number of turns in one review. | 40 |
+| `REVIEW_MAX_TOOL_CALLS` | After this many tool calls the reviewer is told to write the review now. | The turn cap minus 6, and at least 5. |
+| `REVIEW_MODEL` | Model alias passed to the Agent SDK. | The Claude Code default. |
+| `ANTHROPIC_API_KEY` | Bills reviews to this API key. | The Claude Code login on the PC is used. |
+| `GITHUB_TOKEN` | The account private repositories are read as. | The `gh` CLI login is used. With neither, only public repositories work. |
+
+The dollar figure is the SDK's estimate at API prices. On a subscription nothing is billed;
+the review counts against the plan's usage limits.
+
+## 4. Run it
+
+```powershell
+python backend/review.py paper.zip -o review.md
+```
+
+| Argument | Meaning |
+|---|---|
+| `paper` | A `.pdf`, `.docx`, `.tex` or `.zip` file, or a GitHub repository URL. |
+| `-o FILE`, `--output FILE` | Write the review to this file. Without it, the review is printed. |
+| `-v`, `--verbose` | Log each tool call to the error stream while the review runs. |
+
+When it ends, it prints one line to the error stream, for example
+`[success] turns=N usage=~$X.XX API-equivalent (not billed on subscription)`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The review finished. |
+| 1 | The review is incomplete: it stopped at a cap or failed. The output still holds the explanation and whatever was written. |
+| 2 | The argument was not usable: the file is missing or of another type, or the repository could not be fetched. |
+
+## 5. Use it
+
+On the command line you are the requester and the owner.
+
+### Send a paper
+
+| Kind | Command |
+|---|---|
+| PDF | `python backend/review.py paper.pdf -o review.md` |
+| Word | `python backend/review.py paper.docx -o review.md` (Word comments and tracked changes are not read) |
+| One LaTeX file | `python backend/review.py paper.tex -o review.md` |
+| LaTeX project | Zip the source folder, then `python backend/review.py paper.zip -o review.md` |
+| GitHub repository | `python backend/review.py https://github.com/user/repo/tree/main/paper -o review.md` |
+| Overleaf | Not by link. In Overleaf, use **Menu → Download → Source** and pass that `.zip`. |
+
+A folder can't be passed directly: zip it first.
+
+### Add a note
+
+Not available. The command takes no note, so every review covers the whole paper. Use a chat
+connector to set a focus.
+
+### GitHub links
+
+A public repository is downloaded without credentials.
+
+A private repository is read as the bot account: `GITHUB_TOKEN` if set, else
+the `gh` CLI login. The command line always acts as the owner, so private repositories owned
+by that account are fetched too.
+
+There is no access request conversation. If the account can't see the repository, the command
+prints the same text a chat requester would get (invite the named account, or check the link)
+and exits with code 2. Invite the account, then run the command again; a pending invitation
+for that repository is accepted on the way.
+
+### Re-review
+
+Not available. The command has no way to pass an earlier review. Re-review exists on the chat
+connectors only.
+
+### What it will not do
+
+- Take a note or do a re-review.
+- Review a folder that is not zipped, or more than one paper per run.
+- Open Overleaf links.
+- Keep the paper. The copy it works on, and a downloaded repository, are deleted when the
+  command ends. Your own file is left untouched.
+- Save a Claude transcript of the review session.
+
+## 6. Limits and what has been tested
+
+Limits:
+
+- There is no file size limit on a local file. A zip can hold at most 2000 entries and 100 MB
+  uncompressed.
+- Repositories: the downloaded archive can be at most 50 MB, and 100 MB unpacked. Link to the
+  paper folder if the repository is larger.
+- Each review stops at `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS`.
+
+Tested:
+
+- A full review of a LaTeX folder through the command line finished in 52 turns at about
+  3 dollars API-equivalent, with the caps set to 6 dollars and 60 turns. The values in
+  `.env.example` (2 dollars, 40 turns) would stop a review of that size early.
+- Downloading a private repository for the owner through the GitHub CLI login was verified
+  directly against GitHub.
+
+Not verified: accepting a real collaborator invitation (unit tests only, with GitHub replaced
+by a fake).
+
+## 7. Troubleshooting
+
+| What you see | Cause | What to do |
+|---|---|---|
+| `paper must be an existing .docx, .pdf, .tex, .zip file or a GitHub URL` | The path does not exist or has another extension. | Check the path. Zip a LaTeX folder. |
+| "The review stopped before it was finished because it reached the per-review usage cap" or "turn cap", exit code 1 | The review stopped at a cap. Text written so far follows the message. | Raise `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS` in `.env` and run again. |
+| "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | Renew `GITHUB_TOKEN` or run `gh auth login`. |
+| "I can't see `owner/repo`." | The account can't see the repository, or the link has a typo. | Check the link, or invite the account named in the message, then run again. |
+| "Private repos aren't set up on this bot" | No `GITHUB_TOKEN` and no `gh` login. | Run `gh auth login`, or set `GITHUB_TOKEN` in `.env`. |
+| "The repo archive is over 50 MB." or "is over 100 MB unpacked" | The repository is too large. | Link to the paper folder, or pass a zip of it. |
+| "I couldn't open the paper: ..." | The zip is too large, has too many entries or an unsafe path, or the `.docx` is not a Word document. | Fix the file and run again. |
+| `SkillsetError: default skills don't match the lock` | The default skills are missing or differ from the pinned versions. | Run `python scripts/sync_skills.py`. |
+
+The command line has no allowlist and no queue, so those failures do not occur here.
