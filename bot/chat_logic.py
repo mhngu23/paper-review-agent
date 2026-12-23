@@ -8,10 +8,14 @@ allowlist and the owners, the wording that mentions the chat app, and how the bo
 mention is taken out of a note. bot/teams_logic.py and bot/slack_logic.py each define one.
 
 Two things are remembered per requester, in memory only and lost on restart:
-- the repository link that is waiting on an invitation, retried by the requester's next
-  message that has no paper (as a normal review);
+- the repository link that is waiting on an invitation, retried (as a normal review) when
+  the requester says the invitation is done ("done", "invited", "try again": core.DONE_WORDS).
+  Any other message without a paper is answered as usual and leaves the link waiting;
 - the text of the bot's last successful review, which a paper sent with the word
   "re-review" is compared against. The paper itself is never kept.
+
+A front end that is able to read earlier messages (Slack, inside a thread) may hand `Handler`
+what it found there: an earlier paper to review again and the earlier review to compare with.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ NO_EARLIER_REVIEW = ("I don't have an earlier review of yours to compare with (I
                      "and not across restarts), so this will be a regular review.")
 ONE_PAPER = "Please send one paper per message (zip several files together)."
 REREVIEW_WORDS = re.compile(r"\b(re-?review|review\s+(it\s+|this\s+)?again)\b", re.IGNORECASE)
-DONE_WORDS = re.compile(r"\b(done|invited|added you|try again)\b", re.IGNORECASE)
+DONE_WORDS = core.DONE_WORDS    # shared with Discord
 
 SendFn = Callable[[str], Awaitable[object]]
 DeliverFn = Callable[[str, core.ReviewResult], Awaitable[None]]
@@ -66,10 +70,11 @@ class Action:
 
 def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]], *,
            attachments: Sequence[str] = (), pending: bool = False, remembered: bool = False,
-           bot_name: str | None = None) -> Action:
+           bot_name: str | None = None, earlier_link: object = None) -> Action:
     """files: (name, size) of each file. attachments: the names of files the bot could not
     download. pending: a link is waiting on an invitation. remembered: the bot holds an earlier
-    review for this requester."""
+    review for this requester. earlier_link: the GitHub link of the requester's earlier paper,
+    when the front end found one, used for a "re-review" that has no paper of its own."""
     note = platform.note_of(text, bot_name)
     wants_rereview = bool(note and REREVIEW_WORDS.search(note))
     compare = {"rereview": wants_rereview and remembered, "no_previous": wants_rereview and not remembered}
@@ -87,10 +92,10 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         return Action("say", note, text=core.OVERLEAF_HELP)
     if attachments:       # e.g. a channel file stored in SharePoint
         return Action("say", note, text=platform.cant_download.format(name=attachments[0]))
-    if pending:           # the next message without a paper: the invitation should be done
-        return Action("retry", note)
-    if note and DONE_WORDS.search(note):
-        return Action("say", note, text=NOTHING_WAITING)
+    if wants_rereview and earlier_link:
+        return Action("fetch", note, link=earlier_link, **compare)
+    if note and DONE_WORDS.search(note):      # "done", "invited", ...: the invitation should be done
+        return Action("retry", note) if pending else Action("say", note, text=NOTHING_WAITING)
     if wants_rereview:
         return Action("say", note, text=platform.rereview_needs_paper)
     return Action("say", note, text=platform.help)
@@ -117,16 +122,23 @@ class Handler:
         return self.platform.not_allowed.format(id=uid)
 
     async def handle(self, uid: str, text: str | None, files: Sequence, attachments: Sequence[str],
-                     send: SendFn, deliver: DeliverFn, *, bot_name: str | None = None) -> None:
+                     send: SendFn, deliver: DeliverFn, *, bot_name: str | None = None,
+                     previous: str | None = None, earlier_link: object = None, earlier: bool = False) -> None:
         """files have .filename and .content (bytes); one that was refused before its download has
         .declared_size instead of its bytes. send posts a first reply now; deliver(label, result)
-        posts the review later and must work after this call has returned."""
+        posts the review later and must work after this call has returned.
+
+        What the front end found in earlier messages, if it can read them: previous is the text
+        of an earlier review for this requester, used for a re-review before the remembered one;
+        earlier_link is the link of their earlier paper; earlier says the paper (a file or that
+        link) was taken from an earlier message, not sent with this one."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
         sizes = [(f.filename, getattr(f, "declared_size", None) or len(f.content)) for f in files]
         action = decide(self.platform, text, sizes, attachments=attachments, pending=uid in self.pending,
-                        remembered=uid in self.last_review, bot_name=bot_name)
+                        remembered=previous is not None or uid in self.last_review, bot_name=bot_name,
+                        earlier_link=earlier_link)
         said = action.note
         if action.kind == "say":
             await send(await replies.natural(action.text, said))
@@ -135,7 +147,10 @@ class Handler:
         note, link = action.note, action.link
         if action.kind == "retry":                    # a normal review of the link asked about earlier
             link, note = self.pending[uid]
-        self.pending.pop(uid, None)
+        # A paper sent now replaces a link that was waiting. A paper looked up from earlier
+        # messages leaves it waiting, unless it is that very link.
+        if not earlier or (uid in self.pending and self.pending[uid][0] == link):
+            self.pending.pop(uid, None)
         inbox = core.new_inbox()
         if action.kind == "review":
             paper = files[action.file]
@@ -160,7 +175,7 @@ class Handler:
                 core._rmtree(inbox)
                 raise
             label = link.label
-        previous = self.last_review.get(uid) if action.rereview else None
+        previous = (previous or self.last_review.get(uid)) if action.rereview else None
 
         async def reply(result: core.ReviewResult) -> None:
             if not result.is_error:                   # a failed or partial review never replaces a good one

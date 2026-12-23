@@ -8,6 +8,7 @@ DM each other, so this posts in a public channel both apps were invited to.
   python scripts/slack_smoke.py --list
   python scripts/slack_smoke.py --whoami
   python scripts/slack_smoke.py --channel C0123 --text "focus on the method" --file paper.zip
+  python scripts/slack_smoke.py --channel C0123 --thread 1700000000.000100 --text "re-review" --file paper.zip
 
 One message per run. It waits for the review bot's replies in the thread, prints them, and
 exits. It never prints a token.
@@ -28,12 +29,17 @@ from slack_sdk.errors import SlackApiError
 REPO = Path(__file__).resolve().parent.parent
 
 
-def _sent_ts(client: WebClient, channel: str, me: str, since: float, wait: int = 30) -> str | None:
+def _sent_ts(client: WebClient, channel: str, me: str, since: float, wait: int = 30,
+             thread: str | None = None) -> str | None:
     """The ts of the message this bot just posted with a file (an upload doesn't return it)."""
     deadline = time.time() + wait
     while time.time() < deadline:
-        for m in client.conversations_history(channel=channel, oldest=f"{since:.6f}", limit=20)["messages"]:
-            if m.get("user") == me and m.get("files"):
+        if thread:
+            found = client.conversations_replies(channel=channel, ts=thread, oldest=f"{since:.6f}", limit=50)
+        else:
+            found = client.conversations_history(channel=channel, oldest=f"{since:.6f}", limit=20)
+        for m in reversed(found["messages"]):
+            if m.get("user") == me and m.get("files") and float(m["ts"]) >= since:
                 return m["ts"]
         time.sleep(2)
     return None
@@ -46,6 +52,7 @@ def main() -> int:
     parser.add_argument("--channel", help="channel ID to post in")
     parser.add_argument("--text", default="", help="message text (the review bot's mention is added for you)")
     parser.add_argument("--file", type=Path, help="file to attach")
+    parser.add_argument("--thread", help="post inside this thread (the ts of its first message)")
     parser.add_argument("--replies", type=int, default=2,
                         help="stop after this many replies (default 2: first reply, then the review)")
     parser.add_argument("--wait", type=int, default=900, help="seconds to wait for the replies (default 900)")
@@ -78,21 +85,22 @@ def main() -> int:
         since = time.time() - 2
         if args.file:
             client.files_upload_v2(channel=args.channel, file=str(args.file), filename=args.file.name,
-                                   initial_comment=text)
-            ts = _sent_ts(client, args.channel, me, since)
+                                   initial_comment=text, thread_ts=args.thread)
+            ts = _sent_ts(client, args.channel, me, since, thread=args.thread)
             if ts is None:
                 print("uploaded, but the message did not show up in the channel", file=sys.stderr)
                 return 1
         else:
-            ts = client.chat_postMessage(channel=args.channel, text=text)["ts"]
+            ts = client.chat_postMessage(channel=args.channel, text=text, thread_ts=args.thread)["ts"]
         print(f"sent message {ts}")
+        root = args.thread or ts      # replies to a message in a thread land in that thread
 
         seen: set[str] = set()
         deadline = time.time() + args.wait
         while time.time() < deadline:
             time.sleep(4)
-            for m in client.conversations_replies(channel=args.channel, ts=ts, limit=50)["messages"]:
-                if m["ts"] == ts or m["ts"] in seen or m.get("user") != reviewer:
+            for m in client.conversations_replies(channel=args.channel, ts=root, limit=200)["messages"]:
+                if float(m["ts"]) <= float(ts) or m["ts"] in seen or m.get("user") != reviewer:
                     continue
                 seen.add(m["ts"])
                 print(f"--- reply {len(seen)} (message {m['ts']}) ---")

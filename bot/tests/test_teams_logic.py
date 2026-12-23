@@ -82,9 +82,16 @@ def test_plain_text_gets_help():
     assert (action.kind, action.text) == ("say", teams_logic.HELP)
 
 
-@pytest.mark.parametrize("words", ["done", "Done!", "invited", "I added you", "ok try again", "what now?"])
-def test_a_pending_link_is_retried_when_the_next_message_has_no_paper(words):
+@pytest.mark.parametrize("words", ["done", "Done!", "invited", "I added you", "ok try again"])
+def test_a_pending_link_is_retried_when_the_requester_says_the_invitation_is_done(words):
     assert decide(words, [], pending=True).kind == "retry"
+
+
+@pytest.mark.parametrize("words, answer", [("what now?", teams_logic.HELP), (None, teams_logic.HELP),
+                                           ("re-review please", teams_logic.REREVIEW_NEEDS_PAPER)])
+def test_any_other_message_without_a_paper_is_answered_as_if_no_link_were_pending(words, answer):
+    action = decide(words, [], pending=True, remembered=True)
+    assert (action.kind, action.text) == ("say", answer)
 
 
 def test_a_new_paper_is_reviewed_even_when_a_link_is_pending():
@@ -291,6 +298,18 @@ def test_done_when_the_repository_is_still_invisible_asks_again(env):
         world.github.visible.add("alice/paper")
         await world.send("alice", "done")
         assert len(world.reviews) == 1
+    play(scene)
+
+
+def test_an_unrelated_message_neither_retries_nor_forgets_the_pending_link(env):
+    async def scene(world):
+        await world.send("alice", LINK)
+        world.github.visible.add("alice/paper")
+        said = await world.send("alice", "re-review please")
+        assert said == [teams_logic.REREVIEW_NEEDS_PAPER] and world.reviews == []
+        assert len(world.github.calls) == 1
+        await world.send("alice", "done")
+        assert [r["paper"] for r in world.reviews] == ["repo.zip"]
     play(scene)
 
 

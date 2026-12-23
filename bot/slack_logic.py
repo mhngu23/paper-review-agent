@@ -4,9 +4,11 @@
 mention format. `Front` turns one Slack event (a dict) into a call to `Handler`: it drops
 events that are not for the bot, handles a message once even when Slack sends it as both
 `app_mention` and `message`, refuses strangers before any download, downloads the one paper,
-and posts first replies and the review in a thread on the requester's message.
-bot/slack_bot.py is the thin adapter that connects to Slack and gives `Front` three
-callables: download a file, post a message, upload a file.
+and posts first replies and the review in a thread on the requester's message. When
+"re-review" is said inside a thread, it reads that thread for the requester's earlier paper
+and the bot's earlier review of it.
+bot/slack_bot.py is the thin adapter that connects to Slack and gives `Front` four
+callables: download a file, post a message, upload a file, read a thread.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from __future__ import annotations
 import html
 import re
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable, Mapping, Sequence
 
@@ -30,11 +32,12 @@ HELP = ("Send me a paper in a direct message, or @mention me with it in a channe
         "a .pdf, .docx, .tex, or a .zip of the LaTeX source, or paste a GitHub repo link "
         "(e.g. https://github.com/user/repo/tree/main/paper). Anything else you write goes to the reviewer "
         "as a note. To have a new version compared with my last review, send it with the word "
-        f"\"re-review\". {CONSENT_NOTE}")
+        "\"re-review\"; to have the same paper reviewed again, say \"re-review\" in the thread where you "
+        f"sent it. {CONSENT_NOTE}")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID: `{id}`"
-REREVIEW_NEEDS_PAPER = ("I can't look up earlier papers in Slack. Send the new version (the file or the "
-                        "repository link) in the same message as the word \"re-review\", and I'll compare it "
-                        "with my last review.")
+REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper of yours to review again. Send the new version (the "
+                        "file or the repository link) in the same message as the word \"re-review\", and I'll "
+                        "compare it with my last review.")
 CANT_DOWNLOAD = "I couldn't download `{name}` from Slack. Please send it again, or send it to me in a direct message."
 SETTINGS = ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
 TEXT_LIMIT = 3500          # characters per message when a review has to be posted as text
@@ -43,6 +46,8 @@ _LINK = re.compile(r"<((?:https?://|mailto:)[^|>\s]+)(?:\|[^>]*)?>")
 DownloadFn = Callable[[str], Awaitable[bytes | None]]            # (url) -> the bytes, None if it failed
 PostFn = Callable[[str, str, str], Awaitable[object]]            # (channel, thread_ts, text)
 UploadFn = Callable[[str, str, str, str, str], Awaitable[object]]   # (channel, thread_ts, filename, content, comment)
+# (channel, the thread's root ts) -> the thread's messages as Slack's dicts; raises if Slack refuses.
+ThreadFn = Callable[[str, str], Awaitable[Sequence[Mapping]]]
 
 
 def plain(text: str | None) -> str:
@@ -103,12 +108,32 @@ class File:
     declared_size: int
 
 
+@dataclass
+class Earlier:
+    """What a thread holds for a requester who says "re-review" in it. Empty if nothing was found."""
+    files: list[File] = field(default_factory=list)     # the files of their latest message with a paper
+    failed: list[str] = field(default_factory=list)     # the paper's name, if its download failed
+    link: object = None                                 # or the GitHub link of that message
+    previous: str | None = None                         # the bot's latest review addressed to them
+
+
+def _review_head(uid: str, ok: bool = True) -> str:
+    """How the message that carries a review starts; also how an earlier review is recognised."""
+    return f"<@{uid}> {'Review ready' if ok else 'Review incomplete'}"
+
+
+def _is_review_file(shared: Mapping) -> bool:
+    name = shared.get("name") or ""
+    return name.startswith("review-") and name.endswith(".md")
+
+
 class Front:
     """Feeds Slack events to a Handler and sends what it says back to Slack."""
 
     def __init__(self, handler: chat_logic.Handler, *, download: DownloadFn, post: PostFn,
-                 upload: UploadFn) -> None:
+                 upload: UploadFn, thread: ThreadFn | None = None) -> None:
         self.handler, self.download, self.post, self.upload = handler, download, post, upload
+        self.thread = thread
         self._seen: deque[tuple[str, str]] = deque(maxlen=500)   # (channel, ts) of the messages handled
         # Member IDs of test bots: the only bots answered, and they still have to be on the allowlist.
         self.test_bots = core.id_set("SLACK_TEST_BOT_IDS")
@@ -140,6 +165,50 @@ class Front:
         paper.content, paper.declared_size = content, len(content)   # the real size is what counts
         return files, []
 
+    async def _earlier(self, event: Mapping, bot_id: str | None, text: str, has_paper: bool) -> Earlier:
+        """What the thread of event holds for its requester, read only when event is a reply
+        inside a thread that says "re-review". Only the requester's own papers count, and only
+        a review the bot addressed to them, so nobody is handed someone else's paper or review.
+        has_paper: the message brings its own paper, so only the earlier review is looked for.
+        Empty when there is no thread, it can't be read (e.g. missing_scope) or it has nothing."""
+        root, uid, note = event.get("thread_ts"), event["user"], note_of(text, bot_id)
+        if not self.thread or not root or root == event["ts"]:
+            return Earlier()
+        if not (note and chat_logic.REREVIEW_WORDS.search(note)):
+            return Earlier()
+        found = Earlier()
+        try:
+            now = float(event["ts"])
+            messages = await self.thread(event["channel"], root)
+            before = sorted((m for m in messages if float(m["ts"]) < now), key=lambda m: float(m["ts"]),
+                            reverse=True)                        # latest first
+            for m in before:
+                if m.get("user") != bot_id or not (m.get("text") or "").startswith(_review_head(uid)):
+                    continue
+                review = next((f for f in m.get("files") or [] if _is_review_file(f)), None)
+                if review is None:
+                    continue
+                url = review.get("url_private_download") or review.get("url_private")
+                data = await self.download(url) if url else None
+                if data and len(data) <= core.MAX_FILE_BYTES:
+                    found.previous = data.decode("utf-8", errors="replace")
+                break
+            for m in () if has_paper else before:
+                if m.get("user") != uid:
+                    continue
+                shared = m.get("files") or []
+                names = [(f.get("name") or f.get("title") or "file", int(f.get("size") or 0)) for f in shared]
+                if sum(not core.check_file(*n) for n in names) == 1:
+                    found.files, found.failed = await self._files(shared)
+                    break
+                found.link = core.find_github_link(plain(m.get("text")))
+                if found.link:
+                    break
+        except Exception as e:                       # the request is then handled without the thread
+            print(f"could not use the Slack thread for a re-review: {type(e).__name__}: {e}"[:300])
+            return Earlier(previous=found.previous)
+        return found
+
     async def on_event(self, event: Mapping, bot_id: str | None) -> None:
         """Handle one `message` or `app_mention` event. bot_id is the bot's own member ID."""
         if not self._for_me(event, bot_id):
@@ -161,13 +230,18 @@ class Front:
             print(f"refused Slack user {uid}: not on the allowlist")
             return
         files, failed = await self._files(event.get("files") or [])
-        await self.handler.handle(uid, plain(event.get("text")), files, failed, send, deliver, bot_name=bot_id)
+        text = plain(event.get("text"))
+        has_paper = bool(files or failed or core.find_github_link(text) or core.has_overleaf_link(text))
+        found = await self._earlier(event, bot_id, text, has_paper)
+        from_thread = bool(found.files or found.failed or found.link)
+        await self.handler.handle(uid, text, files or found.files, failed or found.failed, send, deliver,
+                                  bot_name=bot_id, previous=found.previous, earlier_link=found.link,
+                                  earlier=from_thread)
 
     async def _send_review(self, channel: str, thread: str, uid: str, label: str,
                            result: core.ReviewResult) -> None:
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]
-        status = "Review ready" if not result.is_error else "Review incomplete"
-        head = f"<@{uid}> {status} for `{quiet(label)}`."
+        head = f"{_review_head(uid, not result.is_error)} for `{quiet(label)}`."
         if len(result.text) <= 1800 and result.is_error:
             await self.post(channel, thread, f"{head}\n{result.text}")
             return

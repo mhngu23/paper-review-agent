@@ -7,15 +7,17 @@ tokens from .env: SLACK_BOT_TOKEN (xoxb-..., acts in the workspace) and SLACK_AP
 Triggers: a direct message to the bot, or an @mention in a channel the bot was added to,
 with the paper attached or a GitHub repo link pasted. The bot answers at once in a thread
 on that message, runs the review in the shared queue (bot/core.py), and uploads the review
-to the same thread as review-<name>.md.
+to the same thread as review-<name>.md. "re-review" said inside a thread makes it read that
+thread (conversations.replies) for the requester's earlier paper and its own earlier review.
 
 This file is only the adapter: it connects, downloads a shared file with the bot token,
-posts a message and uploads a file. Which events count, what a message means, the first
+posts a message, uploads a file and reads a thread. Which events count, what a message means, the first
 replies and what is remembered per requester live in bot/slack_logic.py and
 bot/chat_logic.py, which have no Slack import and are what the tests run. Importing this
 module connects to nothing and needs no token.
 
-Covered by unit tests only: it has not been run in a Slack workspace yet.
+Run live in a Slack workspace by a test bot on 2026-12-24 (docs/guides/slack.md says what was
+covered). Reading a thread has unit tests for the decisions only, not for this file.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ import core  # noqa: E402
 import slack_logic  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
+THREAD_PAGE = 200          # messages per conversations.replies call
+THREAD_PAGES = 5           # so at most the first 1000 messages of a thread are read
 
 
 async def download(url: str, token: str) -> bytes | None:
@@ -76,7 +80,21 @@ async def run(bot_token: str, app_token: str) -> None:
         await client.files_upload_v2(channel=channel, thread_ts=thread_ts, filename=filename, title=filename,
                                      content=content, initial_comment=comment)
 
-    front = slack_logic.Front(handler, download=fetch, post=post, upload=upload)
+    async def thread(channel: str, root_ts: str) -> list[dict]:
+        """The messages of a thread, oldest first. Raises SlackApiError if Slack refuses, e.g.
+        missing_scope when the app lacks channels:history."""
+        messages: list[dict] = []
+        cursor = None
+        for _ in range(THREAD_PAGES):
+            page = await client.conversations_replies(channel=channel, ts=root_ts, limit=THREAD_PAGE,
+                                                      cursor=cursor)
+            messages += page.get("messages") or []
+            cursor = (page.get("response_metadata") or {}).get("next_cursor")
+            if not page.get("has_more") or not cursor:
+                break
+        return messages
+
+    front = slack_logic.Front(handler, download=fetch, post=post, upload=upload, thread=thread)
 
     @app.event("message")
     async def on_message(event, context) -> None:

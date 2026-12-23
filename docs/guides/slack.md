@@ -4,9 +4,9 @@ How to set up, run and use the review bot on Slack. The bot answers a direct mes
 message that @mentions it in a channel it was added to, in a thread on that message: one
 first reply, then the review.
 
-> **Status: unit tests only.** The Slack connector has not been run in a Slack workspace.
-> Treat the first run as a test and expect to adjust something. Section 6 lists what is not
-> verified.
+> **Status: verified live on 2026-12-24** by a test bot in a public channel, except re-review
+> inside a thread, which has unit tests only so far. Section 6 lists what was run and what is
+> not verified.
 
 Other connectors: [Discord](discord.md), [Teams](teams.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
@@ -22,8 +22,8 @@ Shared topics (install, usage caps, GitHub links, safety rules) are in the [READ
 | Optional: a GitHub account for the bot | Only for private repositories. See [Private repositories](#private-repositories). |
 
 The bot uses Socket Mode: it connects out from the PC to Slack, so it needs no public URL, no
-tunnel and no Azure. Setup should take about 10 minutes; that figure is an estimate, since the
-steps have not been run end to end. The PC has to stay on while people want reviews.
+tunnel and no Azure. Setup should take about 10 minutes; that figure is an estimate. The PC
+has to stay on while people want reviews.
 
 ## 2. Set up
 
@@ -71,6 +71,8 @@ oauth_config:
     bot:
       - app_mentions:read
       - im:history
+      - channels:history
+      - groups:history
       - chat:write
       - files:read
       - files:write
@@ -91,22 +93,36 @@ What each entry is for:
 | Entry | Why the bot needs it |
 |---|---|
 | `app_mentions:read` + event `app_mention` | To receive a message that @mentions the bot in a channel it was added to. |
-| `im:history` + event `message.im` | To receive direct messages sent to the bot. |
+| `im:history` + event `message.im` | To receive direct messages sent to the bot, and to read a thread in a direct message when you ask for a re-review there. |
+| `channels:history` (no event) | To read the thread of a message that mentions the bot and asks for a re-review, in a public channel the bot was added to. |
+| `groups:history` (no event) | The same in a private channel. |
 | `chat:write` | To post first replies in a thread. |
 | `files:read` | To download the paper attached to a message, with the bot token. |
 | `files:write` | To upload the review as `review-<name>.md`. |
 | `messages_tab_enabled` | So people can send the bot a direct message at all. |
 | `socket_mode_enabled` | Events arrive over the connection the bot opens; there is no request URL. |
 
-The manifest does not ask for `channels:history`, so the bot can't read channel messages that
-don't mention it.
+**What the bot can read in a channel.** Slack sends the bot only two kinds of events: messages
+that @mention it, and direct messages. The manifest does not subscribe to `message.channels`
+or `message.groups`, so other channel messages are not delivered to it. The `channels:history`
+and `groups:history` scopes do make the bot able to read the messages of a channel it was added
+to through Slack's API. The code does that in one case only: when a message that mentions the
+bot asks for a re-review inside a thread, it reads that thread.
 
-**If a paper attached to a channel mention gets the help reply.** It is not known whether
-Slack includes attached files in a channel `app_mention` event. If it does not, add the scope
-`channels:history` (and `groups:history` for private channels) and the events
-`message.channels` (and `message.groups`), then reinstall the app. The code already handles
-those events: it ignores channel messages that don't mention the bot, and handles a message
-that arrives both ways once.
+**If you installed the app from the earlier manifest** (without `channels:history` and
+`groups:history`): open the app at https://api.slack.com/apps, add the two scopes under
+**OAuth & Permissions → Scopes → Bot Token Scopes**, then reinstall the app to the workspace
+(**Install App → Reinstall to Workspace**). Until then Slack refuses to let the bot read a
+channel thread, and a re-review asked for inside a channel thread gets the reply that asks you
+to send the new version with the word "re-review". Everything else works as before.
+
+**If a paper attached to a channel mention gets the help reply.** In the live run on 2026-12-24
+a zip attached to a channel mention reached the bot and was reviewed. If the file does not
+arrive in your workspace, add the events `message.channels` (and `message.groups` for private
+channels) under **Event Subscriptions**, then reinstall the app. The code already handles those
+events: it ignores channel messages that don't mention the bot, and handles a message that
+arrives both ways once. With those events Slack delivers every message of the channels the bot
+is in to the bot.
 
 ## 3. Settings
 
@@ -181,8 +197,9 @@ For a private repository the bot needs access as its bot account:
    names the GitHub account to invite.
 3. On GitHub, open the repository's **Settings → Collaborators → Add people** and invite that
    account. Read access is enough.
-4. Say "done", or send the link again. Your next message that has no paper makes the bot
-   retry the link, whatever it says.
+4. Say "done" ("invited", "added you" and "try again" work too), or send the link again. Only
+   those words make the bot retry the link. Any other message is answered as usual, and the
+   link stays waiting.
 5. The bot fetches the link again and reviews it as a normal review, with the note from your
    first message.
 
@@ -204,15 +221,31 @@ request when the link has a typo, because GitHub does not say which of the two i
 
 A re-review starts with a section on what changed since the earlier review.
 
-On Slack the bot does not look up earlier messages, so it works differently from Discord:
+There are two ways to ask. Both need the word "re-review" or "review it again".
 
-1. Send the new version (the file or the repository link) in the same message as the word
-   "re-review" or "review it again".
-2. The bot compares it with the last review it finished for you, which it holds in memory.
+| You do this | Paper reviewed | Compared with |
+|---|---|---|
+| Send the new version (the file or the repository link) with "re-review", anywhere | The paper in that message | The last review the bot finished for you, which it holds in memory |
+| Reply in the thread of an earlier review with "re-review" and nothing attached (in a channel, mention the bot) | Your latest paper in that thread before your reply: the attached file is downloaded again, or the GitHub link is fetched again | The bot's latest review for you in that thread; if there is none, the one it holds in memory |
+| Reply in that thread with the new version attached and "re-review" | The paper in that message | The same: the thread's review first, then the one in memory |
 
-If it holds no earlier review for you, it says so and does a normal review. "re-review" with
-no paper gets a reply asking for the new version. The bot remembers only the text of its last
-successful review for each requester, never the paper, and forgets it when it restarts.
+The reply and the new review go in the same thread.
+
+Inside a thread the bot only uses papers that you sent yourself and a review that it addressed
+to you, so nobody gets another requester's paper or review this way. A GitHub link from the
+thread is fetched like a new one, so it can end in an access request.
+
+If the bot has no earlier review to compare with, it says so and does a normal review. It
+replies by asking you to send the new version with the word "re-review" when:
+
+- you say "re-review" outside a thread with no paper;
+- the thread has no paper from you;
+- the bot can't read the thread, for example because the app lacks the `channels:history`
+  scope (see the [app manifest](#app-manifest)).
+
+In memory the bot keeps only the text of its last successful review for each requester, never
+the paper, and it forgets that when it restarts. A review it finds in a thread survives a
+restart, because Slack holds it.
 
 ### What the bot will not do
 
@@ -220,8 +253,9 @@ successful review for each requester, never the paper, and forgets it when it re
   help text.
 - Answer someone who is not on the allowlist, apart from the refusal that shows their member
   ID. Their file is not downloaded.
-- Read channel messages that don't mention it.
-- Look up an earlier paper or review in the chat.
+- React to channel messages that don't mention it. It reads other messages only in the thread
+  where you mention it and ask for a re-review.
+- Look up an earlier paper or review anywhere but that thread.
 - Open Overleaf links.
 - Review two papers from one message, or two papers for one requester at the same time.
 - Keep the paper. Its copy is deleted when the review ends. Slack keeps your upload until you
@@ -245,17 +279,29 @@ Limits:
   API-equivalent estimate, not a charge.
 - The link waiting on an invitation and the last review are held per requester, in memory
   only. Both are lost when the bot restarts.
+- A thread is read up to its first 1000 messages.
 
-Tested: unit tests of `bot/slack_logic.py` and `bot/chat_logic.py`, which decide what an event
-means and what the bot answers. They run without Slack's SDK.
+Verified live on Slack on 2026-12-24, by a test bot posting in a public channel:
 
-Not verified, because it needs a real workspace:
+- a plain question with no paper;
+- a zip attached to a channel mention, with a note;
+- a re-review by sending the file with the word "re-review";
+- a private repository link (the access request);
+- "done" after it (the retry).
 
-- the Socket Mode connection and the two event subscriptions in the manifest;
-- whether Slack includes attached files in a channel `app_mention` event (see the note under
-  the [app manifest](#app-manifest));
-- the file download with the bot token, and the upload of the review file;
-- how first replies look in Slack's own text formatting;
+Unit tests only: `bot/slack_logic.py` and `bot/chat_logic.py`, which decide what an event means
+and what the bot answers, are tested without Slack's SDK. That includes re-review inside a
+thread, where the thread is a list of made-up messages.
+
+- Re-review inside a thread, live: not run yet. This line will be updated once it has been run.
+
+Not verified:
+
+- direct messages (a test bot can't send one) and private channels;
+- reading a thread through Slack's API (`conversations.replies`) with the `channels:history`
+  and `groups:history` scopes, and downloading the bot's own earlier review file;
+- `.pdf` and `.docx` through Slack (they have unit tests);
+- posting the review as text when the file upload fails;
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake).
 
 ### Repeating the checks with a test bot
@@ -275,7 +321,11 @@ typing. Bots can't message each other directly, so it posts in a public channel.
 python scripts/slack_smoke.py --list
 python scripts/slack_smoke.py --channel C0123 --text "hi, what can you do?" --replies 1
 python scripts/slack_smoke.py --channel C0123 --text "focus on the method" --file paper.zip
+python scripts/slack_smoke.py --channel C0123 --thread 1700000000.000100 --text "re-review"
 ```
+
+`--thread` takes the `ts` of a thread's first message (the "sent message" value an earlier run
+printed) and posts inside that thread, which is how to check re-review inside a thread.
 
 Don't post an unpublished paper in a channel other people can read.
 
@@ -285,7 +335,8 @@ Don't post an unpublished paper in a channel other people can read.
 |---|---|---|
 | `Set SLACK_BOT_TOKEN and SLACK_APP_TOKEN in .env` at startup, exit code 2 | One or both tokens are missing. The message names the missing ones. | Fill them in (section 2, steps 3 and 4). |
 | "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID" | Your ID is not in `SLACK_ALLOWED_USER_IDS`. | Send the owner the ID in the reply. The owner adds it and restarts the bot. |
-| The help reply to a channel mention that had a paper attached | Slack may not have sent the file with the mention. | The owner adds the extra scopes and events described under the [app manifest](#app-manifest). Until then, send the paper in a direct message. |
+| The help reply to a channel mention that had a paper attached | Slack may not have sent the file with the mention. | The owner adds the events described under the [app manifest](#app-manifest). Until then, send the paper in a direct message. |
+| "I couldn't find an earlier paper of yours to review again." after "re-review" in a thread | The thread has no paper from you, or the bot could not read it: the app lacks `channels:history` (or `groups:history` in a private channel). | Send the new version with the word "re-review". The owner adds the scopes and reinstalls the app (see the [app manifest](#app-manifest)). |
 | "I couldn't download `name` from Slack." | The download with the bot token failed, for example because the `files:read` scope is missing. | Send it again or in a direct message. The owner checks the app's scopes. |
 | "I can review .docx, .pdf, .tex, .zip files; `name` isn't one." | Wrong file type. | Convert it, or zip the LaTeX source. |
 | "`name` is over 20 MB." | File too large. | Send a zip of just the paper, or a repository link. |

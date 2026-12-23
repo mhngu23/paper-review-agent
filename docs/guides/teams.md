@@ -173,8 +173,9 @@ For a private repository the bot needs access as its bot account:
    names the GitHub account to invite.
 3. On GitHub, open the repository's **Settings → Collaborators → Add people** and invite that
    account. Read access is enough.
-4. Say "done", or send the link again. Your next message that has no paper makes the bot
-   retry the link, whatever it says.
+4. Say "done" ("invited", "added you" and "try again" work too), or send the link again. Only
+   those words make the bot retry the link. Any other message is answered as usual, and the
+   link stays waiting.
 5. The bot fetches the link again and reviews it as a normal review, with the note from your
    first message.
 

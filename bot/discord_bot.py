@@ -50,7 +50,7 @@ NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its 
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")
 REREVIEW_WORDS = re.compile(r"\b(re-?review|review|again|re-?check|look)\b", re.IGNORECASE)
-DONE_WORDS = re.compile(r"\b(done|invited|added you|try again)\b", re.IGNORECASE)
+DONE_WORDS = core.DONE_WORDS
 HISTORY_LIMIT = 50
 
 

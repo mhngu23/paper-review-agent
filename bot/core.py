@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import stat
 import sys
@@ -29,6 +30,9 @@ __all__ = ["ACCEPTED", "OVERLEAF_HELP", "AccessNeeded", "ReviewResult", "SourceE
            "without_github_link"]
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
+# What a requester says once the bot account has been invited: the only words that retry a
+# repository link that is waiting on an invitation. Every front end uses this one list.
+DONE_WORDS = re.compile(r"\b(done|invited|added you|try again)\b", re.IGNORECASE)
 
 ReviewFn = Callable[[Path], Awaitable[ReviewResult]]
 ReplyFn = Callable[[ReviewResult], Awaitable[None]]
