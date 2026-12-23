@@ -262,4 +262,4 @@ Bots can't DM each other, so the test bot always mentions the review bot in a ch
 | "Private repos aren't set up on this bot" | The PC has no `GITHUB_TOKEN` and no `gh` login. | Send a zip, or the owner sets up a bot account. |
 | "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
 | "You already have a review in progress. I'll do one paper at a time." | Your earlier review has not finished. | Wait for it. |
-| "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner runs `python scripts/sync_skills.py`. |
+| "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner restores the bundled skills with `git checkout -- skills/default`, then runs `python scripts/sync_skills.py` to confirm. |

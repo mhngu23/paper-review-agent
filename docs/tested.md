@@ -11,9 +11,14 @@ Every claim here is either something that was run live, with the date, or marked
 | **GitHub** | Downloading a private repository for the owner through the GitHub CLI login, directly against GitHub. | Accepting a real collaborator invitation (unit tests with GitHub replaced by a fake). |
 | **Slack** | Live on 2026-12-24, by a test bot posting in a public channel: a plain question; a zip attached to a channel mention, with a note; a re-review by sending the file with the word "re-review"; a re-review asked for inside the review's thread with nothing attached (after a restart, so the paper and the earlier review both came from the thread); a private repository link (the access request); "done" after it (the retry). | DMs and private channels. `.pdf` and `.docx` through Slack (they have unit tests). |
 | **Microsoft Teams** | Unit tests. | Running against a tenant. |
-| **Tasks: summarize, writing check, reference check** | Unit tests: which words select each task, the first reply and the result named after it, the file name, the skills each loads, and that only a review is ever used as a previous review. | Any run against a model, on any connector. The summaries, writing checks and reference checks themselves, the `paper-summary` skill and the citation scripts inside a run are unverified. |
-| **Default skill set (rebuilt 2026-12-24)** | The pins match the synced copies; the tool policy for skill scripts has unit tests. | A review with the new skill set. The reviews listed above were run with the earlier one. |
+| **Tasks: summarize, writing check, reference check** | Live on Slack on 2026-12-24, by a test bot in a public channel: "summarize this" with a zip attached; then "check the references" and "check the writing" asked inside that thread with nothing attached. Each first reply named the task, and each result arrived as its own file. The reference check ran the citation script, matched the one cited work against arXiv, and reported that the paper lists it but never cites it. Unit tests cover which words select each task. | The three tasks on Discord, Teams and the command line (unit tests). A paper with a long reference list. |
+| **Default skill set (rebuilt 2026-12-24)** | The pins match the bundled copies; the tool policy for skill scripts has unit tests. A review of the synthetic paper with the new set, through the command line: see the line below the table. | |
 | **Slack: a co-author asks in a thread** | Unit tests: any allowlisted requester gets the thread's most recent paper from an allowlisted member, and the bot's most recent complete review there. | Live. The live thread check above was the same person asking. |
+
+The review with the rebuilt skill set was run through the command line on 2026-12-24, on the
+synthetic paper: it loaded `peer-review` and `claim-audit`, ran `bib_lint.py` and
+`verify_citations.py`, and finished in 11 turns with a claim table (claim, location, evidence,
+verdict, fix).
 
 The [Discord guide](guides/discord.md) explains how to repeat the live checks with a test
 bot and `scripts/discord_smoke.py`; the [Slack guide](guides/slack.md) does the same with

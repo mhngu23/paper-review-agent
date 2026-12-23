@@ -5,6 +5,8 @@
 # The default skill set: which skills every deployment loads, and their pinned versions.
 /skills/defaults.txt          @mhngu23
 /skills/defaults.lock.json    @mhngu23
+/skills/default/              @mhngu23
+/skills/THIRD_PARTY_NOTICES.md @mhngu23
 # This repo's own skills, loaded straight from the repo without a pin.
 /skills/own/                  @mhngu23
 # The code that enforces the pins and the tool policy, so the lock can't be bypassed.

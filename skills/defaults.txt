@@ -3,7 +3,6 @@
 # Add your own skills in skills/local.txt instead.
 peer-review
 scientific-critical-thinking
-paper-self-review
 unslop-academic-writing
 abstract-and-title
 kalaris-citation-verification

@@ -288,4 +288,4 @@ Not verified:
 | "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, or there was none. | Send the link again. |
 | "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
 | "You already have a review in progress. I'll do one paper at a time." | Your earlier review has not finished. | Wait for it. |
-| "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner runs `python scripts/sync_skills.py`. |
+| "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner restores the bundled skills with `git checkout -- skills/default`, then runs `python scripts/sync_skills.py` to confirm. |

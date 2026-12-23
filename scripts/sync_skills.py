@@ -1,18 +1,21 @@
-"""Sync the reviewer's skills from a local skills folder (default ~/.claude/skills).
+"""Check the reviewer's skills, and copy a deployment's local extras.
 
-  python scripts/sync_skills.py              copy defaults + local extras, verify defaults
-  python scripts/sync_skills.py --update-lock   re-pin the defaults (maintainers only)
+  python scripts/sync_skills.py                 verify the bundled defaults, copy local extras
+  python scripts/sync_skills.py --refresh       maintainers: re-copy the defaults from --source
+  python scripts/sync_skills.py --update-lock   maintainers: --refresh, then re-pin the defaults
 
-Defaults are listed in skills/defaults.txt and pinned in skills/defaults.lock.json.
-If your copy of a default skill differs from the pin, the sync fails: the bot only
-runs the agreed versions. To change the defaults, edit defaults.txt, run
---update-lock, and open a pull request; CODEOWNERS must approve it.
+The default skills are bundled in skills/default/ (third-party, MIT; credits in
+skills/THIRD_PARTY_NOTICES.md), listed in skills/defaults.txt and pinned in
+skills/defaults.lock.json. If a bundled skill differs from its pin, this fails and the bot
+refuses to run: it only runs the agreed versions. To change the defaults, edit defaults.txt,
+run --update-lock, and open a pull request; CODEOWNERS must approve it.
 
-Local extras: list skill folder names in skills/local.txt (gitignored).
+Local extras: list skill folder names in skills/local.txt (gitignored). They are copied from
+--source (default ~/.claude/skills) into skills/local/.
 This repo's own skills (skills/own/) are committed and loaded from there: nothing is
 copied for them and they are not pinned.
 
-The source folder is only read. Copies go to skills/default/ and skills/local/ in this repo.
+The source folder is only read.
 """
 
 from __future__ import annotations
@@ -41,9 +44,12 @@ def copy_skill(src_root: Path, name: str, dst_root: Path) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, default=Path.home() / ".claude" / "skills")
+    parser.add_argument("--refresh", action="store_true",
+                        help="re-copy the default skills from --source over the bundled copies")
     parser.add_argument("--update-lock", action="store_true",
-                        help="re-pin defaults to the synced versions (needs code-owner review)")
+                        help="--refresh, then re-pin the defaults (needs code-owner review)")
     args = parser.parse_args()
+    refresh = args.refresh or args.update_lock
 
     defaults = ss.read_list(ss.DEFAULTS_LIST)
     own = ss.own_names()
@@ -53,16 +59,17 @@ def main() -> int:
         return 1
     missing = []
     ss.DEFAULT_DIR.mkdir(parents=True, exist_ok=True)
-    for name in defaults:
-        if not copy_skill(args.source, name, ss.DEFAULT_DIR):
-            missing.append(name)
-    # drop synced defaults that are no longer listed
-    for stale in ss.DEFAULT_DIR.iterdir():
-        if stale.is_dir() and stale.name not in defaults:
-            shutil.rmtree(stale)
-    if missing:
-        print(f"missing in {args.source}: {', '.join(missing)}", file=sys.stderr)
-        return 1
+    if refresh:
+        for name in defaults:
+            if not copy_skill(args.source, name, ss.DEFAULT_DIR):
+                missing.append(name)
+        # drop bundled defaults that are no longer listed
+        for stale in ss.DEFAULT_DIR.iterdir():
+            if stale.is_dir() and stale.name not in defaults:
+                shutil.rmtree(stale)
+        if missing:
+            print(f"missing in {args.source}: {', '.join(missing)}", file=sys.stderr)
+            return 1
 
     if args.update_lock:
         lock = {"note": "Pinned default skills. Changes need code-owner approval; see skills/README.md.",

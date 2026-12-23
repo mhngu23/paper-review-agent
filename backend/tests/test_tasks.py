@@ -85,7 +85,7 @@ def test_an_unknown_task_name_is_refused():
 
 def test_each_task_loads_only_its_own_skills():
     assert set(tasks.get("review").skills) == {
-        "peer-review", "scientific-critical-thinking", "paper-self-review", "unslop-academic-writing",
+        "peer-review", "scientific-critical-thinking", "claim-audit", "unslop-academic-writing",
         "kalaris-citation-verification", "bibtex-hygiene"}
     assert tasks.get("summarize").skills == ("paper-summary",)
     assert set(tasks.get("writing").skills) == {"unslop-academic-writing", "abstract-and-title"}

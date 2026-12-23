@@ -26,7 +26,7 @@ needs, plus any local extras:
 
 | Task | Selected by | Skills loaded | Output file |
 |---|---|---|---|
-| Review | the default; "re-review" always | peer-review, scientific-critical-thinking, paper-self-review, unslop-academic-writing, kalaris-citation-verification, bibtex-hygiene | `review-<name>.md` |
+| Review | the default; "re-review" always | peer-review, scientific-critical-thinking, claim-audit (own), unslop-academic-writing, kalaris-citation-verification, bibtex-hygiene | `review-<name>.md` |
 | Summarize | "summarize", "tl;dr", "give me a summary" | paper-summary (this repo's own, in `skills/own/`) | `summary-<name>.md` |
 | Writing check | "check the writing", "proofread", "does it sound AI-written" | unslop-academic-writing, abstract-and-title | `writing-<name>.md` |
 | Reference check | "check the references", "verify the citations", "reference check" | kalaris-citation-verification, bibtex-hygiene | `references-<name>.md` |

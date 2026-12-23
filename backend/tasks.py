@@ -62,7 +62,7 @@ _TASKS = {t.name: t for t in (
 ## Figures and tables
 ## References (what was checked, how, and what failed or could not be checked)
 ## Questions for the authors""",
-        skills=("peer-review", "scientific-critical-thinking", "paper-self-review", "unslop-academic-writing",
+        skills=("peer-review", "scientific-critical-thinking", "claim-audit", "unslop-academic-writing",
                 "kalaris-citation-verification", "bibtex-hygiene"),
     ),
     Task(

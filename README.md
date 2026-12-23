@@ -9,7 +9,7 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-green"></a>
 </p>
 
-## A research partner for the whole team
+## A research partner for your group, or just for you
 
 An AI skill on one person's laptop helps one person. The review stays in their terminal, and
 co-authors hear about it second-hand.
@@ -25,8 +25,15 @@ ask for another pass when the new version is ready.
 | Who can ask for it | Whoever has the setup | Anyone the owner allows, with no install |
 | Follow-up | Start again from scratch | Say "re-review" in the same thread |
 
-It is self-hosted: it runs on one PC in your group, with your own Claude login, and it deletes
-its copy of the paper when it finishes.
+**Working alone?** Research can be solitary: a thesis chapter at midnight, an independent
+project with no lab down the corridor, weeks between meetings with an advisor. Message the bot
+directly and you have someone to hand the draft to at any hour. It reads all of it, tells you
+where the problems are and why, and reads it again when you have fixed them. It does not
+replace colleagues or an advisor's judgement, but it means you never have to wait to find out
+what a careful reader would say.
+
+It is self-hosted: it runs on one PC, yours or your group's, with your own Claude login, and
+it deletes its copy of the paper when it finishes.
 
 ## See it
 
@@ -41,24 +48,30 @@ its copy of the paper when it finishes.
   </tr>
 </table>
 
-<sub>Both are replays rendered from the messages and review text of real sessions, not screen
-recordings, with a synthetic test paper and the bot under its current name. The banner at the
-top is an illustration.</sub>
+<p align="center">
+  <img alt="Replay of a real Slack session: a summary, a reference check and a writing check asked for in one thread" src="docs/demo-tasks.gif" width="760">
+</p>
+<p align="center"><sub><b>Other tasks, in one Slack thread.</b> A summary for a co-author, then a reference check, then a writing check.</sub></p>
+
+<sub>All three are replays rendered from the messages and output text of real sessions, not
+screen recordings, with a synthetic test paper and the bot under its current name. The banner
+at the top is an illustration.</sub>
 
 ## What it can do
 
 Each kind of help is a **task**. Say which one in your message ("summarize this", "check the
-references"); with none named, it is a review. The rest are being built on the same connectors
-and safety rules.
+references"); with none named, it is a review. More are planned on the same connectors and
+safety rules.
 
 | Task | What you get | State |
 |---|---|---|
 | **Review** | Major and minor issues, writing, figures, references and questions, each with its location in the paper | ✅ Available |
 | **Re-review** | Which earlier issues the new version fixed | ✅ Available |
-| **Summarize** | A faithful one-page summary for a co-author, with numbers and locations and no evaluation | ✅ Available (unit tests; live run pending) |
-| **Writing check** | AI-sounding prose, unclear claims, abstract and title, each with a concrete rewrite | ✅ Available (unit tests; live run pending) |
-| **Reference check** | Whether each cited work exists and matches, with how it was checked | ✅ Available (unit tests; live run pending) |
+| **Summarize** | A faithful one-page summary for a co-author, with numbers and locations and no evaluation | ✅ Available |
+| **Writing check** | AI-sounding prose, unclear claims, abstract and title, each with a concrete rewrite | ✅ Available |
+| **Reference check** | Whether each cited work exists and matches, with how it was checked | ✅ Available |
 | **Reference finder**, **correctness check**, **idea check**, **code check**, **rebuttal** | | 🔜 Planned |
+| **Agents that discuss a paper among themselves**, with a person verifying the outcome | | 🔜 Planned |
 
 It reads a `.pdf`, a `.docx`, a `.tex` file, a `.zip` of LaTeX source, or a GitHub link, public
 or private. A note in the same message, such as *"focus on whether the experiments support the
@@ -71,7 +84,7 @@ You need Python 3.12 or newer and [Claude Code](https://claude.com/claude-code) 
 ```powershell
 python -m venv .venv; .venv\Scripts\Activate.ps1
 pip install -r bot/requirements.txt        # or backend/requirements.txt for the command line only
-python scripts/sync_skills.py              # copies and verifies the review skills
+python scripts/sync_skills.py              # checks the bundled skills against their pinned versions
 copy .env.example .env                     # then replace each "..." your connector needs
 ```
 
@@ -107,6 +120,19 @@ Then pick where your team talks and follow its guide:
 
 ## Licence
 
-[MIT](LICENSE). It covers this repository's own code and documentation, including the one skill
-written for it (`skills/own/`). The other skills are other people's work, are not in this
-repository, and keep their own licences ([details](skills/README.md)).
+[MIT](LICENSE). It covers this repository's own code and documentation, including the skills
+written for it (`skills/own/`). The bundled skills in `skills/default/` are other people's
+work under their own MIT licences ([notices](skills/THIRD_PARTY_NOTICES.md)).
+
+## Acknowledgements
+
+The reviewing, writing and citation skills come from
+[Research Agent Skills](https://github.com/KalarisLabs/research-agent-skills) by Kalaris Labs,
+two of them adapted there from
+[Scientific Agent Skills](https://github.com/K-Dense-AI/scientific-agent-skills) by K-Dense.
+Both are MIT-licensed and worth a look in their own right. The agent runs on the
+[Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), with
+[discord.py](https://github.com/Rapptz/discord.py),
+[Bolt for Python](https://github.com/slackapi/bolt-python), the
+[Microsoft 365 Agents SDK](https://github.com/microsoft/Agents-for-python) and
+[python-docx](https://github.com/python-openxml/python-docx).
