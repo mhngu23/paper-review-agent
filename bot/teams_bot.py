@@ -5,10 +5,14 @@ REQUIRES a work or school Microsoft 365 tenant that allows custom app upload
 tenant you can still test locally with the Microsoft 365 Agents Playground.
 
 Triggers: a 1:1 chat with the bot, or an @mention in a channel or group chat,
-with the paper attached. The bot answers at once, runs the review in the
-shared queue (bot/core.py), and posts the review later in the same conversation.
-Channel files live in SharePoint; without Graph permissions the bot can't open
-them and asks for the file in a 1:1 chat instead.
+with the paper attached or a GitHub repo link pasted. The bot answers at once, runs
+the review in the shared queue (bot/core.py), and posts the review later in the same
+conversation. Channel files live in SharePoint; without Graph permissions the bot
+can't open them and asks for the file in a 1:1 chat instead.
+
+This file is only the adapter. What a message means, the first replies, and what is
+remembered per requester (a link waiting on an invitation, the last review for a
+re-review) live in bot/teams_logic.py, which has no SDK import and is what the tests run.
 """
 
 from __future__ import annotations
@@ -37,11 +41,7 @@ from microsoft_agents.hosting.core.app import AttachmentDownloader, M365Attachme
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
-
-CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
-                "I delete my copy when the review is done.")
-HELP = ("Send me a paper in this 1:1 chat, or @mention me with it: attach a .pdf, .docx, .tex, "
-        "or a .zip of the LaTeX source, or paste a public GitHub repo link. " + CONSENT_NOTE)
+import teams_logic  # noqa: E402
 
 CONFIG = load_configuration_from_env(os.environ)
 STORAGE = MemoryStorage()
@@ -54,7 +54,7 @@ AGENT_APP = AgentApplication[TurnState](
     **CONFIG,
 )
 QUEUE = core.ReviewQueue()
-ALLOWED_USERS = core.id_set("TEAMS_ALLOWED_USER_IDS")   # Entra object IDs (aadObjectId)
+HANDLER = teams_logic.Handler(QUEUE)   # reads TEAMS_ALLOWED_USER_IDS / TEAMS_OWNER_USER_IDS (Entra object IDs)
 APP_ID = os.environ.get(_SC + "CLIENTID", "")
 
 
@@ -65,55 +65,13 @@ def _user_id(context: TurnContext) -> str:
 
 @AGENT_APP.activity("message")
 async def on_message(context: TurnContext, state: TurnState) -> None:
-    uid = _user_id(context)
-    if ALLOWED_USERS and uid not in ALLOWED_USERS:
-        await context.send_activity("Sorry, you're not on this bot's allowlist. Ask its owner to add you.")
-        return
-
     files = [f for f in (state.temp.input_files or []) if f.filename]
     names = [a.name for a in (context.activity.attachments or []) if a.name]
-    link = core.find_github_link(context.activity.text or "") if not files else None
-    if link:
-        import asyncio
-        inbox = core.new_inbox()
-        try:
-            path = await asyncio.to_thread(core.download_github, link, inbox)
-        except core.SourceError as e:
-            core._rmtree(inbox)
-            await context.send_activity(str(e))
-            return
-        await _queue(context, uid, path, link.label)
-        return
-    if not files and core.has_overleaf_link(context.activity.text or ""):
-        await context.send_activity(core.OVERLEAF_HELP)
-        return
-    if not files:
-        if names:  # e.g. a channel file stored in SharePoint that we can't download
-            await context.send_activity(f"I couldn't download `{names[0]}`. "
-                                        "Channel files need extra permissions; please send it to me in a 1:1 chat.")
-        else:
-            await context.send_activity(HELP)
-        return
-    papers = [f for f in files if not core.check_file(f.filename, len(f.content))]
-    if not papers:
-        await context.send_activity(core.check_file(files[0].filename, len(files[0].content)))
-        return
-    if len(papers) > 1:
-        await context.send_activity("Please send one paper per message (zip several files together).")
-        return
-
-    paper = papers[0]
-    inbox = core.new_inbox()
-    path = inbox / Path(paper.filename).name
-    path.write_bytes(paper.content)
-    await _queue(context, uid, path, paper.filename)
-
-
-async def _queue(context: TurnContext, uid: str, path: Path, label: str) -> None:
     reference = context.activity.get_conversation_reference()
     requester = context.activity.from_property
+    bot = getattr(context.activity, "recipient", None)
 
-    async def reply(result: core.ReviewResult) -> None:
+    async def deliver(label: str, result: core.ReviewResult) -> None:
         async def send(ctx: TurnContext) -> None:
             status = "Review ready" if not result.is_error else f"Review incomplete ({result.subtype})"
             mention = f"<at>{requester.name}</at>"
@@ -123,17 +81,8 @@ async def _queue(context: TurnContext, uid: str, path: Path, label: str) -> None
             await ctx.send_activity(msg)
         await ADAPTER.continue_conversation(APP_ID, reference.get_continuation_activity(), send)
 
-    try:
-        ahead = QUEUE.submit(core.Job(uid, path, reply))
-    except core.AlreadyQueued:
-        await context.send_activity("You already have a review in progress. I'll do one paper at a time.")
-        return
-    except core.QueueFull:
-        await context.send_activity("The queue is full right now. Please try again later.")
-        return
-    where = "starting now" if ahead == 0 else f"{ahead} review(s) ahead of yours"
-    await context.send_activity(f"Got `{label}`. Working on it ({where}); "
-                                f"a full review takes a few minutes. {CONSENT_NOTE}")
+    await HANDLER.handle(_user_id(context), context.activity.text, files, names,
+                         context.send_activity, deliver, bot_name=getattr(bot, "name", None))
 
 
 async def messages(request: web.Request) -> web.Response:

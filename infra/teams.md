@@ -32,7 +32,25 @@ You do the portal sign-ins.
 - [ ] Add `color.png` (192×192) and `outline.png` (32×32, transparent), then zip the three files (not the folder).
 - [ ] In Teams, go to **Apps → Manage your apps → Upload an app → Upload a custom app** and pick the zip.
 - [ ] Allowlist: add the friends' Entra object IDs to `TEAMS_ALLOWED_USER_IDS`.
+- [ ] Owner: put your own Entra object ID in `TEAMS_OWNER_USER_IDS`. Only the owner can have the bot review private repositories that belong to the bot's own GitHub account. Empty means nobody.
 
-Limits: files sent in a 1:1 chat arrive directly. Files in channels and group chats live in
-SharePoint, and the bot can't open them without Microsoft Graph permissions that an admin
-must grant, so it asks for the file in a 1:1 chat instead.
+## What requesters can do
+- **Send a paper:** attach a .pdf, .docx, .tex or a .zip of the LaTeX source, or paste a GitHub repo link, in a 1:1 chat or with an @mention. One paper per message.
+- **Add a note:** any other text in the message ("focus on the method section") goes to the reviewer. The bot's own @mention is removed first.
+- **Private repositories:** if the bot's GitHub account can't see the repository, the bot answers with an access request naming the account to invite. After inviting it, send the link again or just say "done": the bot retries the link it asked about with your next message that has no paper. That retry is a normal review.
+- **Re-review:** send the new version (file or link) in the same message as the word "re-review". The bot compares it with the last review it posted to you. If it has none, it says so and reviews normally.
+- **First replies** are written by a small model in answer to what was said, with the fixed text as the fallback (`ACK_STYLE=template` turns the model off). The allowlist refusal is always fixed text.
+
+None of this needs extra administrator permissions.
+
+Limits:
+- Files sent in a 1:1 chat arrive directly. Files in channels and group chats live in
+  SharePoint, and the bot can't open them without Microsoft Graph permissions that an admin
+  must grant, so it asks for the file in a 1:1 chat instead.
+- The bot can't read Teams chat history, so "re-review" with nothing attached doesn't work
+  here as it does on Discord: the new version has to be in the message.
+- The pending link and the last review are kept per requester, in memory only. Only the text
+  of the bot's own last successful review is kept, never the paper, and a failed or incomplete
+  review doesn't replace it. Both are forgotten when the bot restarts.
+- These features are covered by tests of `bot/teams_logic.py` without the Teams SDK. The
+  adapter in `bot/teams_bot.py` has not been run against a real tenant.

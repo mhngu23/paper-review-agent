@@ -65,7 +65,7 @@ keep it to a small private group, or switch to an API key.
 | Path | What |
 |---|---|
 | `backend/review.py`, `backend/policy.py` | Reviewer and tool policy |
-| `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py` | Shared bot logic and the two adapters |
+| `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py`, `bot/teams_logic.py` | Shared bot logic, the two adapters, and what the Teams bot does with a message |
 | `skills/` | Default skill set (locked: list + pinned hashes, changes need code-owner approval) and optional local extras; skill files are synced, not committed ([details](skills/README.md)) |
 | `infra/` | Discord and Teams setup checklists, Teams manifest template |
 
