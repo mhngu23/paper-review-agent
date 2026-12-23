@@ -2,7 +2,7 @@
 # Discord
 discord.py>=2.4
 # Slack (Socket Mode; its async handler uses aiohttp)
-slack_bolt>=1.31
+slack_bolt>=1.31.2
 aiohttp>=3.9
 # Teams (needs a work/school Microsoft 365 tenant)
 microsoft-agents-hosting-aiohttp>=1.11
