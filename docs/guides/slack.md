@@ -1,0 +1,277 @@
+# Slack guide
+
+How to set up, run and use the review bot on Slack. The bot answers a direct message, or a
+message that @mentions it in a channel it was added to, in a thread on that message: one
+first reply, then the review.
+
+> **Status: unit tests only.** The Slack connector has not been run in a Slack workspace.
+> Treat the first run as a test and expect to adjust something. Section 6 lists what is not
+> verified.
+
+Other connectors: [Discord](discord.md), [Teams](teams.md), [command line](cli.md).
+Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
+
+## 1. What you need
+
+| Item | Detail |
+|---|---|
+| A Slack workspace | The free plan is expected to be enough. |
+| Permission to install an app | You are the workspace owner, or an admin approves the app. |
+| Two tokens | A bot token (`xoxb-...`) and an app-level token (`xapp-...`), both created in the steps below. |
+| The reviewer installed on a PC | The install steps in the [README](../../README.md#setup), with Claude Code logged in on that PC or an API key set. |
+| Optional: a GitHub account for the bot | Only for private repositories. See [Private repositories](#private-repositories). |
+
+The bot uses Socket Mode: it connects out from the PC to Slack, so it needs no public URL, no
+tunnel and no Azure. Setup should take about 10 minutes; that figure is an estimate, since the
+steps have not been run end to end. The PC has to stay on while people want reviews.
+
+## 2. Set up
+
+1. **Install the reviewer.** Follow [Setup in the README](../../README.md#setup) (virtual
+   environment, `pip install -r bot/requirements.txt`, `python scripts/sync_skills.py`, copy
+   `.env.example` to `.env`).
+2. **Create the app from the manifest.** At https://api.slack.com/apps, click **Create New
+   App → From a manifest**, pick the workspace, choose YAML and paste the
+   [app manifest](#app-manifest) below.
+3. **App token.** Under **Basic Information → App-Level Tokens**, click **Generate Token and
+   Scopes**, add the scope `connections:write`, and copy the `xapp-...` token into `.env` as
+   `SLACK_APP_TOKEN`. This token only opens the Socket Mode connection.
+4. **Bot token.** Under **Install App**, click **Install to Workspace** and allow it. Copy the
+   **Bot User OAuth Token** (`xoxb-...`) into `.env` as `SLACK_BOT_TOKEN`. Never commit either
+   token or paste it in chat. If one leaks, revoke it on the same page.
+5. **Allowlist.** In Slack, open a person's profile → **⋮ → Copy member ID** (it starts with
+   `U`). Put the IDs in `SLACK_ALLOWED_USER_IDS`, separated by commas. Someone who is not
+   listed gets a reply that shows their member ID, so they can send it to you.
+6. **Owner.** Put your own member ID in `SLACK_OWNER_USER_IDS`. See
+   [Private repositories](#private-repositories) for what this controls.
+7. **GitHub account.** With nothing set, the bot reads GitHub as the `gh` CLI login on the PC,
+   which is your own account. For a workspace you share with other people, create a separate
+   GitHub account and put its token in `GITHUB_TOKEN`. The reason is in
+   [Private repositories](#private-repositories).
+8. **Add the bot to a channel** if you want it to answer mentions there: `/invite @Paper Reviewer`.
+
+### App manifest
+
+```yaml
+display_information:
+  name: Paper Reviewer
+  description: Reviews research paper drafts for their authors.
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: Paper Reviewer
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - im:history
+      - chat:write
+      - files:read
+      - files:write
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.im
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
+```
+
+What each entry is for:
+
+| Entry | Why the bot needs it |
+|---|---|
+| `app_mentions:read` + event `app_mention` | To receive a message that @mentions the bot in a channel it was added to. |
+| `im:history` + event `message.im` | To receive direct messages sent to the bot. |
+| `chat:write` | To post first replies in a thread. |
+| `files:read` | To download the paper attached to a message, with the bot token. |
+| `files:write` | To upload the review as `review-<name>.md`. |
+| `messages_tab_enabled` | So people can send the bot a direct message at all. |
+| `socket_mode_enabled` | Events arrive over the connection the bot opens; there is no request URL. |
+
+The manifest does not ask for `channels:history`, so the bot can't read channel messages that
+don't mention it.
+
+**If a paper attached to a channel mention gets the help reply.** It is not known whether
+Slack includes attached files in a channel `app_mention` event. If it does not, add the scope
+`channels:history` (and `groups:history` for private channels) and the events
+`message.channels` (and `message.groups`), then reinstall the app. The code already handles
+those events: it ignores channel messages that don't mention the bot, and handles a message
+that arrives both ways once.
+
+## 3. Settings
+
+All of these go in `.env`. IDs are separated by commas.
+
+| Name | What it does | Empty means |
+|---|---|---|
+| `SLACK_BOT_TOKEN` | Bot User OAuth Token (`xoxb-...`). Posts messages, downloads the paper, uploads the review. | The bot prints which setting is missing and exits with code 2. |
+| `SLACK_APP_TOKEN` | App-level token (`xapp-...`) with `connections:write`. Opens the Socket Mode connection. | Same: a message and exit code 2. |
+| `SLACK_ALLOWED_USER_IDS` | Member IDs (`U...`) that may request reviews. | Nobody can. The bot prints a warning at startup. |
+| `SLACK_OWNER_USER_IDS` | Member IDs of the owner. Only they get reviews of private repositories that the bot account itself owns. | Nobody gets those. |
+
+Settings shared by every connector (`REVIEW_MAX_BUDGET_USD`, `REVIEW_MAX_TURNS`,
+`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `ACK_STYLE`, `ACK_MODEL`, `GITHUB_TOKEN`,
+`ANTHROPIC_API_KEY`) are listed in the [README](../../README.md#shared-settings).
+
+## 4. Run it
+
+```powershell
+.venv\Scripts\Activate.ps1
+python bot/slack_bot.py
+```
+
+At startup it deletes any paper copies left by an earlier run, then connects to Slack. Stop it
+with Ctrl+C.
+
+To try it: in Slack, find the app under **Apps**, open its **Messages** tab and send it a
+paper. Then, in a channel the bot was added to, post `@Paper Reviewer` with a paper attached.
+
+## 5. Use it
+
+This section is for a requester: someone on the bot's allowlist.
+
+### Send a paper
+
+Send the bot a direct message, or @mention it in a channel it was added to, with one of these
+in the same message:
+
+| Kind | How |
+|---|---|
+| PDF | Attach the `.pdf`. |
+| Word | Attach the `.docx`. Word comments and tracked changes are not read. |
+| One LaTeX file | Attach the `.tex`. |
+| LaTeX project | Attach a `.zip` of the source folder. |
+| GitHub repository | Paste the link, to the repository or to a folder in it (`https://github.com/user/repo/tree/main/paper`). |
+| Overleaf | Not by link. In Overleaf, use **Menu → Download → Source** and attach that `.zip`. |
+
+Rules: one paper per message, and a file can be at most 20 MB.
+
+The bot replies once straight away (the first reply) in a thread on your message, or in the
+thread your message is already in. It then says nothing until the review, which it uploads to
+the same thread as `review-<name>.md`, with a mention. If the upload fails, it posts the
+review as text in the thread instead. A review takes a few minutes. Reviews run one at a
+time, and you can have one waiting or running at a time.
+
+Only send a paper you wrote or whose author agreed to the review.
+
+### Add a note
+
+Anything else you write in the message is the note, which sets the review's focus or scope:
+"focus on the method section". The bot's mention and the GitHub link that is the paper are
+taken out of the note.
+
+### GitHub links
+
+A public repository is downloaded without credentials.
+
+For a private repository the bot needs access as its bot account:
+
+1. Send the link.
+2. If the bot account can't see the repository, the first reply is an access request that
+   names the GitHub account to invite.
+3. On GitHub, open the repository's **Settings → Collaborators → Add people** and invite that
+   account. Read access is enough.
+4. Say "done", or send the link again. Your next message that has no paper makes the bot
+   retry the link, whatever it says.
+5. The bot fetches the link again and reviews it as a normal review, with the note from your
+   first message.
+
+The bot accepts an invitation only for the repository you linked. It also sends the access
+request when the link has a typo, because GitHub does not say which of the two it is.
+
+### Private repositories
+
+> **Known limit.** Any allowlisted requester can get a review of any private repository the
+> bot account can read, by pasting its link. Only private repositories owned by the bot
+> account itself are restricted to the owner (`SLACK_OWNER_USER_IDS`). With the default setup
+> the bot account is the owner's own GitHub login, so this includes the owner's organization
+> repositories and the repositories the owner collaborates on.
+>
+> For any shared deployment, use a dedicated bot account: a separate GitHub account with its
+> token in `GITHUB_TOKEN`. It can read only the repositories people invited it to.
+
+### Re-review
+
+A re-review starts with a section on what changed since the earlier review.
+
+On Slack the bot does not look up earlier messages, so it works differently from Discord:
+
+1. Send the new version (the file or the repository link) in the same message as the word
+   "re-review" or "review it again".
+2. The bot compares it with the last review it finished for you, which it holds in memory.
+
+If it holds no earlier review for you, it says so and does a normal review. "re-review" with
+no paper gets a reply asking for the new version. The bot remembers only the text of its last
+successful review for each requester, never the paper, and forgets it when it restarts.
+
+### What the bot will not do
+
+- Hold a conversation. Each message gets one first reply; a message with no paper gets the
+  help text.
+- Answer someone who is not on the allowlist, apart from the refusal that shows their member
+  ID. Their file is not downloaded.
+- Read channel messages that don't mention it.
+- Look up an earlier paper or review in the chat.
+- Open Overleaf links.
+- Review two papers from one message, or two papers for one requester at the same time.
+- Keep the paper. Its copy is deleted when the review ends. Slack keeps your upload until you
+  delete it.
+- Answer other bots, or edited messages.
+
+Anything posted in a channel is visible to its members. Use a direct message for an
+unpublished paper.
+
+## 6. Limits and what has been tested
+
+Limits:
+
+- Attachments: `.pdf`, `.docx`, `.tex`, `.zip`, 20 MB at most. A file over the limit or of
+  another type is refused by name without being downloaded. A zip can hold at most 2000
+  entries and 100 MB uncompressed.
+- Repositories: the downloaded archive can be at most 50 MB, and 100 MB unpacked. Link to the
+  paper folder if the repository is larger.
+- Queue: one review runs at a time, with up to five more waiting, and one per requester.
+- Each review stops at `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS`. The dollar figure is an
+  API-equivalent estimate, not a charge.
+- The link waiting on an invitation and the last review are held per requester, in memory
+  only. Both are lost when the bot restarts.
+
+Tested: unit tests of `bot/slack_logic.py` and `bot/chat_logic.py`, which decide what an event
+means and what the bot answers. They run without Slack's SDK.
+
+Not verified, because it needs a real workspace:
+
+- the Socket Mode connection and the two event subscriptions in the manifest;
+- whether Slack includes attached files in a channel `app_mention` event (see the note under
+  the [app manifest](#app-manifest));
+- the file download with the bot token, and the upload of the review file;
+- how first replies look in Slack's own text formatting;
+- accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake).
+
+## 7. Troubleshooting
+
+| What you see | Cause | What to do |
+|---|---|---|
+| `Set SLACK_BOT_TOKEN and SLACK_APP_TOKEN in .env` at startup, exit code 2 | One or both tokens are missing. The message names the missing ones. | Fill them in (section 2, steps 3 and 4). |
+| "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID" | Your ID is not in `SLACK_ALLOWED_USER_IDS`. | Send the owner the ID in the reply. The owner adds it and restarts the bot. |
+| The help reply to a channel mention that had a paper attached | Slack may not have sent the file with the mention. | The owner adds the extra scopes and events described under the [app manifest](#app-manifest). Until then, send the paper in a direct message. |
+| "I couldn't download `name` from Slack." | The download with the bot token failed, for example because the `files:read` scope is missing. | Send it again or in a direct message. The owner checks the app's scopes. |
+| "I can review .docx, .pdf, .tex, .zip files; `name` isn't one." | Wrong file type. | Convert it, or zip the LaTeX source. |
+| "`name` is over 20 MB." | File too large. | Send a zip of just the paper, or a repository link. |
+| "Please send one paper per message (zip several files together)." | Two or more acceptable files in one message. | Zip them into one file. |
+| "Review incomplete", with "it reached the per-review usage cap" or "the per-review turn cap" | The review stopped at a cap. The reply includes what was written so far, if anything. | The owner raises `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS` in `.env` and restarts. |
+| "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | The owner renews `GITHUB_TOKEN` or runs `gh auth login`. |
+| "I can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
+| "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, or there was none. | Send the link again. |
+| "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
+| "You already have a review in progress. I'll do one paper at a time." | Your earlier review has not finished. | Wait for it. |
+| The review arrives as several text messages | The file upload failed, for example because the `files:write` scope is missing. | The owner checks the app's scopes. |
+| "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner runs `python scripts/sync_skills.py`. |

@@ -1,0 +1,266 @@
+# Microsoft Teams guide
+
+How to set up, run and use the review bot on Microsoft Teams. The bot answers a 1:1 chat, or
+an @mention in a channel or group chat, with one first reply and then the review as a message.
+
+> **Status: unit tests only.** The Teams connector has not been run against a Microsoft 365
+> tenant, and the setup steps below have not been checked end to end. Section 6 lists what is
+> not verified.
+
+Other connectors: [Discord](discord.md), [Slack](slack.md), [command line](cli.md).
+Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
+
+## 1. What you need
+
+| Item | Detail |
+|---|---|
+| A work or school Microsoft 365 tenant | Personal or free Teams can't host custom bots. |
+| Custom app upload | Either you are an admin, or IT turns on "Upload custom apps" for you. |
+| An Azure account | For the app registration and the Azure Bot resource. The free tier (F0) is enough. |
+| A tunnel to the PC | Teams calls the bot over HTTPS. The steps use Microsoft Dev Tunnels. |
+| The reviewer installed on a PC | The install steps in the [README](../../README.md#setup), with Claude Code logged in on that PC or an API key set. |
+| Optional: Node.js | Only for the local Agents Playground test, which needs no tenant. |
+| Optional: a GitHub account for the bot | Only for private repositories. See [Private repositories](#private-repositories). |
+
+Everyone who uses the bot must be a member or guest of the tenant.
+
+Setup time has not been measured. It has more parts than the other connectors (an Azure
+registration, a tunnel and an app package), so allow more than the 10 minutes they take.
+
+## 2. Set up
+
+### Install
+
+1. Follow [Setup in the README](../../README.md#setup) (virtual environment,
+   `pip install -r bot/requirements.txt`, `python scripts/sync_skills.py`, copy `.env.example`
+   to `.env`).
+
+### Test locally first (no tenant needed)
+
+2. Install the Microsoft 365 Agents Playground: `npm install -g @microsoft/m365agentsplayground`.
+3. Leave `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID` empty in `.env` and run
+   `python bot/teams_bot.py`. It listens on `localhost:3978` without authentication.
+4. Run `agentsplayground -e http://localhost:3978/api/messages -c msteams`, then send a
+   message and a file.
+
+### Azure
+
+5. Sign in at https://portal.azure.com.
+6. **App registration.** In **Microsoft Entra ID → App registrations → New registration**,
+   choose single tenant. Copy the *Application (client) ID* and the *Directory (tenant) ID*.
+7. **Client secret.** Under **Certificates & secrets → New client secret**, copy the value. It
+   goes in `.env`, never in the repository. Azure Key Vault works too.
+8. **Azure Bot resource.** Create an *Azure Bot* with pricing tier **F0 (free)** and type
+   **Single Tenant**, using the app registration from step 6.
+
+### Tunnel to the PC
+
+9. Install Dev Tunnels (`winget install Microsoft.devtunnel`) and run `devtunnel user login`.
+10. Run, in order: `devtunnel create paper-review --allow-anonymous`,
+    `devtunnel port create paper-review -p 3978`, `devtunnel host paper-review`.
+11. In the Azure Bot, under **Configuration → Messaging endpoint**, enter
+    `https://<tunnel-host>/api/messages`.
+
+### Turn on Teams
+
+12. In the Azure Bot, under **Channels**, add **Microsoft Teams**.
+13. Fill in the four `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__` values in `.env` (see
+    [Settings](#3-settings)).
+
+### Teams app package
+
+14. Copy [infra/teams/manifest.json](../../infra/teams/manifest.json). In the copy, replace
+    `{{BOT_APP_ID}}` with the client ID and `{{NEW_GUID}}` with a newly generated GUID.
+15. Add `color.png` (192×192) and `outline.png` (32×32, transparent). Zip the three files, not
+    the folder that holds them.
+16. In Teams, go to **Apps → Manage your apps → Upload an app → Upload a custom app** and pick
+    the zip.
+
+### Who may use it
+
+17. **Allowlist.** Put the requesters' Entra object IDs in `TEAMS_ALLOWED_USER_IDS`, separated
+    by commas. Left empty, anyone in the tenant who can reach the bot can request reviews.
+18. **Owner.** Put your own Entra object ID in `TEAMS_OWNER_USER_IDS`. See
+    [Private repositories](#private-repositories) for what this controls.
+19. **GitHub account.** With nothing set, the bot reads GitHub as the `gh` CLI login on the PC,
+    which is your own account. For a tenant you share with other people, create a separate
+    GitHub account and put its token in `GITHUB_TOKEN`. The reason is in
+    [Private repositories](#private-repositories).
+
+An Entra object ID is shown on a user's page in the Microsoft Entra admin center. The bot's
+refusal does not show it, unlike on Discord and Slack.
+
+None of the features in section 5 needs extra administrator permissions beyond the above.
+
+## 3. Settings
+
+All of these go in `.env`. IDs are separated by commas. The four connection settings share
+the prefix `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__`, shortened to `...__` in the table.
+
+| Name | What it does | Empty means |
+|---|---|---|
+| `...__CLIENTID` | The app registration's Application (client) ID. | The bot runs without authentication, for the local Agents Playground only. |
+| `...__CLIENTSECRET` | The client secret's value. | Needed whenever `CLIENTID` is set. |
+| `...__TENANTID` | The Directory (tenant) ID. | Needed whenever `CLIENTID` is set. |
+| `...__AUTHTYPE` | How the bot authenticates. Set it to `ClientSecret`. | Needed whenever `CLIENTID` is set. |
+| `TEAMS_ALLOWED_USER_IDS` | Entra object IDs that may request reviews. | **Anyone in the tenant** who can reach the bot can. This differs from Discord and Slack, where empty means nobody. |
+| `TEAMS_OWNER_USER_IDS` | Entra object IDs of the owner. Only they get reviews of private repositories that the bot account itself owns. | Nobody gets those. |
+| `PORT` | The local port the bot listens on (`localhost`). | 3978. |
+
+Settings shared by every connector (`REVIEW_MAX_BUDGET_USD`, `REVIEW_MAX_TURNS`,
+`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `ACK_STYLE`, `ACK_MODEL`, `GITHUB_TOKEN`,
+`ANTHROPIC_API_KEY`) are listed in the [README](../../README.md#shared-settings).
+
+## 4. Run it
+
+```powershell
+.venv\Scripts\Activate.ps1
+python bot/teams_bot.py
+```
+
+It serves `http://localhost:<PORT>/api/messages`. With no `CLIENTID` it prints
+`No CLIENTID set: running unauthenticated, for the Agents Playground only.` At startup it
+deletes any paper copies left by an earlier run. For Teams itself, the tunnel
+(`devtunnel host paper-review`) has to be running too. Stop the bot with Ctrl+C.
+
+## 5. Use it
+
+This section is for a requester.
+
+### Send a paper
+
+Message the bot in a 1:1 chat, or @mention it in a channel or group chat, with one of these
+in the same message:
+
+| Kind | How |
+|---|---|
+| PDF | Attach the `.pdf`, in a 1:1 chat. |
+| Word | Attach the `.docx`, in a 1:1 chat. Word comments and tracked changes are not read. |
+| One LaTeX file | Attach the `.tex`, in a 1:1 chat. |
+| LaTeX project | Attach a `.zip` of the source folder, in a 1:1 chat. |
+| GitHub repository | Paste the link, to the repository or to a folder in it (`https://github.com/user/repo/tree/main/paper`). Works in a 1:1 chat, a channel or a group chat. |
+| Overleaf | Not by link. In Overleaf, use **Menu → Download → Source** and attach that `.zip`. |
+
+Rules: one paper per message, and a file can be at most 20 MB.
+
+**Files only work in a 1:1 chat.** Files posted in a channel or group chat are stored in
+SharePoint, and the bot can't open them without Microsoft Graph permissions that an admin
+would have to grant. It answers that it couldn't download the file and asks for it in a 1:1
+chat.
+
+The bot replies once straight away (the first reply), then says nothing until the review. The
+review arrives in the same conversation as a message, with a mention, not as a file. A review
+takes a few minutes. Reviews run one at a time, and you can have one waiting or running at a
+time.
+
+Only send a paper you wrote or whose author agreed to the review.
+
+### Add a note
+
+Anything else you write in the message is the note, which sets the review's focus or scope:
+"focus on the method section". The bot's mention and the GitHub link that is the paper are
+taken out of the note.
+
+### GitHub links
+
+A public repository is downloaded without credentials.
+
+For a private repository the bot needs access as its bot account:
+
+1. Send the link.
+2. If the bot account can't see the repository, the first reply is an access request that
+   names the GitHub account to invite.
+3. On GitHub, open the repository's **Settings → Collaborators → Add people** and invite that
+   account. Read access is enough.
+4. Say "done", or send the link again. Your next message that has no paper makes the bot
+   retry the link, whatever it says.
+5. The bot fetches the link again and reviews it as a normal review, with the note from your
+   first message.
+
+The bot accepts an invitation only for the repository you linked. It also sends the access
+request when the link has a typo, because GitHub does not say which of the two it is.
+
+### Private repositories
+
+> **Known limit.** Any allowlisted requester can get a review of any private repository the
+> bot account can read, by pasting its link. Only private repositories owned by the bot
+> account itself are restricted to the owner (`TEAMS_OWNER_USER_IDS`). With the default setup
+> the bot account is the owner's own GitHub login, so this includes the owner's organization
+> repositories and the repositories the owner collaborates on. On Teams an empty
+> `TEAMS_ALLOWED_USER_IDS` allowlists everyone in the tenant.
+>
+> For any shared deployment, use a dedicated bot account: a separate GitHub account with its
+> token in `GITHUB_TOKEN`. It can read only the repositories people invited it to.
+
+### Re-review
+
+A re-review starts with a section on what changed since the earlier review.
+
+The bot can't read Teams chat history, so it works differently from Discord:
+
+1. Send the new version (the file or the repository link) in the same message as the word
+   "re-review" or "review it again".
+2. The bot compares it with the last review it finished for you, which it holds in memory.
+
+If it holds no earlier review for you, it says so and does a normal review. "re-review" with
+no paper gets a reply asking for the new version. The bot remembers only the text of its last
+successful review for each requester, never the paper, and forgets it when it restarts.
+
+### What the bot will not do
+
+- Hold a conversation. Each message gets one first reply; a message with no paper gets the
+  help text.
+- Answer someone who is not on the allowlist, when one is set, apart from the refusal.
+- Open files posted in a channel or group chat.
+- Look up an earlier paper or review in the chat.
+- Open Overleaf links.
+- Review two papers from one message, or two papers for one requester at the same time.
+- Keep the paper. Its copy is deleted when the review ends. Teams keeps your upload until you
+  delete it.
+
+Anything posted in a channel is visible to its members. Use a 1:1 chat for an unpublished
+paper.
+
+## 6. Limits and what has been tested
+
+Limits:
+
+- Attachments: `.pdf`, `.docx`, `.tex`, `.zip`, 20 MB at most, in a 1:1 chat only. A zip can
+  hold at most 2000 entries and 100 MB uncompressed.
+- Repositories: the downloaded archive can be at most 50 MB, and 100 MB unpacked. Link to the
+  paper folder if the repository is larger.
+- Queue: one review runs at a time, with up to five more waiting, and one per requester.
+- Each review stops at `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS`. The dollar figure is an
+  API-equivalent estimate, not a charge.
+- The review is sent as one message holding the whole text. The code does not split a long
+  review, and it is not known how Teams handles one.
+- The link waiting on an invitation and the last review are held per requester, in memory
+  only. Both are lost when the bot restarts.
+
+Tested: unit tests of `bot/teams_logic.py` and `bot/chat_logic.py`, which decide what a
+message means and what the bot answers. They run without the Teams SDK.
+
+Not verified:
+
+- the adapter in `bot/teams_bot.py` against a real tenant, including file downloads, mentions
+  and posting the review later in the same conversation;
+- the setup steps in section 2, end to end;
+- accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake).
+
+## 7. Troubleshooting
+
+| What you see | Cause | What to do |
+|---|---|---|
+| `No CLIENTID set: running unauthenticated, for the Agents Playground only.` | `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID` is empty. | Expected for the local test. For Teams, fill in the four connection settings and restart. |
+| "Sorry, you're not on this bot's allowlist. Ask its owner to add you." | `TEAMS_ALLOWED_USER_IDS` is set and your Entra object ID is not in it. | The owner adds your ID and restarts the bot. |
+| "I couldn't download `name`. Channel files need extra permissions; please send it to me in a 1:1 chat." | The file was posted in a channel or group chat. | Send it in a 1:1 chat with the bot. |
+| "I can review .docx, .pdf, .tex, .zip files; `name` isn't one." | Wrong file type. | Convert it, or zip the LaTeX source. |
+| "`name` is over 20 MB." | File too large. | Send a zip of just the paper, or a repository link. |
+| "Please send one paper per message (zip several files together)." | Two or more acceptable files in one message. | Zip them into one file. |
+| "Review incomplete (error_max_budget_usd)" or "(error_max_turns)" | The review stopped at a cap. The message includes what was written so far, if anything. | The owner raises `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS` in `.env` and restarts. |
+| "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | The owner renews `GITHUB_TOKEN` or runs `gh auth login`. |
+| "I can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
+| "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, or there was none. | Send the link again. |
+| "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
+| "You already have a review in progress. I'll do one paper at a time." | Your earlier review has not finished. | Wait for it. |
+| "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner runs `python scripts/sync_skills.py`. |
