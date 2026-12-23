@@ -38,7 +38,8 @@ registration, a tunnel and an app package), so allow more than the 10 minutes th
 ### Test locally first (no tenant needed)
 
 2. Install the Microsoft 365 Agents Playground: `npm install -g @microsoft/m365agentsplayground`.
-3. Leave `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID` empty in `.env` and run
+3. Leave `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID` unset in `.env` (it is commented out
+   in the example file) and run
    `python bot/teams_bot.py`. It listens on `localhost:3978` without authentication.
 4. Run `agentsplayground -e http://localhost:3978/api/messages -c msteams`, then send a
    message and a file.

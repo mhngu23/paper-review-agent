@@ -52,7 +52,7 @@ You need Python 3.12 or newer and [Claude Code](https://claude.com/claude-code) 
 python -m venv .venv; .venv\Scripts\Activate.ps1
 pip install -r bot/requirements.txt        # or backend/requirements.txt for the command line only
 python scripts/sync_skills.py              # copies and verifies the review skills
-copy .env.example .env                     # then fill in what your connector needs
+copy .env.example .env                     # then replace each "..." your connector needs
 ```
 
 Then follow the guide for your connector.

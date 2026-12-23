@@ -324,9 +324,9 @@ class ReviewBot(discord.Client):
 
 def main() -> int:
     load_dotenv(REPO / ".env")
-    token = os.environ.get("DISCORD_TOKEN")
-    if not token:
-        print("Set DISCORD_TOKEN in .env (see infra/discord.md).", file=sys.stderr)
+    token = (os.environ.get("DISCORD_TOKEN") or "").strip()
+    if not token or token.endswith("..."):   # empty, or still the placeholder from .env.example
+        print("Set DISCORD_TOKEN in .env (see docs/guides/discord.md).", file=sys.stderr)
         return 2
     ReviewBot().run(token)
     return 0

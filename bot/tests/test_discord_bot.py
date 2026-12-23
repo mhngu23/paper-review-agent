@@ -504,3 +504,12 @@ def test_the_client_never_pings_everyone_or_a_role():
         allowed = discord_bot.ReviewBot().allowed_mentions
         assert allowed.everyone is False and allowed.roles is False
     asyncio.run(scene())
+
+
+@pytest.mark.parametrize("value", ["", "  ", "..."])
+def test_the_bot_does_not_start_without_a_real_token(monkeypatch, capsys, value):
+    monkeypatch.setattr(discord_bot, "load_dotenv", lambda *a, **k: None)   # keep the real .env out
+    monkeypatch.setenv("DISCORD_TOKEN", value)   # "..." is the placeholder from .env.example
+    monkeypatch.setattr(discord_bot.ReviewBot, "run", lambda self, token: pytest.fail("connected"))
+    assert discord_bot.main() == 2
+    assert "DISCORD_TOKEN" in capsys.readouterr().err
