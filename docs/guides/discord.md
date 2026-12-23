@@ -24,7 +24,7 @@ Setup takes about 10 minutes. The PC has to stay on while people want reviews.
    environment, `pip install -r bot/requirements.txt`, `python scripts/sync_skills.py`, copy
    `.env.example` to `.env`).
 2. **Create the app.** At https://discord.com/developers/applications, click **New Application**
-   and name it (for example, Paper Reviewer).
+   and name it (for example, Research Partner).
 3. **Get the token.** Under **Bot**, click **Reset Token** and copy the token into `.env` as
    `DISCORD_TOKEN`. Never commit it or paste it in chat. If it leaks, reset it.
 4. **Leave privileged intents off.** Under **Bot → Privileged Gateway Intents**, keep

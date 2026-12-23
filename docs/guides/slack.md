@@ -48,15 +48,15 @@ Follow [Setup in the README](../../README.md#setup): create the virtual environm
 
 ```yaml
 display_information:
-  name: Paper Reviewer
-  description: Reviews research paper drafts for their authors.
+  name: Research Partner
+  description: Helps authors with their research paper drafts, starting with reviews.
 features:
   app_home:
     home_tab_enabled: false
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
-    display_name: Paper Reviewer
+    display_name: Research Partner
     always_online: false
 oauth_config:
   scopes:
@@ -82,7 +82,7 @@ settings:
 
 5. Click **Next**, then **Create**.
 
-**You should see:** the app's **Basic Information** page, titled "Paper Reviewer".
+**You should see:** the app's **Basic Information** page, titled "Research Partner".
 
 ### Step 3. Get the app token (`xapp-...`)
 
@@ -101,7 +101,7 @@ This token only opens the connection from your PC to Slack.
 3. Copy the **Bot User OAuth Token**, which starts with `xoxb-`.
 4. In `.env`, paste it after `SLACK_BOT_TOKEN=`.
 
-**You should see:** "Paper Reviewer" under **Apps** in your Slack sidebar.
+**You should see:** "Research Partner" under **Apps** in your Slack sidebar.
 
 Never commit either token or paste one into a chat. If one leaks, revoke it on the page where
 you created it and make a new one.
@@ -130,13 +130,13 @@ SLACK_OWNER_USER_IDS=U...
 
 1. In the repo folder, with the virtual environment active, run `python bot/slack_bot.py`.
    **You should see:** `Bolt app is running!`
-2. In Slack, open **Paper Reviewer** under **Apps**, go to its **Messages** tab, and send
+2. In Slack, open **Research Partner** under **Apps**, go to its **Messages** tab, and send
    `hi, what can you do?`
    **You should see:** a reply in a thread within a few seconds.
 3. Send a paper as an attachment, with a note if you like.
    **You should see:** a first reply at once, and the review as a file a few minutes later.
 
-To use the bot in a channel, type `/invite @Paper Reviewer` in that channel, then @mention the
+To use the bot in a channel, type `/invite @Research Partner` in that channel, then @mention the
 bot with your paper. If Slack can't find the app by name, click the channel name →
 **Integrations** → **Add an App**.
 
@@ -152,7 +152,7 @@ its token in `GITHUB_TOKEN`. The reason is in [Private repositories](#private-re
 
 If the manifest in this guide gains a scope after you installed the app, add it by hand:
 
-1. Open https://api.slack.com/apps and click **Paper Reviewer**.
+1. Open https://api.slack.com/apps and click **Research Partner**.
 2. Click **OAuth & Permissions** and scroll to **Scopes → Bot Token Scopes**.
 3. Click **Add an OAuth Scope** and add each new scope.
 4. Slack shows a banner asking you to reinstall. Click it, then **Allow**.
@@ -223,7 +223,7 @@ At startup it deletes any paper copies left by an earlier run, then connects to 
 with Ctrl+C.
 
 To try it: in Slack, find the app under **Apps**, open its **Messages** tab and send it a
-paper. Then, in a channel the bot was added to, post `@Paper Reviewer` with a paper attached.
+paper. Then, in a channel the bot was added to, post `@Research Partner` with a paper attached.
 
 ## 5. Use it
 
@@ -385,11 +385,11 @@ typing. Bots can't message each other directly, so it posts in a public channel.
 
 ```yaml
 display_information:
-  name: Paper Reviewer Test
-  description: Plays a requester to test the Paper Reviewer bot.
+  name: Research Partner Test
+  description: Plays a requester to test the Research Partner bot.
 features:
   bot_user:
-    display_name: Paper Reviewer Test
+    display_name: Research Partner Test
     always_online: false
 oauth_config:
   scopes:
@@ -409,7 +409,7 @@ settings:
    needs no app-level token. Take care not to paste it over `SLACK_BOT_TOKEN`, which belongs to
    the review bot.
 3. **Put both bots in one public channel.** Create a public channel, then send
-   `/invite @Paper Reviewer` and `/invite @Paper Reviewer Test` in it. The test bot can only post
+   `/invite @Research Partner` and `/invite @Research Partner Test` in it. The test bot can only post
    in public channels it was invited to.
 4. **Allow the test bot.** Run `python scripts/slack_smoke.py --whoami` and put the test bot's
    member ID in both `SLACK_TEST_BOT_IDS` and `SLACK_ALLOWED_USER_IDS`. The review bot ignores

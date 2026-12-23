@@ -4,12 +4,12 @@
   "version": "0.1.0",
   "id": "{{NEW_GUID}}",
   "developer": {
-    "name": "Paper Reviewer (personal project)",
+    "name": "Research Partner (personal project)",
     "websiteUrl": "https://example.com",
     "privacyUrl": "https://example.com/privacy",
     "termsOfUseUrl": "https://example.com/terms"
   },
-  "name": { "short": "Paper Reviewer", "full": "Paper Reviewer" },
+  "name": { "short": "Research Partner", "full": "Research Partner" },
   "description": {
     "short": "Reviews research paper drafts with Claude.",
     "full": "Send a paper (.pdf, .docx, .tex or a .zip of LaTeX source) in a 1:1 chat or @mention the bot with it attached. Only send papers you wrote or have the author's consent to review."

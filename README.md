@@ -26,7 +26,7 @@
 
 <p align="center"><sub>
   Both are replays rendered from the messages and review text of real sessions, not screen recordings.<br>
-  The paper in them is a synthetic test paper.
+  The paper in them is a synthetic test paper, and the bot is shown under its current name.
 </sub></p>
 
 ## What it does
