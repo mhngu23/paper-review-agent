@@ -469,3 +469,24 @@ def test_the_github_link_is_not_part_of_the_note_but_the_words_around_it_are():
 def test_a_message_that_is_only_a_github_link_has_no_note():
     assert decide(f"<at>Bot</at> {LINK}", []).note is None
     assert decide(f"{LINK}/tree/main/paper", []).note is None
+
+
+def test_a_paper_whose_name_windows_rejects_is_still_reviewed_under_its_own_name(env):
+    async def scene(world):
+        said = await world.send("alice", "", [File('Is this "right"?.pdf')])
+        assert world.reviews[0]["paper"].endswith(".pdf") and "?" not in world.reviews[0]["paper"]
+        assert world.delivered[0][0] == 'Is this "right"?.pdf' and 'Is this "right"?.pdf' in said[0]
+    play(scene)
+
+
+def test_no_copy_is_left_when_fetching_a_repository_fails_unexpectedly(env):
+    async def scene(world):
+        def broken(link, dest, *, requester_is_owner=False):
+            (Path(dest) / "repo-download.zip").write_bytes(b"PK the paper")
+            raise RuntimeError("bad archive")
+        world.handler.fetch = broken
+        before = set(core.WORK_ROOT.glob("inbox-*")) if core.WORK_ROOT.exists() else set()
+        with pytest.raises(RuntimeError):
+            await world.send("alice", LINK)
+        assert set(core.WORK_ROOT.glob("inbox-*")) == before
+    play(scene)

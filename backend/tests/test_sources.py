@@ -72,3 +72,18 @@ def test_a_link_followed_by_punctuation_is_still_found(text, label):
 ])
 def test_text_without_its_github_link(text, rest):
     assert sources.without_github_link(text) == rest
+
+
+@pytest.mark.parametrize("text, ref", [
+    ("<https://github.com/u/r/tree/main> focus on methods", "main"),
+    ("see https://github.com/u/r/tree/main.", "main"),
+    ("https://github.com/u/r/tree/main, thanks", "main"),
+    ("(https://github.com/u/r/tree/v1.0)", "v1.0"),
+])
+def test_a_branch_link_does_not_take_the_punctuation_after_it(text, ref):
+    link = sources.find_github_link(text)
+    assert (link.repo, link.ref, link.subdir) == ("r", ref, None)
+
+
+def test_a_branch_link_in_angle_brackets_leaves_a_clean_note():
+    assert sources.without_github_link("<https://github.com/u/r/tree/main> focus on methods") == "focus on methods"

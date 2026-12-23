@@ -213,3 +213,44 @@ def test_command_line_fetches_a_repo_link_as_the_owner(monkeypatch, capsys):
     assert asked["label"] == "alice/paper@dev/draft" and asked["owner"] is True
     assert "`review-bot`" in capsys.readouterr().err
     assert not asked["dest"].exists(), "the download folder is removed when the fetch fails"
+
+
+# ---------- the network going wrong ----------
+
+@pytest.mark.parametrize("error", [TimeoutError("timed out"), ConnectionResetError("reset")])
+def test_a_download_that_times_out_or_drops_is_a_source_error_and_leaves_no_file(monkeypatch, tmp_path, error):
+    def stall(url, raw, token=None):
+        raw.write_bytes(b"PK partial")
+        raise error
+    monkeypatch.setattr(sources, "_download", stall)
+    with pytest.raises(sources.SourceError, match="couldn't reach GitHub"):
+        sources.download_github(sources.find_github_link("https://github.com/alice/paper"), tmp_path, "tok")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_api_call_that_times_out_is_a_source_error_without_the_token(monkeypatch):
+    class Stalled:
+        def open(self, req, timeout=None):
+            raise TimeoutError("timed out")
+    monkeypatch.setattr(sources, "_opener", Stalled())
+    with pytest.raises(sources.SourceError) as e:
+        sources._api("GET", "/user", "secret-token")
+    assert "couldn't reach GitHub" in str(e.value) and "secret-token" not in str(e.value)
+
+
+def _redirected(to: str):
+    import urllib.request
+    req = urllib.request.Request("https://api.github.com/repos/alice/paper/zipball",
+                                 headers={"Authorization": "Bearer secret-token", "User-Agent": "x"})
+    return sources._TokenStaysHome().redirect_request(req, None, 302, "Found", {}, to)
+
+
+def test_the_token_is_not_passed_on_when_github_redirects_to_another_host():
+    new = _redirected("https://codeload.github.com/alice/paper/legacy.zip/refs/heads/main?token=short")
+    assert "secret-token" not in str(new.header_items()) and new.get_header("User-agent") == "x"
+    assert "secret-token" not in str(_redirected("http://api.github.com/elsewhere").header_items())
+
+
+def test_the_token_is_kept_for_a_redirect_on_the_same_host():
+    assert _redirected("https://api.github.com/repositories/42/zipball").get_header("Authorization") \
+        == "Bearer secret-token"

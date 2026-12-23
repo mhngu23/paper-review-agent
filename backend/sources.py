@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -27,7 +28,7 @@ MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 
 _GITHUB = re.compile(
     r"https?://(?:www\.)?github\.com/(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+?)(?:\.git)?"
-    r"(?:/tree/(?P<ref>[^/\s?#]+)(?:/(?P<sub>[^\s?#<>()]*?))?)?/?(?=[.,;:!]*(?:[\s?#>)]|$))"
+    r"(?:/tree/(?P<ref>[^/\s?#<>()]+?)(?:/(?P<sub>[^\s?#<>()]*?))?)?/?(?=[.,;:!]*(?:[\s?#>)]|$))"
 )
 _OVERLEAF = re.compile(r"https?://(?:www\.)?overleaf\.com/(?:read|project|\d+)[^\s>)]*")
 
@@ -108,13 +109,31 @@ def _repack(raw: Path, link: GitHubLink, dest_dir: Path) -> Path:
     return out_zip
 
 
+class _TokenStaysHome(urllib.request.HTTPRedirectHandler):
+    """Follows redirects, but never passes the bot account's token on to another host (GitHub
+    redirects an archive download to a second host, with a short-lived key in the address) or
+    over plain http."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            old_url, new_url = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+            if new_url.scheme != "https" or new_url.hostname != old_url.hostname:
+                for name in [h for h in new.headers if h.lower() == "authorization"]:
+                    del new.headers[name]
+        return new
+
+
+_opener = urllib.request.build_opener(_TokenStaysHome)
+
+
 def _download(url: str, raw: Path, token: str | None = None) -> None:
     """Stream url into raw, refusing archives over MAX_DOWNLOAD_BYTES. Raises HTTPError/URLError."""
     headers = {"User-Agent": "paper-review-agent"}
     if token:
         headers |= {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=60) as resp, raw.open("wb") as out:
+    with _opener.open(req, timeout=60) as resp, raw.open("wb") as out:
         total = 0
         while chunk := resp.read(1 << 16):
             total += len(chunk)
@@ -153,6 +172,9 @@ def download_github(link: GitHubLink, dest_dir: Path, token: str | None = None, 
     except urllib.error.URLError as e:
         raw.unlink(missing_ok=True)
         raise SourceError(f"I couldn't reach GitHub: {e.reason}") from None
+    except (OSError, http.client.HTTPException) as e:   # a timeout or a dropped connection mid-download
+        raw.unlink(missing_ok=True)
+        raise SourceError(f"I couldn't reach GitHub: {type(e).__name__}") from None
     except SourceError:
         raw.unlink(missing_ok=True)
         raise
@@ -202,13 +224,15 @@ def _api(method: str, path: str, token: str) -> tuple[int, object]:
         "User-Agent": "paper-review-agent", "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with _opener.open(req, timeout=30) as resp:
             body = resp.read()
             return resp.status, (json.loads(body) if body else None)
     except urllib.error.HTTPError as e:
         return e.code, None
     except urllib.error.URLError as e:
         raise SourceError(f"I couldn't reach GitHub: {e.reason}") from None
+    except (OSError, http.client.HTTPException, ValueError) as e:   # timeout mid-read, dropped connection, bad JSON
+        raise SourceError(f"I couldn't reach GitHub: {type(e).__name__}") from None
 
 
 def bot_account(token: str) -> str:

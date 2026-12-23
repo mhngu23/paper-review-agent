@@ -58,9 +58,15 @@ def note_of(text: str | None, bot_id: str | None = None) -> str | None:
     return " ".join(text.split()) or None
 
 
+def quiet(text: str) -> str:
+    """text with <!channel>, <!here>, <!everyone> and <!subteam^...> turned into plain words."""
+    return re.sub(r"<!(\w+)[^>]*>", r"@\1", text)
+
+
 def to_mrkdwn(text: str) -> str:
-    """Text written with **bold** as Slack shows it (*bold*)."""
-    return re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
+    """Text written with **bold** as Slack shows it (*bold*). A first reply is partly written by
+    a model from the requester's words, so it must not notify a whole channel or a group."""
+    return re.sub(r"\*\*(.+?)\*\*", r"*\1*", quiet(text))
 
 
 def missing_settings(env: Mapping[str, str]) -> list[str]:
@@ -155,7 +161,7 @@ class Front:
                            result: core.ReviewResult) -> None:
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]
         status = "Review ready" if not result.is_error else "Review incomplete"
-        head = f"<@{uid}> {status} for `{label}`."
+        head = f"<@{uid}> {status} for `{quiet(label)}`."
         if len(result.text) <= 1800 and result.is_error:
             await self.post(channel, thread, f"{head}\n{result.text}")
             return

@@ -468,3 +468,39 @@ def test_the_note_kept_for_a_done_retry_has_no_link_either(env):
         await world.send(ch.post(ALICE, "done"))
         assert world.reviews[0]["note"] == "focus on the method"
     play(scene)
+
+
+# ---------- no copy left behind, no mass mentions ----------
+
+def test_no_copy_is_left_when_the_attachment_cannot_be_saved(env):
+    class Gone(Attachment):
+        async def save(self, path):
+            Path(path).write_bytes(b"%PDF part")
+            raise RuntimeError("message deleted")
+
+    async def scene(world, channel):
+        before = set(core.WORK_ROOT.glob("inbox-*")) if core.WORK_ROOT.exists() else set()
+        with pytest.raises(RuntimeError):
+            await world.send(channel.post(ALICE, attachments=[Gone("p.pdf")]))
+        assert set(core.WORK_ROOT.glob("inbox-*")) == before
+    play(scene)
+
+
+def test_no_copy_is_left_when_fetching_a_repository_fails_unexpectedly(env):
+    async def scene(world, channel):
+        def broken(link, dest, *, requester_is_owner=False):
+            (Path(dest) / "repo-download.zip").write_bytes(b"PK the paper")
+            raise RuntimeError("bad archive")
+        world.handler.fetch = broken
+        before = set(core.WORK_ROOT.glob("inbox-*")) if core.WORK_ROOT.exists() else set()
+        with pytest.raises(RuntimeError):
+            await world.send(channel.post(ALICE, LINK))
+        assert set(core.WORK_ROOT.glob("inbox-*")) == before
+    play(scene)
+
+
+def test_the_client_never_pings_everyone_or_a_role():
+    async def scene():
+        allowed = discord_bot.ReviewBot().allowed_mentions
+        assert allowed.everyone is False and allowed.roles is False
+    asyncio.run(scene())

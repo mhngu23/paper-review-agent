@@ -246,7 +246,11 @@ class Handler:
         kind, item = found
         if kind == "att":
             path, label = inbox / Path(item.filename).name, item.filename
-            await item.save(path)
+            try:
+                await item.save(path)
+            except Exception:                      # e.g. the message was deleted: keep no partial copy
+                core._rmtree(inbox)
+                raise
         else:
             try:
                 path = await asyncio.to_thread(self.fetch, item, inbox,
@@ -257,6 +261,9 @@ class Handler:
                 if isinstance(e, core.AccessNeeded):
                     self.pending[key] = (sent.id, source_msg)
                 return
+            except Exception:                      # anything unexpected: still keep no copy
+                core._rmtree(inbox)
+                raise
             label = item.label
         await self._submit(msg, path, label, note=note, previous=previous)
 
@@ -292,7 +299,10 @@ class Handler:
 
 class ReviewBot(discord.Client):
     def __init__(self) -> None:
-        super().__init__(intents=discord.Intents.default())
+        # First replies are partly written by a model from the requester's words: never ping
+        # @everyone, @here or a role. The requester's own mention in a review still works.
+        super().__init__(intents=discord.Intents.default(),
+                         allowed_mentions=discord.AllowedMentions(everyone=False, roles=False))
         self.handler = Handler(core.ReviewQueue())
 
     async def setup_hook(self) -> None:

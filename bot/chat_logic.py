@@ -139,8 +139,14 @@ class Handler:
         inbox = core.new_inbox()
         if action.kind == "review":
             paper = files[action.file]
-            path, label = inbox / Path(paper.filename).name, paper.filename
-            path.write_bytes(paper.content)
+            # The name comes from the chat app as typed: keep only what any file system accepts.
+            safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(paper.filename).name).strip(" .") or "paper"
+            path, label = inbox / safe, paper.filename
+            try:
+                path.write_bytes(paper.content)
+            except OSError:
+                core._rmtree(inbox)
+                raise
         else:
             try:
                 path = await asyncio.to_thread(self.fetch, link, inbox, requester_is_owner=uid in self.owners)
@@ -150,6 +156,9 @@ class Handler:
                     self.pending[uid] = (link, note)
                 await send(await replies.natural(str(e), said))
                 return
+            except Exception:                         # anything unexpected: still keep no copy
+                core._rmtree(inbox)
+                raise
             label = link.label
         previous = self.last_review.get(uid) if action.rereview else None
 

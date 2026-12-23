@@ -397,3 +397,21 @@ def test_the_adapter_imports_without_tokens_and_exits_with_2_naming_what_is_miss
     err = capsys.readouterr().err
     assert "SLACK_BOT_TOKEN" in err and "SLACK_APP_TOKEN" in err
     assert not any(name.startswith(("slack_bolt", "slack_sdk")) for name in sys.modules)
+
+
+# ---------- nothing the bot posts can notify a whole channel ----------
+
+def test_a_first_reply_cannot_notify_the_channel(model):
+    async def scene(world):
+        model.answer = "Sure <!channel> and <!subteam^S123|@team>: " + slack_logic.HELP
+        said = await world.get(dm(text="tell &lt;!channel&gt; what you do"))
+        assert "<!" not in said[0] and "@channel" in said[0]
+    play(scene)
+
+
+def test_a_file_name_cannot_notify_the_channel(env):
+    async def scene(world):
+        await world.get(dm(files=[pdf("<!channel>.pdf")]))
+        assert all("<!" not in text for _, _, text in world.posts)
+        assert all("<!" not in comment for *_, comment in world.uploads) and world.uploads
+    play(scene)
