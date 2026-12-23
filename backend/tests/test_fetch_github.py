@@ -254,3 +254,14 @@ def test_the_token_is_not_passed_on_when_github_redirects_to_another_host():
 def test_the_token_is_kept_for_a_redirect_on_the_same_host():
     assert _redirected("https://api.github.com/repositories/42/zipball").get_header("Authorization") \
         == "Bearer secret-token"
+
+
+def test_an_archive_that_unpacks_too_large_is_refused_before_it_is_read(monkeypatch, tmp_path):
+    raw = tmp_path / "repo-download.zip"
+    with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("r-main/paper/main.tex", "x" * 5000)
+    monkeypatch.setattr(sources, "MAX_UNPACKED_BYTES", 1000)
+    with pytest.raises(sources.SourceError, match="unpacked"):
+        sources._repack(raw, sources.GitHubLink("u", "r", None, None), tmp_path)
+    assert list(tmp_path.iterdir()) == []
+

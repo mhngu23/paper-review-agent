@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
+MAX_UNPACKED_BYTES = 100 * 1024 * 1024   # same limit the reviewer applies to an uploaded zip
 
 _GITHUB = re.compile(
     r"https?://(?:www\.)?github\.com/(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+?)(?:\.git)?"
@@ -94,15 +95,20 @@ def _repack(raw: Path, link: GitHubLink, dest_dir: Path) -> Path:
         names = src.namelist()
         top = names[0].split("/", 1)[0] + "/" if names else ""
         prefix = top + (link.subdir.rstrip("/") + "/" if link.subdir else "")
-        kept = 0
-        for info in src.infolist():
-            if info.is_dir() or not info.filename.startswith(prefix):
-                continue
-            rel = info.filename[len(prefix):]
-            if rel:
-                dst.writestr(rel, src.read(info))
-                kept += 1
+        wanted = [i for i in src.infolist()
+                  if not i.is_dir() and i.filename.startswith(prefix) and i.filename[len(prefix):]]
+        if sum(i.file_size for i in wanted) > MAX_UNPACKED_BYTES:   # before reading any of it
+            too_big = True
+        else:
+            too_big = False
+            for info in wanted:
+                dst.writestr(info.filename[len(prefix):], src.read(info))
+        kept = len(wanted)
     raw.unlink()
+    if too_big:
+        out_zip.unlink()
+        raise SourceError(f"`{link.label}` is over {MAX_UNPACKED_BYTES // (1 << 20)} MB unpacked. "
+                          "Send a link to just the paper folder, or a zip of it.")
     if kept == 0:
         out_zip.unlink()
         raise SourceError(f"`{link.label}` has no files" + (" in that folder." if link.subdir else "."))
