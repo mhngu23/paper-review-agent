@@ -31,8 +31,10 @@ steps have not been run end to end. The PC has to stay on while people want revi
    environment, `pip install -r bot/requirements.txt`, `python scripts/sync_skills.py`, copy
    `.env.example` to `.env`).
 2. **Create the app from the manifest.** At https://api.slack.com/apps, click **Create New
-   App → From a manifest**, pick the workspace, choose YAML and paste the
-   [app manifest](#app-manifest) below.
+   App**, then **Paste a manifest** under "From scratch" (older versions of the page call it
+   **From a manifest**). Pick the workspace, choose YAML and paste the
+   [app manifest](#app-manifest) below. Don't use the template or coding-agent options: they
+   create a new starter app, and this bot is already written.
 3. **App token.** Under **Basic Information → App-Level Tokens**, click **Generate Token and
    Scopes**, add the scope `connections:write`, and copy the `xapp-...` token into `.env` as
    `SLACK_APP_TOKEN`. This token only opens the Socket Mode connection.

@@ -71,7 +71,9 @@ def to_mrkdwn(text: str) -> str:
 
 def missing_settings(env: Mapping[str, str]) -> list[str]:
     """The settings python bot/slack_bot.py can't start without and that env doesn't have."""
-    return [name for name in SETTINGS if not (env.get(name) or "").strip()]
+    def unset(value: str) -> bool:   # empty, or still the "xoxb-..." placeholder from .env.example
+        return not value or value.endswith("...")
+    return [name for name in SETTINGS if unset((env.get(name) or "").strip())]
 
 
 # SLACK_ALLOWED_USER_IDS / SLACK_OWNER_USER_IDS hold Slack member IDs (U...); an empty allowlist = nobody.

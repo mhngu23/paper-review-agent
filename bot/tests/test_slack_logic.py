@@ -387,6 +387,11 @@ def test_missing_settings_are_named():
     assert slack_logic.missing_settings({"SLACK_BOT_TOKEN": "x", "SLACK_APP_TOKEN": "y"}) == []
 
 
+def test_placeholders_copied_from_the_example_file_count_as_missing():
+    env = {"SLACK_BOT_TOKEN": "xoxb-...", "SLACK_APP_TOKEN": "xapp-real-token"}
+    assert slack_logic.missing_settings(env) == ["SLACK_BOT_TOKEN"]
+
+
 def test_the_adapter_imports_without_tokens_and_exits_with_2_naming_what_is_missing(monkeypatch, capsys):
     import slack_bot
     monkeypatch.setattr(slack_bot, "load_dotenv", lambda *a, **k: False)    # never read the real .env
