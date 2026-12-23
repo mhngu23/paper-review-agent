@@ -72,6 +72,9 @@ registration, a tunnel and an app package), so allow more than the 10 minutes th
 
 14. Copy [infra/teams/manifest.json](../../infra/teams/manifest.json). In the copy, replace
     `{{BOT_APP_ID}}` with the client ID and `{{NEW_GUID}}` with a newly generated GUID.
+    The bot's name comes from `name.short` and `name.full` in that file: "Research Partner"
+    is only a suggestion, so change both if you want another name. To rename it later, edit
+    the manifest, raise its `version`, and upload the package again.
 15. Add `color.png` (192×192) and `outline.png` (32×32, transparent). Zip the three files, not
     the folder that holds them.
 16. In Teams, go to **Apps → Manage your apps → Upload an app → Upload a custom app** and pick

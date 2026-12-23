@@ -1,12 +1,17 @@
 # Monthly pull requests for outdated dependencies and GitHub Actions versions.
+# The requirements files give minimum versions ("package>=x"), so a fresh install already gets
+# the newest release. "increase-if-necessary" keeps Dependabot quiet unless a new release falls
+# outside the allowed range; it still raises security alerts.
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /bot
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: monthly
   - package-ecosystem: pip
     directory: /backend
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: monthly
   - package-ecosystem: github-actions

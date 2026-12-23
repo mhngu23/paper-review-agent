@@ -24,7 +24,10 @@ Setup takes about 10 minutes. The PC has to stay on while people want reviews.
    environment, `pip install -r bot/requirements.txt`, `python scripts/sync_skills.py`, copy
    `.env.example` to `.env`).
 2. **Create the app.** At https://discord.com/developers/applications, click **New Application**
-   and name it (for example, Research Partner).
+   and name it. "Research Partner" is only a suggestion: call the bot whatever suits your
+   group, especially if another copy already runs in the same server. To rename it later,
+   change **Name** on the app's **General Information** page and **Username** on its **Bot**
+   page. Nothing else needs to change, and the token stays the same.
 3. **Get the token.** Under **Bot**, click **Reset Token** and copy the token into `.env` as
    `DISCORD_TOKEN`. Never commit it or paste it in chat. If it leaks, reset it.
 4. **Leave privileged intents off.** Under **Bot → Privileged Gateway Intents**, keep

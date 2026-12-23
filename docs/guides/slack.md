@@ -84,6 +84,13 @@ settings:
 
 **You should see:** the app's **Basic Information** page, titled "Research Partner".
 
+**The name is yours to choose.** "Research Partner" is only what the manifest suggests. To use
+another name, change `name` and `display_name` in the manifest before you paste it. To rename
+the bot later, open the app at https://api.slack.com/apps, change **App name** under
+**Basic Information → Display Information**, and change the bot's display name under
+**App Home**. No reinstall is needed and the tokens stay the same. People then mention the
+bot by its new name; a distinct name helps when two copies share a workspace.
+
 ### Step 3. Get the app token (`xapp-...`)
 
 1. On **Basic Information**, scroll down to **App-Level Tokens**.
