@@ -272,6 +272,7 @@ def main() -> int:
     parser.add_argument("-o", "--output", type=Path, help="write the review here (default: stdout)")
     parser.add_argument("-v", "--verbose", action="store_true", help="log tool calls to stderr")
     args = parser.parse_args()
+    load_dotenv(REPO / ".env")   # before a link is fetched, so GITHUB_TOKEN in .env is used
 
     link = sources.find_github_link(args.paper)
     download_dir = None

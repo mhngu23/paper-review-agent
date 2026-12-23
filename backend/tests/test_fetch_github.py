@@ -207,6 +207,7 @@ def test_command_line_fetches_a_repo_link_as_the_owner(monkeypatch, capsys):
         raise sources.AccessNeeded(link, "review-bot")
 
     monkeypatch.setattr(review.sources, "fetch_github", fake_fetch)
+    monkeypatch.setattr(review, "load_dotenv", lambda *a, **k: None)   # keep the real .env out of the tests
     monkeypatch.setattr(sys, "argv", ["review.py", "https://github.com/alice/paper/tree/dev/draft"])
     with pytest.raises(SystemExit):
         review.main()

@@ -12,7 +12,7 @@
   "name": { "short": "Paper Reviewer", "full": "Paper Reviewer" },
   "description": {
     "short": "Reviews research paper drafts with Claude.",
-    "full": "Send a paper (.pdf, .tex or a .zip of LaTeX source) in a 1:1 chat or @mention the bot with it attached. Only send papers you wrote or have the author's consent to review."
+    "full": "Send a paper (.pdf, .docx, .tex or a .zip of LaTeX source) in a 1:1 chat or @mention the bot with it attached. Only send papers you wrote or have the author's consent to review."
   },
   "icons": { "color": "color.png", "outline": "outline.png" },
   "accentColor": "#3B5BA5",

@@ -2,7 +2,7 @@
 
 Socket Mode connects out from this PC to Slack, so no public URL is needed. It takes two
 tokens from .env: SLACK_BOT_TOKEN (xoxb-..., acts in the workspace) and SLACK_APP_TOKEN
-(xapp-..., opens the connection). infra/slack.md has the app manifest and the setup steps.
+(xapp-..., opens the connection). docs/guides/slack.md has the app manifest and the setup steps.
 
 Triggers: a direct message to the bot, or an @mention in a channel the bot was added to,
 with the paper attached or a GitHub repo link pasted. The bot answers at once in a thread
@@ -104,7 +104,7 @@ def main() -> int:
     load_dotenv(REPO / ".env")
     missing = slack_logic.missing_settings(os.environ)
     if missing:
-        print(f"Set {' and '.join(missing)} in .env (see infra/slack.md).", file=sys.stderr)
+        print(f"Set {' and '.join(missing)} in .env (see docs/guides/slack.md).", file=sys.stderr)
         return 2
     logging.basicConfig(level=logging.INFO)
     try:

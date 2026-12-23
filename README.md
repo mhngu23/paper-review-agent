@@ -75,7 +75,7 @@ These `.env` settings apply to every connector. Each guide lists its connector's
 | `REVIEW_MODEL` | Model alias passed to the Agent SDK for reviews. | The Claude Code default. |
 | `ACK_STYLE` | `model`: a small model writes the first reply. `template`: fixed text only. Chat connectors only. | `model` |
 | `ACK_MODEL` | The model that writes first replies. | `haiku` |
-| `GITHUB_TOKEN` | The token of the bot account, which GitHub repositories are read as. | The `gh` CLI login on this PC is used, which is the owner's own account. With neither, only public repositories work. The command line reads this one from the shell, not from `.env` ([cli guide](docs/guides/cli.md)). |
+| `GITHUB_TOKEN` | The token of the bot account, which GitHub repositories are read as. | The `gh` CLI login on this PC is used, which is the owner's own account. With neither, only public repositories work. |
 
 ## GitHub links
 

@@ -41,7 +41,7 @@ settings apply.
 | `REVIEW_MAX_TOOL_CALLS` | After this many tool calls the reviewer is told to write the review now. | The turn cap minus 6, and at least 5. |
 | `REVIEW_MODEL` | Model alias passed to the Agent SDK. | The Claude Code default. |
 | `ANTHROPIC_API_KEY` | Bills reviews to this API key. | The Claude Code login on the PC is used. |
-| `GITHUB_TOKEN` | The account private repositories are read as. **Set it in the shell, not only in `.env`**: the command downloads a linked repository before it loads `.env`. | The `gh` CLI login is used. With neither, only public repositories work. |
+| `GITHUB_TOKEN` | The account private repositories are read as. | The `gh` CLI login is used. With neither, only public repositories work. |
 
 The dollar figure is the SDK's estimate at API prices. On a subscription nothing is billed;
 the review counts against the plan's usage limits.
@@ -93,7 +93,7 @@ connector to set a focus.
 
 A public repository is downloaded without credentials.
 
-A private repository is read as the bot account: `GITHUB_TOKEN` from the shell if set, else
+A private repository is read as the bot account: `GITHUB_TOKEN` if set, else
 the `gh` CLI login. The command line always acts as the owner, so private repositories owned
 by that account are fetched too.
 
@@ -145,7 +145,7 @@ by a fake).
 | "The review stopped before it was finished because it reached the per-review usage cap" or "turn cap", exit code 1 | The review stopped at a cap. Text written so far follows the message. | Raise `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS` in `.env` and run again. |
 | "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | Renew `GITHUB_TOKEN` or run `gh auth login`. |
 | "I can't see `owner/repo`." | The account can't see the repository, or the link has a typo. | Check the link, or invite the account named in the message, then run again. |
-| "Private repos aren't set up on this bot" | No `GITHUB_TOKEN` in the shell and no `gh` login. A token that is only in `.env` is not used for the download. | Run `gh auth login`, or set `GITHUB_TOKEN` in the shell. |
+| "Private repos aren't set up on this bot" | No `GITHUB_TOKEN` and no `gh` login. | Run `gh auth login`, or set `GITHUB_TOKEN` in `.env`. |
 | "The repo archive is over 50 MB." or "is over 100 MB unpacked" | The repository is too large. | Link to the paper folder, or pass a zip of it. |
 | "I couldn't open the paper: ..." | The zip is too large, has too many entries or an unsafe path, or the `.docx` is not a Word document. | Fix the file and run again. |
 | `SkillsetError: default skills don't match the lock` | The default skills are missing or differ from the pinned versions. | Run `python scripts/sync_skills.py`. |
