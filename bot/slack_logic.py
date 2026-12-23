@@ -110,12 +110,16 @@ class Front:
                  upload: UploadFn) -> None:
         self.handler, self.download, self.post, self.upload = handler, download, post, upload
         self._seen: deque[tuple[str, str]] = deque(maxlen=500)   # (channel, ts) of the messages handled
+        # Member IDs of test bots: the only bots answered, and they still have to be on the allowlist.
+        self.test_bots = core.id_set("SLACK_TEST_BOT_IDS")
 
     def _for_me(self, event: Mapping, bot_id: str | None) -> bool:
         """True for a requester's own message that is a direct message or mentions the bot."""
         if event.get("subtype") not in (None, "file_share"):   # edits, deletions, joins, bot_message, ...
             return False
-        if event.get("bot_id") or not event.get("user") or event["user"] == bot_id:
+        if not event.get("user") or event["user"] == bot_id:
+            return False
+        if event.get("bot_id") and event["user"] not in self.test_bots:
             return False
         if not event.get("channel") or not event.get("ts"):
             return False

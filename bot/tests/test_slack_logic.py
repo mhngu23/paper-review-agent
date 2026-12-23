@@ -208,6 +208,27 @@ def test_plain_text_gets_the_slack_help(env):
 
 # ---------- which events are for the bot ----------
 
+def test_a_test_bot_is_answered_and_every_other_bot_is_ignored(env):
+    env.setenv("SLACK_TEST_BOT_IDS", "UTEST")
+    env.setenv("SLACK_ALLOWED_USER_IDS", "U1, UTEST")
+
+    async def scene(world):
+        assert await world.get(mention(user="UOTHER", bot_id="B9", text=f"<@{BOT}> hello", ts="300.1")) == []
+        assert await world.get(mention(user="UTEST", bot_id="B1", text=f"<@{BOT}> hello", ts="300.2")) \
+            == [slack_logic.HELP]
+        assert await world.get(mention(user=BOT, bot_id="B0", text=f"<@{BOT}> hello", ts="300.3")) == []
+    play(scene)
+
+
+def test_a_test_bot_still_has_to_be_on_the_allowlist(env):
+    env.setenv("SLACK_TEST_BOT_IDS", "UTEST")
+
+    async def scene(world):
+        replies_ = await world.get(mention(user="UTEST", bot_id="B1", text=f"<@{BOT}> hello", ts="300.4"))
+        assert len(replies_) == 1 and "UTEST" in replies_[0] and replies_[0] != slack_logic.HELP
+    play(scene)
+
+
 def test_a_message_that_arrives_as_both_app_mention_and_message_is_handled_once(env):
     async def scene(world):
         text = f"<@{BOT}> hello"

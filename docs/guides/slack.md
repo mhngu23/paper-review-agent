@@ -258,6 +258,27 @@ Not verified, because it needs a real workspace:
 - how first replies look in Slack's own text formatting;
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake).
 
+### Repeating the checks with a test bot
+
+A test bot is a second Slack app that plays a requester, so the checks can run without a person
+typing. Bots can't message each other directly, so it posts in a public channel.
+
+1. Create a second app from a manifest with the bot scopes `chat:write`, `files:write`,
+   `channels:history` and `channels:read`, no events and Socket Mode off. Install it and put
+   its **Bot User OAuth Token** in `.env` as `SLACK_TEST_BOT_TOKEN`.
+2. Invite both apps to one public channel.
+3. Run `python scripts/slack_smoke.py --whoami` and put the test bot's member ID in both
+   `SLACK_TEST_BOT_IDS` and `SLACK_ALLOWED_USER_IDS`. The review bot ignores every other bot.
+4. Restart the review bot, then send one message per run:
+
+```powershell
+python scripts/slack_smoke.py --list
+python scripts/slack_smoke.py --channel C0123 --text "hi, what can you do?" --replies 1
+python scripts/slack_smoke.py --channel C0123 --text "focus on the method" --file paper.zip
+```
+
+Don't post an unpublished paper in a channel other people can read.
+
 ## 7. Troubleshooting
 
 | What you see | Cause | What to do |
