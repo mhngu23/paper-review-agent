@@ -1,0 +1,442 @@
+"""What the Discord front end does with a message, driven with fake messages.
+
+No Discord connection, no network, no model: the repository fetch and the review are fakes,
+and the small-model call is replaced (or switched off with ACK_STYLE=template).
+"""
+
+import asyncio
+import contextlib
+import itertools
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import core  # noqa: E402
+import discord_bot  # noqa: E402
+import replies  # noqa: E402
+
+LINK = "https://github.com/alice/paper"
+_ids = itertools.count(1000)
+
+
+class User:
+    def __init__(self, id, bot=False):
+        self.id, self.bot, self.mention = id, bot, f"<@{id}>"
+
+
+BOT = User(1, bot=True)
+ALICE = User(11)
+OWNER = User(12)
+STRANGER = User(13)
+TEST_BOT = User(21, bot=True)
+OTHER_BOT = User(22, bot=True)
+
+
+class Attachment:
+    def __init__(self, filename, data=b"%PDF-1.4 test"):
+        self.filename, self.data, self.size = filename, data, len(data)
+
+    async def save(self, path):
+        Path(path).write_bytes(self.data)
+
+    async def read(self):
+        return self.data
+
+
+class Reference:
+    def __init__(self, message):
+        self.message_id, self.resolved = message.id, message
+
+
+class Message:
+    def __init__(self, channel, author, content="", attachments=(), reply_to=None, mentions=()):
+        self.id = next(_ids)
+        self.channel, self.author, self.content = channel, author, content
+        self.attachments, self.mentions = list(attachments), list(mentions)
+        self.reference = Reference(reply_to) if reply_to else None
+        self.guild = channel.guild
+        self.replies: list[Message] = []
+
+    async def reply(self, text, file=None):
+        atts = [Attachment(file.filename, file.fp.read())] if file else []
+        sent = Message(self.channel, BOT, text, atts, reply_to=self, mentions=[self.author])
+        self.channel.messages.append(sent)
+        self.replies.append(sent)
+        return sent
+
+    @property
+    def said(self):
+        """The text of each reply the bot gave to this message."""
+        return [r.content for r in self.replies]
+
+
+class Channel:
+    """A server channel (or a DM with dm=True) holding its messages, oldest first."""
+
+    def __init__(self, id=500, dm=False):
+        self.id, self.guild, self.messages = id, (None if dm else object()), []
+
+    def post(self, author, content="", *, attachments=(), reply_to=None, mention=True):
+        """A message from author; in a server it @mentions the review bot unless mention=False."""
+        if mention and self.guild is not None:
+            content = f"<@{BOT.id}> {content}"
+        msg = Message(self, author, content, attachments, reply_to, mentions=[BOT] if mention else [])
+        self.messages.append(msg)
+        return msg
+
+    async def history(self, before=None, limit=50):
+        older = self.messages[:self.messages.index(before)] if before else self.messages
+        for m in list(reversed(older))[:limit]:
+            yield m
+
+    async def fetch_message(self, message_id):
+        return next(m for m in self.messages if m.id == message_id)
+
+    @contextlib.asynccontextmanager
+    async def typing(self):
+        yield
+
+
+class GitHub:
+    """Stands in for core.fetch_github: repositories are invisible until listed in `visible`."""
+
+    def __init__(self):
+        self.visible, self.calls = set(), []
+
+    def __call__(self, link, dest, *, requester_is_owner=False):
+        self.calls.append((link.label, requester_is_owner))
+        if f"{link.owner}/{link.repo}" not in self.visible:
+            raise core.AccessNeeded(link, "review-bot")
+        path = Path(dest) / "repo.zip"
+        path.write_bytes(b"PK")
+        return path
+
+
+class World:
+    """A handler wired to a fake GitHub and a fake reviewer; `reviews` lists what was reviewed."""
+
+    def __init__(self):
+        self.github, self.reviews = GitHub(), []
+        self.handler = discord_bot.Handler(core.ReviewQueue(review_fn=self._review), fetch=self.github)
+        self.handler.me = BOT
+
+    async def _review(self, paper, *, note=None, previous_review=None):
+        self.reviews.append({"paper": paper.name, "note": note, "previous": previous_review})
+        return core.ReviewResult(f"# Review {len(self.reviews)}", 0.1, 3, False, "success")
+
+    async def send(self, msg):
+        """Deliver msg to the bot and let any review it started finish."""
+        await self.handler.handle(msg)
+        worker = asyncio.create_task(self.handler.queue.worker())
+        await self.handler.queue._queue.join()
+        worker.cancel()
+        return msg
+
+
+@pytest.fixture
+def env(monkeypatch):
+    """Alice, the owner and the test bot are allowlisted; first replies are fixed text."""
+    monkeypatch.setenv("DISCORD_ALLOWED_USER_IDS", f"{ALICE.id},{OWNER.id},{TEST_BOT.id}")
+    monkeypatch.setenv("DISCORD_OWNER_USER_IDS", str(OWNER.id))
+    monkeypatch.setenv("DISCORD_TEST_BOT_IDS", str(TEST_BOT.id))
+    monkeypatch.delenv("DISCORD_ALLOWED_CHANNEL_IDS", raising=False)
+    monkeypatch.setenv("ACK_STYLE", "template")
+    return monkeypatch
+
+
+@pytest.fixture
+def model(env):
+    """Switch model-written replies on, with the model replaced; model.calls lists the prompts."""
+    class Model:
+        answer = ""
+        calls = []
+
+    m = Model()
+    m.calls = []
+
+    async def fake_ask(system, prompt):
+        m.calls.append(prompt)
+        return m.answer
+
+    env.setattr(replies, "_ask", fake_ask)
+    env.delenv("ACK_STYLE")
+    return m
+
+
+def play(scene):
+    """Run scene(world, channel) in a fresh event loop."""
+    async def go():
+        return await scene(World(), Channel())
+    return asyncio.run(go())
+
+
+# ---------- private repositories ----------
+
+def test_private_repository_gets_an_access_request_naming_the_bot_account(env):
+    async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, LINK))
+        assert len(msg.said) == 1 and "`review-bot`" in msg.said[0] and "`alice/paper`" in msg.said[0]
+        assert world.reviews == []
+    play(scene)
+
+
+def test_saying_done_after_the_invitation_reviews_the_earlier_link_as_a_normal_review(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, f"{LINK} focus on the method"))
+        world.github.visible.add("alice/paper")
+        done = await world.send(ch.post(ALICE, "done"))
+        assert [r["previous"] for r in world.reviews] == [None]
+        assert "focus on the method" in world.reviews[0]["note"]
+        assert done.replies[-1].attachments[0].filename == "review-paper.md"
+    play(scene)
+
+
+@pytest.mark.parametrize("words", ["Done!", "invited", "I added you", "ok try again"])
+def test_every_way_of_saying_the_invitation_is_done_retries(env, words):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, LINK))
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, words))
+        assert len(world.reviews) == 1 and world.reviews[0]["previous"] is None
+    play(scene)
+
+
+def test_replying_to_the_access_request_reviews_the_earlier_link(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, LINK))
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, "ok", reply_to=first.replies[0]))
+        assert [r["previous"] for r in world.reviews] == [None]
+    play(scene)
+
+
+def test_a_done_retry_ignores_an_older_review_of_another_paper(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("old.pdf")]))
+        await world.send(ch.post(ALICE, LINK))
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, "try again"))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("old.pdf", None), ("repo.zip", None)]
+    play(scene)
+
+
+def test_done_when_the_repository_is_still_invisible_asks_again(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, LINK))
+        done = await world.send(ch.post(ALICE, "done"))
+        assert "`review-bot`" in done.said[0] and world.reviews == []
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, "done"))
+        assert len(world.reviews) == 1
+    play(scene)
+
+
+def test_done_after_a_restart_finds_the_link_in_recent_history(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, LINK))
+        world.github.visible.add("alice/paper")
+        world.handler.pending.clear()            # what a restart forgets
+        await world.send(ch.post(ALICE, "done"))
+        assert [r["previous"] for r in world.reviews] == [None]
+    play(scene)
+
+
+def test_done_with_no_earlier_link_says_to_send_the_link(env):
+    async def scene(world, ch):
+        done = await world.send(ch.post(ALICE, "done"))
+        assert len(done.said) == 1 and "link" in done.said[0] and done.said[0] != discord_bot.HELP
+        assert world.reviews == [] and world.github.calls == []
+    play(scene)
+
+
+def test_done_after_the_link_was_already_reviewed_does_not_review_it_again(env):
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, LINK))
+        done = await world.send(ch.post(ALICE, "done"))
+        assert len(world.reviews) == 1 and "link" in done.said[0]
+    play(scene)
+
+
+def test_sending_the_link_again_after_the_invitation_starts_the_review(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, LINK))
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, LINK))
+        assert len(world.reviews) == 1
+        late = await world.send(ch.post(ALICE, "done"))     # nothing is waiting any more
+        assert len(world.reviews) == 1 and "link" in late.said[0]
+    play(scene)
+
+
+def test_owner_flag_is_passed_only_for_the_owner(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, LINK))
+        await world.send(ch.post(OWNER, LINK))
+        assert world.github.calls == [("alice/paper", False), ("alice/paper", True)]
+    play(scene)
+
+
+def test_nobody_is_the_owner_when_the_owner_setting_is_empty(env):
+    env.delenv("DISCORD_OWNER_USER_IDS")
+
+    async def scene(world, ch):
+        await world.send(ch.post(OWNER, LINK))
+        assert world.github.calls == [("alice/paper", False)]
+    play(scene)
+
+
+# ---------- who is answered ----------
+
+def test_test_bot_on_the_allowlist_is_answered(env):
+    async def scene(world, ch):
+        msg = await world.send(ch.post(TEST_BOT, attachments=[Attachment("p.pdf")]))
+        assert len(world.reviews) == 1 and len(msg.replies) == 2
+    play(scene)
+
+
+def test_test_bot_that_is_not_on_the_allowlist_is_refused(env):
+    env.setenv("DISCORD_ALLOWED_USER_IDS", str(ALICE.id))
+
+    async def scene(world, ch):
+        msg = await world.send(ch.post(TEST_BOT, attachments=[Attachment("p.pdf")]))
+        assert world.reviews == [] and "allowlist" in msg.said[0]
+    play(scene)
+
+
+def test_other_bots_are_ignored_even_when_allowlisted(env):
+    env.setenv("DISCORD_ALLOWED_USER_IDS", f"{ALICE.id},{OTHER_BOT.id}")
+
+    async def scene(world, ch):
+        msg = await world.send(ch.post(OTHER_BOT, attachments=[Attachment("p.pdf")]))
+        assert msg.replies == [] and world.reviews == []
+    play(scene)
+
+
+def test_the_bot_never_answers_itself(env):
+    env.setenv("DISCORD_ALLOWED_USER_IDS", str(BOT.id))
+    env.setenv("DISCORD_TEST_BOT_IDS", str(BOT.id))
+
+    async def scene(world, ch):
+        msg = await world.send(ch.post(BOT, attachments=[Attachment("p.pdf")]))
+        assert msg.replies == [] and world.reviews == []
+    play(scene)
+
+
+def test_server_message_that_does_not_mention_the_bot_is_ignored(env):
+    async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")], mention=False))
+        assert msg.replies == [] and world.reviews == []
+    play(scene)
+
+
+def test_dm_needs_no_mention(env):
+    async def go():
+        world, dm = World(), Channel(dm=True)
+        await world.send(dm.post(ALICE, attachments=[Attachment("p.pdf")], mention=False))
+        assert len(world.reviews) == 1
+    asyncio.run(go())
+
+
+# ---------- first replies ----------
+
+def test_allowlist_refusal_is_fixed_text_and_starts_no_model_call(model):
+    async def scene(world, ch):
+        msg = await world.send(ch.post(STRANGER, "hi, what can you do?"))
+        assert msg.said == ["Sorry, you're not on this bot's allowlist. To be added, send its owner "
+                            f"your Discord user ID: `{STRANGER.id}`"]
+        assert model.calls == []
+    play(scene)
+
+
+def test_help_is_reworded_as_an_answer_to_what_the_requester_wrote(model):
+    model.answer = ("I review paper drafts: send a .pdf or a link like https://github.com/user/repo/tree/main/paper "
+                    "and I'll get to it.")
+
+    async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, "hi, what can you do?"))
+        assert msg.said == [model.answer]
+        assert "hi, what can you do?" in model.calls[0] and f"<@{BOT.id}>" not in model.calls[0]
+    play(scene)
+
+
+def test_help_falls_back_to_the_fixed_text_when_the_rewording_drops_the_example_link(model):
+    model.answer = "I review paper drafts, just send one."
+
+    async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, "hi"))
+        assert msg.said == [discord_bot.HELP]
+    play(scene)
+
+
+def test_access_request_is_reworded_but_keeps_the_account_name(model):
+    model.answer = "Sure! I can't open `alice/paper` yet: invite `review-bot`, then say done."
+
+    async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, f"can you review {LINK} please"))
+        assert msg.said == [model.answer]
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, "done"))
+        assert len(world.reviews) == 1
+    play(scene)
+
+
+@pytest.mark.parametrize("content, attachments, must_say", [
+    ("here https://www.overleaf.com/project/abc123", [], "Overleaf"),
+    ("my slides", [Attachment("talk.pptx")], "`talk.pptx`"),
+    ("two", [Attachment("a.pdf"), Attachment("b.pdf")], "one paper per message"),
+])
+def test_refusals_go_through_the_rewording(model, content, attachments, must_say):
+    async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, content, attachments=attachments))
+        assert len(model.calls) == 1 and content in model.calls[0] and must_say in model.calls[0]
+        assert len(msg.said) == 1 and must_say in msg.said[0]      # the fake's empty answer falls back
+        assert world.reviews == []
+    play(scene)
+
+
+def test_got_your_paper_reply_names_the_paper_and_shows_the_consent_note_once(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        second = await world.send(ch.post(ALICE, attachments=[Attachment("q.pdf")]))
+        assert "`p.pdf`" in first.said[0] and discord_bot.CONSENT_NOTE in first.said[0]
+        assert "`q.pdf`" in second.said[0] and discord_bot.CONSENT_NOTE not in second.said[0]
+    play(scene)
+
+
+# ---------- re-review, unchanged ----------
+
+def test_saying_re_review_compares_against_the_latest_review(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(ch.post(ALICE, "re-review please"))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("p.pdf", None), ("p.pdf", "# Review 1")]
+    play(scene)
+
+
+def test_try_again_with_nothing_waiting_on_an_invitation_is_still_a_re_review(env):
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, LINK))
+        await world.send(ch.post(ALICE, "try again"))
+        assert [r["previous"] for r in world.reviews] == [None, "# Review 1"]
+    play(scene)
+
+
+def test_replying_to_a_review_with_a_new_version_is_a_re_review(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        review = first.replies[-1]
+        await world.send(ch.post(ALICE, "new version", attachments=[Attachment("p2.pdf")], reply_to=review))
+        assert world.reviews[1] == {"paper": "p2.pdf", "note": "new version", "previous": "# Review 1"}
+    play(scene)
+
+
+def test_replying_to_an_earlier_paper_reviews_it_against_the_latest_review(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(ch.post(ALICE, "look at this once more", reply_to=first))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("p.pdf", None), ("p.pdf", "# Review 1")]
+    play(scene)
