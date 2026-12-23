@@ -1,12 +1,14 @@
-<h1 align="center">Paper Review Agent</h1>
+<h1 align="center">Research Partner Agent</h1>
 
 <p align="center">
-  <b>Send a draft, get a located, checkable review back in a few minutes.</b><br>
-  A self-hosted reviewer for your own research papers, in Discord, Slack, Teams or the terminal.
+  <b>A self-hosted research partner for your own papers.</b><br>
+  Today it reviews a draft and tells you exactly where the problems are. Summaries, reference
+  checks and writing help are next.<br>
+  It works in Discord, Slack, Teams or the terminal.
 </p>
 
 <p align="center">
-  <a href="https://github.com/mhngu23/paper-review-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mhngu23/paper-review-agent/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/mhngu23/research-partner-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mhngu23/research-partner-agent/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
   <img alt="Built on the Claude Agent SDK" src="https://img.shields.io/badge/built%20on-Claude%20Agent%20SDK-d97757">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-green"></a>
@@ -39,6 +41,25 @@
 - **Keeps nothing**: its copy of the paper is deleted when the review ends.
 
 It runs on your own PC with your own Claude login. There is no hosted service.
+
+## Tasks
+
+The agent is built around **tasks**: one kind of help with one paper. Reviewing is the first,
+and the others are planned on the same foundation (the same connectors, safety rules and
+no-retention guarantee).
+
+| Task | What you get | State |
+|---|---|---|
+| **Review** | A structured review: major and minor issues, writing, figures, references, questions, each with a location | ✅ Available |
+| **Re-review** | Which earlier issues a new version fixed | ✅ Available |
+| **Summarize** | A faithful summary of the paper, with locations | 🔜 Planned |
+| **Writing check** | AI-sounding prose, unclear claims, abstract and title | 🔜 Planned (part of every review today) |
+| **Reference check** | Whether each cited work exists and matches | 🔜 Planned (part of every review today) |
+| **Reference finder** | Related work the paper is missing | 🔜 Planned |
+| **Correctness check** | Maths, statistics, and claims against the evidence | 🔜 Planned |
+| **Idea check** | How the idea stands against prior work | 🔜 Planned |
+| **Code check** | Whether a repository's code matches the paper | 🔜 Planned |
+| **Rebuttal** | A draft response to reviewers | 🔜 Planned |
 
 ## Connectors
 

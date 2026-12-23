@@ -1,6 +1,6 @@
-# Paper review agent
+# Research partner agent
 
-A bot that reviews research paper drafts for their authors, reached through a chat platform or the command line.
+A bot that helps authors with their own research paper drafts, starting with reviews, reached through a chat platform or the command line.
 
 ## Language
 
@@ -11,6 +11,10 @@ _Avoid_: User, sender, author (the author may be someone else)
 **Paper**:
 The draft a requester submits: a PDF, a Word document, LaTeX source, or a repository holding the source.
 _Avoid_: Document, submission, manuscript
+
+**Task**:
+One kind of help the agent gives with one paper, such as a review or a summary. A requester picks the task in their message; with none named, the task is a review.
+_Avoid_: Mode, command, feature, skill (a skill is a tool a task uses)
 
 **Review**:
 The written assessment of one paper that the bot posts when it has finished reading it.
