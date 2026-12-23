@@ -457,3 +457,15 @@ def test_a_second_paper_while_one_is_in_progress_is_refused_and_not_kept(env):
         worker.cancel()
         assert [r["paper"] for r in world.reviews] == ["p.pdf"]
     play(scene)
+
+
+# ---------- the link is the paper, not part of the note ----------
+
+def test_the_github_link_is_not_part_of_the_note_but_the_words_around_it_are():
+    action = decide(f"<at>Bot</at> please review {LINK}, focus on the proofs", [])
+    assert (action.kind, action.note) == ("fetch", "please review, focus on the proofs")
+
+
+def test_a_message_that_is_only_a_github_link_has_no_note():
+    assert decide(f"<at>Bot</at> {LINK}", []).note is None
+    assert decide(f"{LINK}/tree/main/paper", []).note is None

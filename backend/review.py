@@ -185,9 +185,6 @@ async def run_review(paper: Path, *, note: str | None = None, previous_review: s
     # Soft limit: after this many tool calls the agent is told to write the review now,
     # so it finishes with a review instead of hitting the hard turn cap mid-read.
     max_tool_calls = int(os.environ.get("REVIEW_MAX_TOOL_CALLS") or max(5, max_turns - 6))
-    # Advisory token budget the model sees as a countdown, so it paces its reading and
-    # writes the review before the hard caps (task budgets beta; minimum 20,000).
-    task_tokens = int(os.environ.get("REVIEW_TASK_BUDGET_TOKENS") or 120_000)
     model = os.environ.get("REVIEW_MODEL") or None
 
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
@@ -212,7 +209,6 @@ async def run_review(paper: Path, *, note: str | None = None, previous_review: s
             max_budget_usd=budget,
             max_turns=max_turns,
             model=model,
-            task_budget={"total": max(20_000, task_tokens)} if task_tokens > 0 else None,
             # Don't save the session transcript to ~/.claude/projects: it would hold the paper.
             extra_args={"no-session-persistence": None},
         )

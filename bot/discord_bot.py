@@ -99,6 +99,14 @@ class Handler:
         link = core.find_github_link(msg.content or "")
         return ("gh", link) if link else None
 
+    def _paper_and_note(self, msg):
+        """The paper in msg and the note that goes with it. A GitHub link that is the paper
+        is not part of the note."""
+        found, note = self._paper_in(msg), self._note(msg)
+        if found and found[0] == "gh":
+            note = core.without_github_link(note)
+        return found, note
+
     def _is_review(self, msg) -> bool:
         return self._mine(msg) and any(a.filename.startswith("review-") and a.filename.endswith(".md")
                                        for a in msg.attachments)
@@ -184,9 +192,8 @@ class Handler:
             print(f"refused user {msg.author} (id {msg.author.id}): not on the allowlist")
             return
 
-        note = self._note(msg)
+        found, note = self._paper_and_note(msg)
         source_msg, previous = msg, None
-        found = self._paper_in(msg)
         referenced = await self._referenced(msg)
         key = (msg.channel.id, msg.author.id)
         waiting = self.pending.get(key)
@@ -203,7 +210,7 @@ class Handler:
             return
         elif waiting and (referenced.id == waiting[0] if referenced else says_done):
             source_msg = waiting[1]                # the invitation is done: a normal review of that link
-            found, note = self._paper_in(source_msg), self._note(source_msg)
+            found, note = self._paper_and_note(source_msg)
         elif referenced:                           # "review this" as a reply
             if self._is_review(referenced):
                 previous = await self._review_text(referenced)
@@ -229,7 +236,7 @@ class Handler:
             if source_msg is None:
                 await self._say(msg, NOTHING_WAITING)
                 return
-            found, note = self._paper_in(source_msg), self._note(source_msg)
+            found, note = self._paper_and_note(source_msg)
         else:
             await self._say(msg, HELP)
             return

@@ -440,3 +440,31 @@ def test_replying_to_an_earlier_paper_reviews_it_against_the_latest_review(env):
         await world.send(ch.post(ALICE, "look at this once more", reply_to=first))
         assert [(r["paper"], r["previous"]) for r in world.reviews] == [("p.pdf", None), ("p.pdf", "# Review 1")]
     play(scene)
+
+
+# ---------- the link is the paper, not part of the note ----------
+
+def test_the_github_link_is_not_part_of_the_note_but_the_words_around_it_are(env):
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, f"please review {LINK}, focus on the proofs"))
+        assert world.reviews[0]["note"] == "please review, focus on the proofs"
+    play(scene)
+
+
+@pytest.mark.parametrize("text", [LINK, f"<{LINK}>", f"{LINK}/tree/main/paper?tab=readme#top"])
+def test_a_message_that_is_only_a_github_link_has_no_note(env, text):
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, text))
+        assert [r["note"] for r in world.reviews] == [None]
+    play(scene)
+
+
+def test_the_note_kept_for_a_done_retry_has_no_link_either(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, f"{LINK} focus on the method"))
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, "done"))
+        assert world.reviews[0]["note"] == "focus on the method"
+    play(scene)

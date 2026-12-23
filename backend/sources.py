@@ -27,7 +27,7 @@ MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 
 _GITHUB = re.compile(
     r"https?://(?:www\.)?github\.com/(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+?)(?:\.git)?"
-    r"(?:/tree/(?P<ref>[^/\s?#]+)(?:/(?P<sub>[^\s?#<>()]*))?)?/?(?=[\s?#>)]|$)"
+    r"(?:/tree/(?P<ref>[^/\s?#]+)(?:/(?P<sub>[^\s?#<>()]*?))?)?/?(?=[.,;:!]*(?:[\s?#>)]|$))"
 )
 _OVERLEAF = re.compile(r"https?://(?:www\.)?overleaf\.com/(?:read|project|\d+)[^\s>)]*")
 
@@ -65,6 +65,21 @@ def find_github_link(text: str) -> GitHubLink | None:
         return None
     sub = (m["sub"] or "").strip("/") or None
     return GitHubLink(m["owner"], m["repo"], m["ref"], sub)
+
+
+def without_github_link(text: str | None) -> str | None:
+    """text without its first GitHub link (the one find_github_link returns), so the link is
+    not read as part of a note. Words and punctuation around the link stay; None if nothing is left."""
+    text = text or ""
+    m = _GITHUB.search(text)
+    if m:
+        start, end = m.span()
+        end += len(re.match(r"(?:[?#][^\s<>()]*)?", text[end:])[0])   # ?query and #fragment
+        if text[:start].endswith("<") and text[end:].startswith(">"):   # <link>: no preview on Discord
+            start, end = start - 1, end + 1
+        text = text[:start] + " " + text[end:]
+    text = re.sub(r"\s+([.,;:!?])", r"\1", " ".join(text.split()))
+    return text.lstrip(".,;:!? ") or None
 
 
 def has_overleaf_link(text: str) -> bool:

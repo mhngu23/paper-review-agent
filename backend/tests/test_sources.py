@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import sources  # noqa: E402
 
@@ -47,3 +49,26 @@ def test_bad_docx(tmp_path):
         raise AssertionError
     except sources.SourceError:
         pass
+
+
+@pytest.mark.parametrize("text, label", [
+    ("please review https://github.com/alice/paper, focus on the proofs", "alice/paper"),
+    ("It is at https://github.com/alice/paper.", "alice/paper"),
+    ("see https://github.com/alice/paper/tree/main/draft, thanks", "alice/paper@main/draft"),
+    ("https://github.com/alice/paper.js", "alice/paper.js"),
+])
+def test_a_link_followed_by_punctuation_is_still_found(text, label):
+    assert sources.find_github_link(text).label == label
+
+
+@pytest.mark.parametrize("text, rest", [
+    ("please review https://github.com/alice/paper, focus on the proofs", "please review, focus on the proofs"),
+    ("https://github.com/alice/paper", None),
+    ("<https://github.com/alice/paper>", None),
+    ("https://github.com/alice/paper/tree/main/paper?tab=readme#top check the proofs", "check the proofs"),
+    ("It is at https://github.com/alice/paper.", "It is at."),
+    ("focus on the method", "focus on the method"),
+    (None, None),
+])
+def test_text_without_its_github_link(text, rest):
+    assert sources.without_github_link(text) == rest

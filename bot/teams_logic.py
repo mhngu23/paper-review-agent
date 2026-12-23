@@ -85,7 +85,7 @@ def decide(text: str | None, files: Sequence[tuple[str, int]], *, attachments: S
         return Action("review", note, file=ok[0], **compare)
     link = core.find_github_link(text or "")
     if link:
-        return Action("fetch", note, link=link, **compare)
+        return Action("fetch", core.without_github_link(note), link=link, **compare)   # the link is the paper
     if core.has_overleaf_link(text or ""):
         return Action("say", note, text=core.OVERLEAF_HELP)
     if attachments:       # e.g. a channel file stored in SharePoint
