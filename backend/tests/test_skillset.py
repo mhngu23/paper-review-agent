@@ -111,3 +111,14 @@ def test_real_repo_default_set_is_the_agreed_one():
     head = (ss.OWN_DIR / "paper-summary" / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
     assert "name: paper-summary" in head and "license: MIT" in head and "description:" in head
 
+
+def test_a_workspace_holds_only_the_skills_of_its_task(repo, tmp_path):
+    import review
+    _skill(repo / "own", "paper-summary")
+    paper = tmp_path / "p.pdf"
+    paper.write_bytes(b"%PDF-1.4 test")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    where = review.prepare_workspace(paper, ws, "summarize")
+    assert [p.name for p in (ws / ".claude" / "skills").iterdir()] == ["paper-summary"]
+    assert where == "PDF at ./paper/p.pdf" and (ws / "scratch").is_dir()
