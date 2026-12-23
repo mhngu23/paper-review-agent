@@ -9,15 +9,22 @@
   <a href="https://github.com/mhngu23/paper-review-agent/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/mhngu23/paper-review-agent/actions/workflows/tests.yml/badge.svg"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
   <img alt="Built on the Claude Agent SDK" src="https://img.shields.io/badge/built%20on-Claude%20Agent%20SDK-d97757">
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-green"></a>
 </p>
 
 <p align="center">
   <img alt="Replay of a real Discord session" src="docs/demo.gif" width="760">
 </p>
+<p align="center"><sub><b>Discord.</b> A question, a paper with a note, the review, and a re-review.</sub></p>
+
+<p align="center">
+  <img alt="Replay of a real Slack session" src="docs/demo-slack.gif" width="760">
+</p>
+<p align="center"><sub><b>Slack.</b> A paper with a note, the review, and a re-review asked for inside the same thread.</sub></p>
 
 <p align="center"><sub>
-  A replay rendered from the messages and review text of a real Discord session, not a screen recording.<br>
-  The paper in it is a synthetic test paper.
+  Both are replays rendered from the messages and review text of real sessions, not screen recordings.<br>
+  The paper in them is a synthetic test paper.
 </sub></p>
 
 ## What it does
@@ -27,7 +34,8 @@
 - **Writes a structured review**: summary, major and minor issues, writing, figures, references
   and questions. Every point names where it is in the paper (section, table, or `file:line`).
 - **Follows your note**: "focus on whether the experiments support the claims" sets the scope.
-- **Re-reviews**: send the new version and it says which earlier issues are fixed.
+- **Re-reviews**: send the new version, or say "re-review" where you sent the paper, and it says
+  which earlier issues are fixed.
 - **Keeps nothing**: its copy of the paper is deleted when the review ends.
 
 It runs on your own PC with your own Claude login. There is no hosted service.
@@ -63,7 +71,8 @@ Then follow the guide for your connector.
 |---|---|
 | Get a review | Mention the bot (or DM it) with the paper attached, or paste a GitHub link |
 | Steer the review | Write a note in the same message: *"focus on the method section"* |
-| Review a new version | Reply to the earlier review with the new file, or say *"re-review"* |
+| Review a new version | Send the new file with the word *"re-review"* |
+| Review the same paper again | Discord: reply to the review and say *"re-review"*. Slack: say *"re-review"* in the review's thread |
 | Use a private repository | Paste the link; the bot tells you which account to invite, then say *"done"* |
 | Use Overleaf | Download the source zip from Overleaf and send that; the bot can't open Overleaf links |
 
@@ -100,7 +109,8 @@ review skills. Each review gets a fresh temporary folder that is deleted afterwa
 - **Untrusted input.** A paper may contain text that tries to steer the reviewer. A policy is
   enforced on every tool call: file access stays inside the temporary workspace, the shell can
   only run the bundled skill scripts, and web fetching is off, so the paper can't be sent
-  anywhere.
+  to a web address. Web search stays on for checking citations, so its search queries do leave
+  the PC.
 - **No invented content.** The review must point every claim at a location in the paper and
   must not invent citations, numbers or results.
 - **Secrets** live in `.env`, never in the repo.
@@ -185,7 +195,7 @@ These `.env` settings apply to every connector. Each guide lists its connector's
 | **Discord** | Live on 2026-12-24, by a test bot posting in a server channel: a plain question; a zip of LaTeX source with a note; a re-review by replying to the review; a private repository link from a non-owner (the access request); "done" after it (the retry); a public repository link. | DMs with the current code. `.pdf` and `.docx` through Discord in that session (they have unit tests). |
 | **Command line** | A full review of a LaTeX folder (the 52-turn run above). | |
 | **GitHub** | Downloading a private repository for the owner through the GitHub CLI login, directly against GitHub. | Accepting a real collaborator invitation (unit tests with GitHub replaced by a fake). |
-| **Slack** | Live on 2026-12-24, by a test bot posting in a public channel: a plain question; a zip attached to a channel mention, with a note; a re-review by sending the file with the word "re-review"; a private repository link (the access request); "done" after it (the retry). | Re-review asked for inside a thread (unit tests; not run live yet). DMs and private channels. `.pdf` and `.docx` through Slack (they have unit tests). |
+| **Slack** | Live on 2026-12-24, by a test bot posting in a public channel: a plain question; a zip attached to a channel mention, with a note; a re-review by sending the file with the word "re-review"; a re-review asked for inside the review's thread with nothing attached (after a restart, so the paper and the earlier review both came from the thread); a private repository link (the access request); "done" after it (the retry). | DMs and private channels. `.pdf` and `.docx` through Slack (they have unit tests). |
 | **Microsoft Teams** | Unit tests. | Running against a tenant. |
 
 The [Discord guide](docs/guides/discord.md) explains how to repeat the live checks with a test
@@ -215,3 +225,9 @@ Run the tests with `python -m pytest backend/tests bot/tests`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests and the rules for handling papers, and
 [SECURITY.md](SECURITY.md) for how to report a security problem privately.
+
+## Licence
+
+[MIT](LICENSE). The licence covers this repository's own code and documentation. The review
+skills are other people's work, are not in this repository, and keep their own licences
+([details](skills/README.md)).

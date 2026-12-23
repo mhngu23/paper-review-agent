@@ -4,9 +4,8 @@ How to set up, run and use the review bot on Slack. The bot answers a direct mes
 message that @mentions it in a channel it was added to, in a thread on that message: one
 first reply, then the review.
 
-> **Status: verified live on 2026-12-24** by a test bot in a public channel, except re-review
-> inside a thread, which has unit tests only so far. Section 6 lists what was run and what is
-> not verified.
+> **Status: verified live on 2026-12-24** by a test bot in a public channel, including a
+> re-review asked for inside a thread. Section 6 lists what was run and what is not verified.
 
 Other connectors: [Discord](discord.md), [Teams](teams.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
@@ -27,32 +26,25 @@ has to stay on while people want reviews.
 
 ## 2. Set up
 
-1. **Install the reviewer.** Follow [Setup in the README](../../README.md#setup) (virtual
-   environment, `pip install -r bot/requirements.txt`, `python scripts/sync_skills.py`, copy
-   `.env.example` to `.env`).
-2. **Create the app from the manifest.** At https://api.slack.com/apps, click **Create New
-   App**, then **Paste a manifest** under "From scratch" (older versions of the page call it
-   **From a manifest**). Pick the workspace, choose YAML and paste the
-   [app manifest](#app-manifest) below. Don't use the template or coding-agent options: they
-   create a new starter app, and this bot is already written.
-3. **App token.** Under **Basic Information → App-Level Tokens**, click **Generate Token and
-   Scopes**, add the scope `connections:write`, and copy the `xapp-...` token into `.env` as
-   `SLACK_APP_TOKEN`. This token only opens the Socket Mode connection.
-4. **Bot token.** Under **Install App**, click **Install to Workspace** and allow it. Copy the
-   **Bot User OAuth Token** (`xoxb-...`) into `.env` as `SLACK_BOT_TOKEN`. Never commit either
-   token or paste it in chat. If one leaks, revoke it on the same page.
-5. **Allowlist.** In Slack, open a person's profile → **⋮ → Copy member ID** (it starts with
-   `U`). Put the IDs in `SLACK_ALLOWED_USER_IDS`, separated by commas. Someone who is not
-   listed gets a reply that shows their member ID, so they can send it to you.
-6. **Owner.** Put your own member ID in `SLACK_OWNER_USER_IDS`. See
-   [Private repositories](#private-repositories) for what this controls.
-7. **GitHub account.** With nothing set, the bot reads GitHub as the `gh` CLI login on the PC,
-   which is your own account. For a workspace you share with other people, create a separate
-   GitHub account and put its token in `GITHUB_TOKEN`. The reason is in
-   [Private repositories](#private-repositories).
-8. **Add the bot to a channel** if you want it to answer mentions there: `/invite @Paper Reviewer`.
+Six steps, about 10 minutes. Each step ends with what you should see, so you know it worked
+before moving on. You do all the clicking; nothing here needs a paid plan.
 
-### App manifest
+### Step 1. Install the reviewer on your PC
+
+Follow [Setup in the README](../../README.md#setup): create the virtual environment, run
+`pip install -r bot/requirements.txt`, run `python scripts/sync_skills.py`, and copy
+`.env.example` to `.env`.
+
+**You should see:** a `.env` file in the repo folder with a Slack section at the bottom.
+
+### Step 2. Create the Slack app
+
+1. Open https://api.slack.com/apps and click **Create New App**.
+2. Choose **Paste a manifest** (listed under "From scratch"; older versions of the page call it
+   **From a manifest**). Do not choose a template or the "coding agent" option: those create a
+   new starter app, and this bot is already written.
+3. Pick your workspace.
+4. Switch the format to **YAML**, delete what is in the box, and paste this:
 
 ```yaml
 display_information:
@@ -88,6 +80,94 @@ settings:
   token_rotation_enabled: false
 ```
 
+5. Click **Next**, then **Create**.
+
+**You should see:** the app's **Basic Information** page, titled "Paper Reviewer".
+
+### Step 3. Get the app token (`xapp-...`)
+
+1. On **Basic Information**, scroll down to **App-Level Tokens**.
+2. Click **Generate Token and Scopes**.
+3. Type any name, click **Add Scope**, choose `connections:write`, and click **Generate**.
+4. Copy the token that starts with `xapp-`.
+5. In `.env`, paste it after `SLACK_APP_TOKEN=`.
+
+This token only opens the connection from your PC to Slack.
+
+### Step 4. Install the app and get the bot token (`xoxb-...`)
+
+1. In the left sidebar, click **Install App**.
+2. Click **Install to Workspace**, then **Allow**.
+3. Copy the **Bot User OAuth Token**, which starts with `xoxb-`.
+4. In `.env`, paste it after `SLACK_BOT_TOKEN=`.
+
+**You should see:** "Paper Reviewer" under **Apps** in your Slack sidebar.
+
+Never commit either token or paste one into a chat. If one leaks, revoke it on the page where
+you created it and make a new one.
+
+### Step 5. Say who may use the bot
+
+1. In Slack, click your profile picture, then **Profile**.
+2. Click the three dots (**⋮**), then **Copy member ID**. It starts with `U`.
+3. In `.env`, paste it after `SLACK_ALLOWED_USER_IDS=` and after `SLACK_OWNER_USER_IDS=`.
+
+To let someone else use the bot, add their member ID to `SLACK_ALLOWED_USER_IDS`, separated by a
+comma. Anyone who is not listed gets a reply that shows their member ID, so they can send it to
+you. `SLACK_OWNER_USER_IDS` is for you only; [Private repositories](#private-repositories)
+explains what it controls.
+
+The four lines in `.env` now look like this, with your own values:
+
+```
+SLACK_BOT_TOKEN=xoxb-...
+SLACK_APP_TOKEN=xapp-...
+SLACK_ALLOWED_USER_IDS=U...
+SLACK_OWNER_USER_IDS=U...
+```
+
+### Step 6. Start the bot and try it
+
+1. In the repo folder, with the virtual environment active, run `python bot/slack_bot.py`.
+   **You should see:** `Bolt app is running!`
+2. In Slack, open **Paper Reviewer** under **Apps**, go to its **Messages** tab, and send
+   `hi, what can you do?`
+   **You should see:** a reply in a thread within a few seconds.
+3. Send a paper as an attachment, with a note if you like.
+   **You should see:** a first reply at once, and the review as a file a few minutes later.
+
+To use the bot in a channel, type `/invite @Paper Reviewer` in that channel, then @mention the
+bot with your paper. If Slack can't find the app by name, click the channel name →
+**Integrations** → **Add an App**.
+
+The PC has to stay on, with the bot running, while people want reviews.
+
+### Optional: a GitHub account for the bot
+
+With nothing set, the bot reads GitHub as the `gh` CLI login on the PC, which is your own
+account. For a workspace you share with other people, create a separate GitHub account and put
+its token in `GITHUB_TOKEN`. The reason is in [Private repositories](#private-repositories).
+
+### Changing the app's permissions later
+
+If the manifest in this guide gains a scope after you installed the app, add it by hand:
+
+1. Open https://api.slack.com/apps and click **Paper Reviewer**.
+2. Click **OAuth & Permissions** and scroll to **Scopes → Bot Token Scopes**.
+3. Click **Add an OAuth Scope** and add each new scope.
+4. Slack shows a banner asking you to reinstall. Click it, then **Allow**.
+5. If the **Bot User OAuth Token** on that page changed, paste the new one into `.env`.
+6. Restart the bot.
+
+**If you installed the app from the earlier manifest** (without `channels:history` and
+`groups:history`): open the app at https://api.slack.com/apps, add the two scopes under
+**OAuth & Permissions → Scopes → Bot Token Scopes**, then reinstall the app to the workspace
+(**Install App → Reinstall to Workspace**). Until then Slack refuses to let the bot read a
+channel thread, and a re-review asked for inside a channel thread gets the reply that asks you
+to send the new version with the word "re-review". Everything else works as before.
+
+### Reference: what the app is allowed to do
+
 What each entry is for:
 
 | Entry | Why the bot needs it |
@@ -108,13 +188,6 @@ or `message.groups`, so other channel messages are not delivered to it. The `cha
 and `groups:history` scopes do make the bot able to read the messages of a channel it was added
 to through Slack's API. The code does that in one case only: when a message that mentions the
 bot asks for a re-review inside a thread, it reads that thread.
-
-**If you installed the app from the earlier manifest** (without `channels:history` and
-`groups:history`): open the app at https://api.slack.com/apps, add the two scopes under
-**OAuth & Permissions → Scopes → Bot Token Scopes**, then reinstall the app to the workspace
-(**Install App → Reinstall to Workspace**). Until then Slack refuses to let the bot read a
-channel thread, and a re-review asked for inside a channel thread gets the reply that asks you
-to send the new version with the word "re-review". Everything else works as before.
 
 **If a paper attached to a channel mention gets the help reply.** In the live run on 2026-12-24
 a zip attached to a channel mention reached the bot and was reviewed. If the file does not
@@ -286,20 +359,18 @@ Verified live on Slack on 2026-12-24, by a test bot posting in a public channel:
 - a plain question with no paper;
 - a zip attached to a channel mention, with a note;
 - a re-review by sending the file with the word "re-review";
+- a re-review asked for inside the review's thread with nothing attached, after a bot restart:
+  the bot took the paper and its own earlier review from the thread, and the new review opened
+  with "Changes since the previous review";
 - a private repository link (the access request);
 - "done" after it (the retry).
 
-Unit tests only: `bot/slack_logic.py` and `bot/chat_logic.py`, which decide what an event means
-and what the bot answers, are tested without Slack's SDK. That includes re-review inside a
-thread, where the thread is a list of made-up messages.
+Unit tests cover the rest: `bot/slack_logic.py` and `bot/chat_logic.py`, which decide what an
+event means and what the bot answers, are tested without Slack's SDK.
 
-- Re-review inside a thread, live: not run yet. This line will be updated once it has been run.
-
-Not verified:
+Not verified live:
 
 - direct messages (a test bot can't send one) and private channels;
-- reading a thread through Slack's API (`conversations.replies`) with the `channels:history`
-  and `groups:history` scopes, and downloading the bot's own earlier review file;
 - `.pdf` and `.docx` through Slack (they have unit tests);
 - posting the review as text when the file upload fails;
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake).
@@ -309,13 +380,41 @@ Not verified:
 A test bot is a second Slack app that plays a requester, so the checks can run without a person
 typing. Bots can't message each other directly, so it posts in a public channel.
 
-1. Create a second app from a manifest with the bot scopes `chat:write`, `files:write`,
-   `channels:history` and `channels:read`, no events and Socket Mode off. Install it and put
-   its **Bot User OAuth Token** in `.env` as `SLACK_TEST_BOT_TOKEN`.
-2. Invite both apps to one public channel.
-3. Run `python scripts/slack_smoke.py --whoami` and put the test bot's member ID in both
-   `SLACK_TEST_BOT_IDS` and `SLACK_ALLOWED_USER_IDS`. The review bot ignores every other bot.
-4. Restart the review bot, then send one message per run:
+1. **Create the test app.** At https://api.slack.com/apps, click **Create New App → Paste a
+   manifest**, pick the same workspace, choose YAML and paste:
+
+```yaml
+display_information:
+  name: Paper Reviewer Test
+  description: Plays a requester to test the Paper Reviewer bot.
+features:
+  bot_user:
+    display_name: Paper Reviewer Test
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - files:write
+      - channels:history
+      - channels:read
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+```
+
+2. **Get its token.** Click **Install App → Install to Workspace → Allow**, copy the **Bot User
+   OAuth Token** (`xoxb-...`), and paste it into `.env` after `SLACK_TEST_BOT_TOKEN=`. This app
+   needs no app-level token. Take care not to paste it over `SLACK_BOT_TOKEN`, which belongs to
+   the review bot.
+3. **Put both bots in one public channel.** Create a public channel, then send
+   `/invite @Paper Reviewer` and `/invite @Paper Reviewer Test` in it. The test bot can only post
+   in public channels it was invited to.
+4. **Allow the test bot.** Run `python scripts/slack_smoke.py --whoami` and put the test bot's
+   member ID in both `SLACK_TEST_BOT_IDS` and `SLACK_ALLOWED_USER_IDS`. The review bot ignores
+   every other bot.
+5. **Restart the review bot**, then send one message per run:
 
 ```powershell
 python scripts/slack_smoke.py --list
@@ -324,8 +423,9 @@ python scripts/slack_smoke.py --channel C0123 --text "focus on the method" --fil
 python scripts/slack_smoke.py --channel C0123 --thread 1700000000.000100 --text "re-review"
 ```
 
-`--thread` takes the `ts` of a thread's first message (the "sent message" value an earlier run
-printed) and posts inside that thread, which is how to check re-review inside a thread.
+`--list` prints the ID of each channel the test bot is in. `--thread` takes the "sent message"
+value an earlier run printed and posts inside that thread, which is how to check re-review
+inside a thread.
 
 Don't post an unpublished paper in a channel other people can read.
 
