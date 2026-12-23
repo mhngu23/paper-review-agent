@@ -9,3 +9,6 @@
 /backend/skillset.py          @mhngu23
 /backend/policy.py            @mhngu23
 /.github/                     @mhngu23
+
+# The build pipeline and the rules about who must review what.
+/.github/ @mhngu23
