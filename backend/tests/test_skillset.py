@@ -20,7 +20,8 @@ def repo(tmp_path, monkeypatch):
     skills = tmp_path / "skills"
     skills.mkdir()
     for attr, rel in [("SKILLS", ""), ("DEFAULTS_LIST", "defaults.txt"), ("DEFAULTS_LOCK", "defaults.lock.json"),
-                      ("LOCAL_LIST", "local.txt"), ("DEFAULT_DIR", "default"), ("LOCAL_DIR", "local")]:
+                      ("LOCAL_LIST", "local.txt"), ("DEFAULT_DIR", "default"), ("LOCAL_DIR", "local"),
+                      ("OWN_DIR", "own")]:
         monkeypatch.setattr(ss, attr, skills / rel if rel else skills)
     d = _skill(skills / "default", "alpha")
     (skills / "defaults.txt").write_text("# comment\nalpha\n")
@@ -64,3 +65,49 @@ def test_local_extras_added_not_replacing(repo):
 def test_real_repo_lock_matches_list():
     names = ss.read_list(ss.DEFAULTS_LIST)
     assert sorted(names) == sorted(ss.load_lock())
+
+
+def test_own_skills_are_loaded_from_the_repo_without_a_pin(repo):
+    _skill(repo / "own", "ours")
+    assert ss.own_names() == ["ours"]
+    assert [p.name for p in ss.skill_dirs()] == ["alpha", "ours"]
+    (repo / "own" / "ours" / "SKILL.md").write_text("# edited in a commit\n")
+    assert [p.parent.name for p in ss.skill_dirs()] == ["default", "own"]     # git versions it, no hash check
+
+
+def test_a_task_gets_only_the_skills_it_names_plus_local_extras(repo):
+    _skill(repo / "own", "ours")
+    _skill(repo / "local", "extra")
+    (repo / "local.txt").write_text("extra\n")
+    assert [p.name for p in ss.skill_dirs(["ours"])] == ["ours", "extra"]
+    assert [p.name for p in ss.skill_dirs(["alpha"])] == ["alpha", "extra"]
+    with pytest.raises(ss.SkillsetError):
+        ss.skill_dirs(["nowhere"])
+
+
+def test_a_changed_default_blocks_a_task_that_does_not_even_load_it(repo):
+    _skill(repo / "own", "ours")
+    (repo / "default" / "alpha" / "SKILL.md").write_text("# tampered\n")
+    with pytest.raises(ss.SkillsetError):
+        ss.skill_dirs(["ours"])
+
+
+def test_a_default_or_local_skill_may_not_take_the_name_of_an_own_skill(repo):
+    _skill(repo / "own", "ours")
+    (repo / "local.txt").write_text("ours\n")
+    with pytest.raises(ss.SkillsetError):
+        ss.local_names()
+    (repo / "local.txt").write_text("")
+    _skill(repo / "own", "alpha")
+    with pytest.raises(ss.SkillsetError):
+        ss.skill_dirs()
+
+
+def test_real_repo_default_set_is_the_agreed_one():
+    assert sorted(ss.read_list(ss.DEFAULTS_LIST)) == [
+        "abstract-and-title", "bibtex-hygiene", "kalaris-citation-verification", "paper-self-review",
+        "peer-review", "scientific-critical-thinking", "unslop-academic-writing"]
+    assert ss.own_names() == ["paper-summary"]
+    head = (ss.OWN_DIR / "paper-summary" / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
+    assert "name: paper-summary" in head and "license: MIT" in head and "description:" in head
+

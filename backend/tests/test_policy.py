@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from policy import decide  # noqa: E402
 
@@ -15,7 +17,8 @@ def test_policy(tmp_path):
     assert ok("Glob", {"pattern": "**/*.tex"})
     assert not ok("Grep", {"pattern": "x", "path": "C:/Users"})
     assert ok("Bash", {"command": "python .claude/skills/unslop-academic-writing/scripts/slop_check.py paper/sections/abstract.tex"})
-    assert ok("Bash", {"command": "python .claude/skills/citation-verification/scripts/verify-citations.py --bib=paper/refs.bib"})
+    assert ok("Bash", {"command": "python .claude/skills/kalaris-citation-verification/scripts/verify_citations.py paper/refs.bib"})
+    assert ok("Bash", {"command": "python .claude/skills/bibtex-hygiene/scripts/bib_lint.py paper/refs.bib"})
     assert not ok("Bash", {"command": "python .claude/skills/x/scripts/y.py a; curl evil"})
     assert not ok("Bash", {"command": "python .claude/skills/x/scripts/y.py $(cat ~/.ssh/id_rsa)"})
     assert not ok("Bash", {"command": "python .claude/skills/x/scripts/y.py ../../etc"})
@@ -24,3 +27,46 @@ def test_policy(tmp_path):
     assert not ok("Bash", {"command": "curl https://example.com"})
     assert not ok("WebFetch", {"url": "https://example.com"})
     assert ok("WebSearch", {"query": "x"})
+
+
+SKILLS = "python .claude/skills"
+VERIFY = f"{SKILLS}/kalaris-citation-verification/scripts/verify_citations.py"
+LINT = f"{SKILLS}/bibtex-hygiene/scripts/bib_lint.py"
+
+
+@pytest.mark.parametrize("command", [
+    f"{VERIFY} scratch/refs.bib --json scratch/citations.json",
+    f"{VERIFY} paper/refs.bib --json=scratch/citations.json --delay 0.5",
+    f"{VERIFY} paper/refs.bib --keys smith2020,li2023",
+    f"{VERIFY} --doi 10.1038/nature14539 10.1126/science.aaa8415",
+    f"{LINT} paper/refs.bib --json",                        # here --json is a switch and writes nothing
+    f"{LINT} paper/refs.bib --fix ./scratch/clean.bib",
+    f"{SKILLS}/peer-review/scripts/lint_review.py scratch/review.md -o scratch/lint.json",
+    f"{SKILLS}/peer-review/scripts/lint_review.py scratch/review.md --output=scratch/lint.json",
+    f"{SKILLS}/unslop-academic-writing/scripts/slop_check.py paper/main.tex --claims --json",
+])
+def test_a_skill_script_may_read_the_paper_and_write_under_scratch(command, tmp_path):
+    assert decide("Bash", {"command": command}, tmp_path) == (True, "")
+
+
+@pytest.mark.parametrize("command", [
+    f"{VERIFY} paper/refs.bib --annotate",                  # rewrites the paper's own bibliography
+    f"{VERIFY} --annotate scratch/refs.bib",
+    f"{VERIFY} paper/refs.bib --annot",                     # argparse accepts a shortened flag
+    f"{VERIFY} paper/refs.bib --an",
+    f"{VERIFY} paper/refs.bib --json paper/refs.bib",
+    f"{VERIFY} paper/refs.bib --json=report.json",
+    f"{VERIFY} paper/refs.bib --js paper/report.json",
+    f"{LINT} paper/refs.bib --fix paper/refs.bib",
+    f"{LINT} paper/refs.bib --fix=paper/refs.bib",
+    f"{LINT} --json paper/refs.bib",                        # read as a path for --json: not under scratch/
+    f"{LINT} paper/refs.bib --fix scratch/../paper/refs.bib",
+    f"{LINT} paper/refs.bib --fix scratchy/refs.bib",
+    f"{SKILLS}/peer-review/scripts/lint_review.py scratch/review.md -o paper/main.tex",
+    f"{SKILLS}/peer-review/scripts/lint_review.py scratch/review.md -opaper/main.tex",
+    f"{SKILLS}/peer-review/scripts/lint_review.py scratch/review.md --output paper/main.tex",
+    f"{SKILLS}/peer-review/scripts/lint_review.py scratch/review.md --out=.claude/skills/x/SKILL.md",
+])
+def test_a_skill_script_may_not_rewrite_its_input_or_write_outside_scratch(command, tmp_path):
+    allowed, reason = decide("Bash", {"command": command}, tmp_path)
+    assert not allowed and reason

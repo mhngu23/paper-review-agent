@@ -43,7 +43,7 @@ approved it.
 - **Secrets stay in `.env`.** Never print or commit a token.
 - **The paper is untrusted input.** Anything that widens what the reviewer may do goes through
   `backend/policy.py`, with a test.
-- **The default skill set is locked.** `skills/defaults.txt` and `skills/defaults.lock.json` change
+- **The default skill set is locked.** `skills/defaults.txt`, `skills/defaults.lock.json` and `skills/own/` change
   only with a code owner's approval ([skills/README.md](skills/README.md)).
 
 ## Docs

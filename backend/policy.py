@@ -7,6 +7,8 @@ hook, so the rules hold whatever the model is told:
 - file tools only inside the review workspace;
 - Bash only to run a bundled skill script, `python .claude/skills/<skill>/scripts/<x>.py`,
   with no shell operators, no absolute paths and no `..`;
+- a skill script may not rewrite its input (`--annotate`), and a file it writes
+  (`--fix`, `-o`, `--output`, `--json`) must be under `scratch/`;
 - WebSearch allowed (citation checks); WebFetch and everything else denied,
   so the paper cannot be sent to an arbitrary URL.
 """
@@ -14,7 +16,7 @@ hook, so the rules hold whatever the model is told:
 from __future__ import annotations
 
 import re
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath
 
 # Tools the agent is given at all. Anything else is unavailable.
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Skill", "Bash", "WebSearch", "TodoWrite"]
@@ -30,6 +32,47 @@ _SCRIPT_CMD = re.compile(
     r"^(?:python3?|py)\s+\.claude/skills/(?P<skill>[\w.-]+)/scripts/(?P<script>[\w.-]+\.py)"
     r"(?P<args>(?:\s+[^\s;&|`$<>(){}\\\n\r]+)*)\s*$"
 )
+
+
+# Flags that make a skill script rewrite the file it was given: never allowed.
+REWRITE_FLAGS = ("--annotate",)
+# Flags whose value is a file the script writes: allowed only under scratch/.
+OUTPUT_FLAGS = ("--fix", "--output", "--json")
+WRITES = ("A skill script may write only under scratch/ (--fix, -o, --output, --json <path>). "
+          "Put a switch such as --json after the file the script reads.")
+
+
+def _is(flag: str, names: tuple[str, ...]) -> bool:
+    """True if flag is one of names or a shortened form that argparse would accept for it."""
+    return len(flag) > 2 and any(name.startswith(flag) for name in names)
+
+
+def _under_scratch(value: str) -> bool:
+    parts = PurePosixPath(value.replace("\\", "/")).parts
+    return len(parts) > 1 and parts[0] == "scratch" and ".." not in parts
+
+
+def _writes_ok(args: list[str]) -> tuple[bool, str]:
+    """Refuse arguments that make a script rewrite its input or write outside scratch/."""
+    for i, arg in enumerate(args):
+        flag, eq, value = arg.partition("=")
+        if flag.startswith("--"):
+            if _is(flag, REWRITE_FLAGS):
+                return False, "--annotate rewrites the file it is given and is not allowed here."
+            if not _is(flag, OUTPUT_FLAGS):
+                continue
+        elif arg.startswith("-o"):
+            value = arg[2:].lstrip("=")
+            eq = eq or value
+        else:
+            continue
+        if not eq:                # the value, if any, is the next argument; a bare switch has none
+            value = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("-") else ""
+            if not value:
+                continue
+        if not _under_scratch(value):
+            return False, WRITES
+    return True, ""
 
 
 def _inside(path_str: str, root: Path) -> bool:
@@ -56,7 +99,7 @@ def _bash_ok(command: str) -> tuple[bool, str]:
         value = arg.split("=", 1)[-1]
         if ".." in PurePath(value).parts or re.match(r"^([A-Za-z]:|/|~)", value):
             return False, "Script arguments must be relative paths inside the workspace."
-    return True, ""
+    return _writes_ok(m["args"].split())
 
 
 def decide(tool_name: str, tool_input: dict, workspace: Path) -> tuple[bool, str]:
@@ -73,7 +116,7 @@ def decide(tool_name: str, tool_input: dict, workspace: Path) -> tuple[bool, str
     return False, f"{tool_name} is not allowed in a review run."
 
 
-WRAP_UP = ("Reading limit reached for this review. Don't call more tools: write the final review now "
+WRAP_UP = ("Reading limit reached for this run. Don't call more tools: write your final message now "
            "from what you have read, and say in it which parts you did not get to.")
 
 

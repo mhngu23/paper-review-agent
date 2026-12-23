@@ -1,12 +1,10 @@
-# DEFAULT skills: loaded by every deployment. Locked: changes need code-owner approval
-# (see skills/README.md). Add your own skills in skills/local.txt instead.
-paper-self-review
+# DEFAULT skills: every deployment has them. Locked: changes need code-owner approval
+# (see skills/README.md). Each task loads the ones it needs (backend/tasks.py).
+# Add your own skills in skills/local.txt instead.
 peer-review
 scientific-critical-thinking
-ml-paper-writing
+paper-self-review
 unslop-academic-writing
-writing-anti-ai
 abstract-and-title
-publication-chart-skill
-scientific-visualization
-citation-verification
+kalaris-citation-verification
+bibtex-hygiene

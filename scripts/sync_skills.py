@@ -9,6 +9,10 @@ runs the agreed versions. To change the defaults, edit defaults.txt, run
 --update-lock, and open a pull request; CODEOWNERS must approve it.
 
 Local extras: list skill folder names in skills/local.txt (gitignored).
+This repo's own skills (skills/own/) are committed and loaded from there: nothing is
+copied for them and they are not pinned.
+
+The source folder is only read. Copies go to skills/default/ and skills/local/ in this repo.
 """
 
 from __future__ import annotations
@@ -42,6 +46,11 @@ def main() -> int:
     args = parser.parse_args()
 
     defaults = ss.read_list(ss.DEFAULTS_LIST)
+    own = ss.own_names()
+    clash = sorted(set(defaults) & set(own))
+    if clash:
+        print(f"error: skills/own repeats default skills ({', '.join(clash)})", file=sys.stderr)
+        return 1
     missing = []
     ss.DEFAULT_DIR.mkdir(parents=True, exist_ok=True)
     for name in defaults:
@@ -74,6 +83,8 @@ def main() -> int:
                 "versions, or propose a change to the defaults (see skills/README.md).", file=sys.stderr)
         return 1
     print(f"defaults OK: {len(defaults)} skills match the lock")
+    if own:
+        print(f"own skills (from skills/own, not pinned): {', '.join(own)}")
 
     ss.LOCAL_DIR.mkdir(parents=True, exist_ok=True)
     for stale in ss.LOCAL_DIR.iterdir():

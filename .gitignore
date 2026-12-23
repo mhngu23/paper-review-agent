@@ -4,8 +4,10 @@
 !.env.example
 
 # Skills are synced from ~/.claude/skills by scripts/sync_skills.py, not committed
-# (several have no license file or no declared license; see skills/README.md)
+# (several have no license file or no declared license; see skills/README.md).
+# skills/own/ holds this repo's own skills, which are committed.
 skills/*
+!skills/own/
 !skills/README.md
 !skills/defaults.txt
 !skills/defaults.lock.json

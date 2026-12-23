@@ -1,6 +1,6 @@
 """Which skills the reviewer loads, and checks that the defaults haven't changed.
 
-Two kinds of skills:
+Three kinds of skills:
 
 - **Defaults** (`skills/defaults.txt` + `skills/defaults.lock.json`, committed). Every
   deployment loads them. The lock pins a content hash per skill; a review refuses to
@@ -8,8 +8,13 @@ Two kinds of skills:
   changing both files in a pull request that the code owners approve (CODEOWNERS).
 - **Local extras** (`skills/local.txt`, gitignored). Each deployment may add its own
   skills on top of the defaults. They can't replace or remove a default.
+- **Own** (`skills/own/<name>`, committed). Skills written for this repo. They are loaded
+  straight from the repo and are not hash-pinned: git already versions them, and
+  CODEOWNERS covers the folder.
 
 Synced copies live in `skills/default/<name>` and `skills/local/<name>` (gitignored).
+A task (backend/tasks.py) names the default and own skills it needs; `skill_dirs` gives it
+those and every local extra.
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Iterable
 
 REPO = Path(__file__).resolve().parent.parent
 SKILLS = REPO / "skills"
@@ -25,6 +31,7 @@ DEFAULTS_LOCK = SKILLS / "defaults.lock.json"
 LOCAL_LIST = SKILLS / "local.txt"
 DEFAULT_DIR = SKILLS / "default"
 LOCAL_DIR = SKILLS / "local"
+OWN_DIR = SKILLS / "own"
 
 _IGNORED_PARTS = {"__pycache__", ".git", ".DS_Store"}
 
@@ -71,12 +78,19 @@ def default_names() -> list[str]:
     return names
 
 
+def own_names() -> list[str]:
+    """The skills this repo ships itself: every folder of skills/own/ that has a SKILL.md."""
+    if not OWN_DIR.is_dir():
+        return []
+    return sorted(d.name for d in OWN_DIR.iterdir() if (d / "SKILL.md").is_file())
+
+
 def local_names() -> list[str]:
-    defaults = set(read_list(DEFAULTS_LIST))
+    taken = set(read_list(DEFAULTS_LIST)) | set(own_names())
     names = read_list(LOCAL_LIST)
-    clash = [n for n in names if n in defaults]
+    clash = [n for n in names if n in taken]
     if clash:
-        raise SkillsetError(f"local.txt repeats default skills ({', '.join(clash)}); "
+        raise SkillsetError(f"local.txt repeats default or own skills ({', '.join(clash)}); "
                             "local skills add to the defaults, they can't replace them")
     return names
 
@@ -94,13 +108,24 @@ def verify_defaults(root: Path | None = None) -> list[str]:
     return problems
 
 
-def skill_dirs() -> list[Path]:
-    """Folders to load for a review: verified defaults, then local extras."""
+def skill_dirs(wanted: Iterable[str] | None = None) -> list[Path]:
+    """Folders to load for a run: the default and own skills named in wanted (all of them when
+    wanted is None), then every local extra. The defaults are verified against the lock
+    whichever of them are wanted, so a changed default stops every task."""
     problems = verify_defaults()
     if problems:
         raise SkillsetError("default skills don't match the lock: " + "; ".join(problems)
                             + ". Run python scripts/sync_skills.py.")
-    dirs = [DEFAULT_DIR / n for n in default_names()]
+    defaults, own = default_names(), own_names()
+    clash = sorted(set(defaults) & set(own))
+    if clash:
+        raise SkillsetError(f"skills/own repeats default skills ({', '.join(clash)})")
+    known = {**{n: DEFAULT_DIR / n for n in defaults}, **{n: OWN_DIR / n for n in own}}
+    names = list(known) if wanted is None else list(wanted)
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise SkillsetError(f"not a default or own skill: {', '.join(unknown)}")
+    dirs = [known[n] for n in names]
     for n in local_names():
         if not (LOCAL_DIR / n / "SKILL.md").is_file():
             raise SkillsetError(f"local skill {n} is not synced; run python scripts/sync_skills.py")
