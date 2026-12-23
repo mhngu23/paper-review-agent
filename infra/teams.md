@@ -1,5 +1,8 @@
 # Microsoft Teams setup checklist
 
+> **Not run against a tenant.** The Teams front end is covered by unit tests only. The steps
+> below have not been checked end to end.
+
 > **Requires org access.** You need a work or school Microsoft 365 tenant where custom
 > app upload is allowed: either you're an admin, or IT turns on "Upload custom apps" for
 > you. Personal / free Teams can't host custom bots. Everyone who uses the bot must be a
@@ -36,10 +39,10 @@ You do the portal sign-ins.
 
 ## What requesters can do
 - **Send a paper:** attach a .pdf, .docx, .tex or a .zip of the LaTeX source, or paste a GitHub repo link, in a 1:1 chat or with an @mention. One paper per message.
-- **Add a note:** any other text in the message ("focus on the method section") goes to the reviewer. The bot's own @mention is removed first.
-- **Private repositories:** if the bot's GitHub account can't see the repository, the bot answers with an access request naming the account to invite. After inviting it, send the link again or just say "done": the bot retries the link it asked about with your next message that has no paper. That retry is a normal review.
+- **Add a note:** any other text in the message ("focus on the method section") goes to the reviewer. The bot's own @mention and a GitHub link that is the paper are removed first.
+- **Private repositories:** the bot reads GitHub as the bot account (`GITHUB_TOKEN` if set, else the `gh` CLI login, which is the owner's own account). If that account can't see the repository, the bot answers with an access request naming the account to invite. After inviting it, send the link again or just say "done": the bot retries the link it asked about with your next message that has no paper. That retry is a normal review. The bot accepts an invitation only for the linked repository, which needs a classic token with the `repo` scope. The owner-only rule (`TEAMS_OWNER_USER_IDS`) does not cover private repositories the account reads through an organization; the README explains why a dedicated bot account is safer for a shared deployment.
 - **Re-review:** send the new version (file or link) in the same message as the word "re-review". The bot compares it with the last review it posted to you. If it has none, it says so and reviews normally.
-- **First replies** are written by a small model in answer to what was said, with the fixed text as the fallback (`ACK_STYLE=template` turns the model off). The allowlist refusal is always fixed text.
+- **First replies** are written by a small model in answer to what was said, with the fixed text as the fallback (`ACK_STYLE=template` turns the model off). The allowlist refusal is always fixed text. The bot does not hold a conversation.
 
 None of this needs extra administrator permissions.
 
