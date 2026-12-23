@@ -226,7 +226,7 @@ class ReviewBot(discord.Client):
 
     async def _send_review(self, msg: discord.Message, label: str, result: core.ReviewResult) -> None:
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]
-        status = "Review ready" if not result.is_error else f"Review incomplete ({result.subtype})"
+        status = "Review ready" if not result.is_error else "Review incomplete"
         head = f"{msg.author.mention} {status} for `{label}`."
         if len(result.text) <= 1800 and result.is_error:
             await msg.reply(f"{head}\n{result.text}")

@@ -185,6 +185,9 @@ async def run_review(paper: Path, *, note: str | None = None, previous_review: s
     # Soft limit: after this many tool calls the agent is told to write the review now,
     # so it finishes with a review instead of hitting the hard turn cap mid-read.
     max_tool_calls = int(os.environ.get("REVIEW_MAX_TOOL_CALLS") or max(5, max_turns - 6))
+    # Advisory token budget the model sees as a countdown, so it paces its reading and
+    # writes the review before the hard caps (task budgets beta; minimum 20,000).
+    task_tokens = int(os.environ.get("REVIEW_TASK_BUDGET_TOKENS") or 120_000)
     model = os.environ.get("REVIEW_MODEL") or None
 
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
@@ -209,6 +212,7 @@ async def run_review(paper: Path, *, note: str | None = None, previous_review: s
             max_budget_usd=budget,
             max_turns=max_turns,
             model=model,
+            task_budget={"total": max(20_000, task_tokens)} if task_tokens > 0 else None,
             # Don't save the session transcript to ~/.claude/projects: it would hold the paper.
             extra_args={"no-session-persistence": None},
         )
@@ -238,25 +242,32 @@ async def run_review(paper: Path, *, note: str | None = None, previous_review: s
                             print(f"  [{block.name}] {str(detail)[:120]}", file=sys.stderr)
                 elif isinstance(msg, ResultMessage):
                     result = msg
-        except ResultError as e:  # hard cap (budget/turns) or API error: keep what we have
+        except ResultError as e:  # hard cap or API error raised instead of reported
             if result is None:
-                reason = {"error_max_budget_usd": f"it reached the usage cap (${budget:g})",
-                          "error_max_turns": f"it reached the turn cap ({max_turns})"}.get(e.subtype, e.subtype)
-                partial = last_text if last_text.lstrip().startswith("#") else ""
-                text = (f"The review stopped early because {reason}, before it was finished. "
-                        "Raise REVIEW_MAX_BUDGET_USD / REVIEW_MAX_TURNS for full reviews.")
-                if partial:
-                    text += "\n\nWhat it had written so far:\n\n" + partial
-                return ReviewResult(text, None, 0, True, e.subtype or "error")
+                return _stopped_early(e.subtype or "error", last_text, budget, max_turns, None, 0)
 
         if result is None:
             return ReviewResult("No result from the agent.", None, 0, True, "no_result")
-        text = result.result if (result.result and not result.is_error) else last_text
         if result.is_error:
-            text = (f"Review stopped early ({result.subtype}).\n\n" + (text or "")).strip()
-        return ReviewResult(text, result.total_cost_usd, result.num_turns, result.is_error, result.subtype)
+            return _stopped_early(result.subtype, last_text, budget, max_turns,
+                                  result.total_cost_usd, result.num_turns)
+        return ReviewResult(result.result or last_text, result.total_cost_usd, result.num_turns, False,
+                            result.subtype)
     finally:
         _rmtree(workspace)
+
+
+def _stopped_early(subtype: str, last_text: str, budget: float, max_turns: int,
+                   cost: float | None, turns: int) -> ReviewResult:
+    """A clear message for a run that hit a cap, plus any review text it had written."""
+    reason = {"error_max_budget_usd": f"it reached the per-review usage cap (${budget:g} API-equivalent)",
+              "error_max_turns": f"it reached the per-review turn cap ({max_turns} turns)"
+              }.get(subtype, f"of an error ({subtype})")
+    text = (f"The review stopped before it was finished because {reason}. "
+            "The bot's owner can raise REVIEW_MAX_BUDGET_USD / REVIEW_MAX_TURNS in .env for full reviews.")
+    if last_text.lstrip().startswith("#"):
+        text += "\n\nWhat it had written so far:\n\n" + last_text
+    return ReviewResult(text, cost, turns, True, subtype)
 
 
 def main() -> int:
