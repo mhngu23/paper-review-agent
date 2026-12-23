@@ -314,7 +314,7 @@ replies by asking you to send the new version with the word "re-review" when:
 - you say "re-review" outside a thread with no paper;
 - the thread has no paper from you;
 - the bot can't read the thread, for example because the app lacks the `channels:history`
-  scope (see the [app manifest](#app-manifest)).
+  scope (see the [app manifest](#step-2-create-the-slack-app)).
 
 In memory the bot keeps only the text of its last successful review for each requester, never
 the paper, and it forgets that when it restarts. A review it finds in a thread survives a
@@ -435,8 +435,8 @@ Don't post an unpublished paper in a channel other people can read.
 |---|---|---|
 | `Set SLACK_BOT_TOKEN and SLACK_APP_TOKEN in .env` at startup, exit code 2 | One or both tokens are missing. The message names the missing ones. | Fill them in (section 2, steps 3 and 4). |
 | "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID" | Your ID is not in `SLACK_ALLOWED_USER_IDS`. | Send the owner the ID in the reply. The owner adds it and restarts the bot. |
-| The help reply to a channel mention that had a paper attached | Slack may not have sent the file with the mention. | The owner adds the events described under the [app manifest](#app-manifest). Until then, send the paper in a direct message. |
-| "I couldn't find an earlier paper of yours to review again." after "re-review" in a thread | The thread has no paper from you, or the bot could not read it: the app lacks `channels:history` (or `groups:history` in a private channel). | Send the new version with the word "re-review". The owner adds the scopes and reinstalls the app (see the [app manifest](#app-manifest)). |
+| The help reply to a channel mention that had a paper attached | Slack may not have sent the file with the mention. | The owner adds the events described under the [app manifest](#step-2-create-the-slack-app). Until then, send the paper in a direct message. |
+| "I couldn't find an earlier paper of yours to review again." after "re-review" in a thread | The thread has no paper from you, or the bot could not read it: the app lacks `channels:history` (or `groups:history` in a private channel). | Send the new version with the word "re-review". The owner adds the scopes and reinstalls the app (see the [app manifest](#step-2-create-the-slack-app)). |
 | "I couldn't download `name` from Slack." | The download with the bot token failed, for example because the `files:read` scope is missing. | Send it again or in a direct message. The owner checks the app's scopes. |
 | "I can review .docx, .pdf, .tex, .zip files; `name` isn't one." | Wrong file type. | Convert it, or zip the LaTeX source. |
 | "`name` is over 20 MB." | File too large. | Send a zip of just the paper, or a repository link. |
