@@ -8,6 +8,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r bot/requirements.txt pytest
+      - run: pip install -r bot/requirements.txt pytest pyflakes
       # Includes a check that skills/defaults.txt and defaults.lock.json agree.
       - run: python -m pytest -q backend/tests bot/tests
+      - run: python -m pyflakes backend bot scripts

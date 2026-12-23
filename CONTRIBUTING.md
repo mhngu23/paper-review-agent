@@ -1,0 +1,48 @@
+# Contributing
+
+Thanks for looking at this. Small, focused pull requests are the easiest to review.
+
+## Set up
+
+```powershell
+python -m venv .venv; .venv\Scripts\Activate.ps1
+pip install -r bot/requirements.txt pytest pyflakes
+python scripts/sync_skills.py
+```
+
+Python 3.12 or newer is required.
+
+## Before you open a pull request
+
+```powershell
+python -m pytest -q backend/tests bot/tests
+python -m pyflakes backend bot scripts
+```
+
+Both must pass. CI runs the same two commands on Linux, so avoid Windows-only assumptions in tests.
+
+## How the code is organized
+
+- A chat adapter (`bot/discord_bot.py`, `bot/slack_bot.py`, `bot/teams_bot.py`) stays thin. Decisions
+  about what to do with a message live in code that imports no chat SDK, so they can be tested
+  without a workspace or a tenant.
+- Tests drive a module through the interface its callers use and check what a requester would
+  see. They never touch the network, a chat platform or a model: replace `sources._api`,
+  `sources._download` and `replies._ask` with fakes, as the existing tests do.
+- Use the words in [GLOSSARY.md](GLOSSARY.md) (requester, owner, bot account, first reply, note,
+  access request, re-review) in code, tests and docs.
+
+## Rules that are not negotiable
+
+- **Papers are other people's unpublished work.** Never commit one, never log its contents, and
+  make sure every code path deletes the bot's copy, including error paths.
+- **Secrets stay in `.env`.** Never print or commit a token.
+- **The paper is untrusted input.** Anything that widens what the reviewer may do goes through
+  `backend/policy.py`, with a test.
+- **The default skill set is locked.** `skills/defaults.txt` and `skills/defaults.lock.json` change
+  only with a code owner's approval ([skills/README.md](skills/README.md)).
+
+## Docs
+
+If you change behaviour, update the guide for each connector it affects in
+[docs/guides/](docs/guides/). State what was verified live and what has unit tests only.

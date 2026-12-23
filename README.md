@@ -1,96 +1,128 @@
-# paper-review-agent
+<h1 align="center">Paper Review Agent</h1>
 
-Reviews research paper drafts with Claude: .pdf, .docx, .tex, a .zip of LaTeX source, or a
-GitHub repo link, public or private (Overleaf: download the source zip). It uses
-a locked default set of Claude Code review skills. The same reviewer runs in four ways.
+<p align="center">
+  <b>Send a draft, get a located, checkable review back in a few minutes.</b><br>
+  A self-hosted reviewer for your own research papers, in Discord, Slack, Teams or the terminal.
+</p>
 
-![Replay of a real Discord session](docs/demo.gif)
+<p align="center">
+  <a href="https://github.com/mhngu23/paper-review-agent/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/mhngu23/paper-review-agent/actions/workflows/tests.yml/badge.svg"></a>
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
+  <img alt="Built on the Claude Agent SDK" src="https://img.shields.io/badge/built%20on-Claude%20Agent%20SDK-d97757">
+</p>
 
-*A replay rendered from the messages and review text of a real Discord session, not a screen
-recording. The paper is a synthetic test paper.*
+<p align="center">
+  <img alt="Replay of a real Discord session" src="docs/demo.gif" width="760">
+</p>
+
+<p align="center"><sub>
+  A replay rendered from the messages and review text of a real Discord session, not a screen recording.<br>
+  The paper in it is a synthetic test paper.
+</sub></p>
+
+## What it does
+
+- **Reads the paper you send**: a `.pdf`, a `.docx`, a `.tex` file, a `.zip` of LaTeX source, or a
+  GitHub repository link, public or private.
+- **Writes a structured review**: summary, major and minor issues, writing, figures, references
+  and questions. Every point names where it is in the paper (section, table, or `file:line`).
+- **Follows your note**: "focus on whether the experiments support the claims" sets the scope.
+- **Re-reviews**: send the new version and it says which earlier issues are fixed.
+- **Keeps nothing**: its copy of the paper is deleted when the review ends.
+
+It runs on your own PC with your own Claude login. There is no hosted service.
 
 ## Connectors
 
-Each connector has its own guide: what you need, setup, settings, how to run it, how to use
-it, what has been tested, and troubleshooting.
-
-| Connector | Guide | Command | Needs | Tested |
+| | Connector | Guide | Start it with | Status |
 |---|---|---|---|---|
-| Command line | [docs/guides/cli.md](docs/guides/cli.md) | `python backend/review.py paper.zip -o review.md` | Claude Code logged in on this PC | One full review of a LaTeX folder |
-| Discord | [docs/guides/discord.md](docs/guides/discord.md) | `python bot/discord_bot.py` | A free Discord bot token | Verified live in a server channel |
-| Slack | [docs/guides/slack.md](docs/guides/slack.md) | `python bot/slack_bot.py` | A workspace where you can install an app. Socket Mode, so no public URL | Unit tests only |
-| Microsoft Teams | [docs/guides/teams.md](docs/guides/teams.md) | `python bot/teams_bot.py` | **A work or school Microsoft 365 tenant with custom app upload.** Personal Teams can't host bots | Unit tests only |
+| 💬 | **Discord** | [Discord guide](docs/guides/discord.md) | `python bot/discord_bot.py` | ✅ Verified live |
+| ⌨️ | **Command line** | [CLI guide](docs/guides/cli.md) | `python backend/review.py paper.zip -o review.md` | ✅ Verified with a full paper |
+| 💼 | **Slack** | [Slack guide](docs/guides/slack.md) | `python bot/slack_bot.py` | 🧪 Unit tests only |
+| 🏢 | **Microsoft Teams** | [Teams guide](docs/guides/teams.md) | `python bot/teams_bot.py` | 🧪 Unit tests only |
 
-```
-Discord ─┐
-         ├─► bot/core.py (allowlist, one-at-a-time queue, deletes paper) ─► backend/review.py
-Teams  ──┤                                                                       │
-Slack  ──┘                                                                       │
-CLI ─────────────────────────────────────────────────────────────────────────────┤
-                                     Claude Agent SDK (= local Claude Code) in a temp
-                                     workspace: paper + .claude/skills/, deleted afterwards
-```
+Each guide stands alone: what you need, setup, settings, how to run it, how to use it, limits,
+and troubleshooting. Details of what was tested are [further down](#what-has-been-tested).
 
 ## Setup
 
+You need Python 3.12 or newer and [Claude Code](https://claude.com/claude-code) logged in on the PC.
+
 ```powershell
 python -m venv .venv; .venv\Scripts\Activate.ps1
-pip install -r bot/requirements.txt        # or backend/requirements.txt for CLI only
-python scripts/sync_skills.py              # copies + verifies default skills, adds skills/local.txt extras
+pip install -r bot/requirements.txt        # or backend/requirements.txt for the command line only
+python scripts/sync_skills.py              # copies and verifies the review skills
 copy .env.example .env                     # then fill in what your connector needs
 ```
 
 Then follow the guide for your connector.
 
-## Auth and usage caps
+## Using it in a chat
 
-The backend uses this PC's Claude Code login (a Claude subscription) unless
-`ANTHROPIC_API_KEY` is set, in which case it bills the API key with no code change.
+| You want to | Do this |
+|---|---|
+| Get a review | Mention the bot (or DM it) with the paper attached, or paste a GitHub link |
+| Steer the review | Write a note in the same message: *"focus on the method section"* |
+| Review a new version | Reply to the earlier review with the new file, or say *"re-review"* |
+| Use a private repository | Paste the link; the bot tells you which account to invite, then say *"done"* |
+| Use Overleaf | Download the source zip from Overleaf and send that; the bot can't open Overleaf links |
 
-Each review is capped by `REVIEW_MAX_BUDGET_USD` and `REVIEW_MAX_TURNS`; set your own.
-The dollar figure is the SDK's client-side estimate at API prices, not a charge. On a
-subscription nothing is billed, but reviews count against the plan's usage limits, and a
-review that hits the cap is cut short (it says what it didn't cover).
+The bot does not hold a conversation. A message gets one first reply, written by a small model
+so it reads naturally, and then the review when it is ready. Re-review works a little
+differently on each connector; the guides have the details.
 
-In one test, a full review of a LaTeX folder through the command line finished in 52 turns
-at about 3 dollars API-equivalent, with the caps set to 6 dollars and 60 turns. The values in
-`.env.example` (2 dollars, 40 turns) stop a review of that size early, so raise them if you
-want whole-paper reviews of LaTeX source.
+## How it works
 
-Anthropic's Agent SDK docs say: "Unless previously approved, Anthropic does not allow
-third party developers to offer claude.ai login or rate limits for their products,
-including agents built on the Claude Agent SDK." If you run the bot on a subscription,
-keep it to a small private group, or switch to an API key.
+```mermaid
+flowchart LR
+    D[Discord] --> Q
+    S[Slack] --> Q
+    T[Teams] --> Q
+    C[Command line] --> R
+    Q["Allowlist and queue<br>one review at a time"] --> R["Reviewer<br>Claude Agent SDK"]
+    R --> W["Temporary workspace<br>paper + review skills"]
+    W --> P{"Tool policy<br>checks every call"}
+    P --> O[Review in Markdown]
+    O --> X[Workspace deleted]
+```
 
-### Shared settings
+The reviewer is the Claude Agent SDK, which runs your local Claude Code, with a locked set of
+review skills. Each review gets a fresh temporary folder that is deleted afterwards.
 
-These `.env` settings apply to every connector. Each guide lists its connector's own settings.
+## Safety rules
 
-| Name | What it does | Empty means |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | Bills reviews to this API key. | The Claude Code login on this PC is used. |
-| `REVIEW_MAX_BUDGET_USD` | Cap on one review, as an API-equivalent estimate in dollars. | 2.00 |
-| `REVIEW_MAX_TURNS` | Cap on the number of turns in one review. | 40 |
-| `REVIEW_MAX_TOOL_CALLS` | After this many tool calls the reviewer is told to write the review now. | The turn cap minus 6, and at least 5. |
-| `REVIEW_MODEL` | Model alias passed to the Agent SDK for reviews. | The Claude Code default. |
-| `ACK_STYLE` | `model`: a small model writes the first reply. `template`: fixed text only. Chat connectors only. | `model` |
-| `ACK_MODEL` | The model that writes first replies. | `haiku` |
-| `GITHUB_TOKEN` | The token of the bot account, which GitHub repositories are read as. | The `gh` CLI login on this PC is used, which is the owner's own account. With neither, only public repositories work. |
+- **Consent.** Review a paper only with its author's consent. The bots say so and answer only
+  allowlisted people. On Teams an empty allowlist means anyone in the tenant, so set
+  `TEAMS_ALLOWED_USER_IDS`.
+- **No retention.** The bot deletes its copy of the paper when the review ends, including on
+  errors, and wipes leftovers at startup. No Claude transcript of the paper is saved. The copy
+  you uploaded to Discord, Slack or Teams stays until you delete your message.
+- **Untrusted input.** A paper may contain text that tries to steer the reviewer. A policy is
+  enforced on every tool call: file access stays inside the temporary workspace, the shell can
+  only run the bundled skill scripts, and web fetching is off, so the paper can't be sent
+  anywhere.
+- **No invented content.** The review must point every claim at a location in the paper and
+  must not invent citations, numbers or results.
+- **Secrets** live in `.env`, never in the repo.
 
 ## GitHub links
 
-Paste a link to a repository, or to a folder in it
-(`https://github.com/user/repo/tree/main/paper`). The link is the paper; any other text in
-the message is the note for the reviewer.
+Paste a link to a repository, or to one folder in it
+(`https://github.com/user/repo/tree/main/paper`). The link is the paper; any other text in the
+message is the note for the reviewer.
 
-> **Known limit: private repositories.** Any allowlisted requester can get a review of any
-> private repository the bot account can read, by pasting its link. Only private repositories
-> owned by the bot account itself are restricted to the owner. With the default setup the bot
-> account is the owner's own GitHub login, so this includes the owner's organization
-> repositories and the repositories the owner collaborates on.
+> [!WARNING]
+> **Private repositories.** Any allowlisted requester can get a review of any private
+> repository the bot account can read, by pasting its link. Only private repositories owned by
+> the bot account itself are restricted to the owner. By default the bot account is the owner's
+> own GitHub login, so that includes the owner's organization repositories and the ones they
+> collaborate on.
 >
 > **For any shared deployment, use a dedicated bot account**: a separate GitHub account with
 > its token in `GITHUB_TOKEN`. It can read only the repositories people invited it to.
+
+<details>
+<summary><b>How private repositories work</b></summary>
 
 - **Bot account.** The bot reads GitHub as one account: `GITHUB_TOKEN` if set, else the `gh`
   CLI login on the PC. Public repositories are downloaded without credentials.
@@ -108,61 +140,77 @@ the message is the note for the reviewer.
   access to the public and private repositories the account can access. That is why the
   token should belong to an account that can reach as little as possible.
 
-## What the bots say
+</details>
 
-The bots don't hold a conversation. A message gets one first reply (got your paper, an
-access request, help, or a reason it can't be reviewed), then the review when it is ready.
-First replies are written by a small model from the fixed text for that situation and what
-the requester wrote; if the model call fails, times out, or drops a name, link or command,
-the fixed text is sent instead. `ACK_STYLE=template` turns the model off. The refusal to
-people who are not on the allowlist is always fixed text.
+## Login and usage caps
 
-Re-review differs by connector: Discord finds the earlier paper and review in the chat;
-Slack and Teams compare a new version against the last review held in memory for that
-requester; the command line has none. Each guide has the details.
+The reviewer uses this PC's Claude Code login (a Claude subscription) unless
+`ANTHROPIC_API_KEY` is set, in which case reviews are billed to that key with no code change.
+
+Each review is capped by `REVIEW_MAX_BUDGET_USD` and `REVIEW_MAX_TURNS`. The dollar figure is
+the SDK's estimate at API prices, not a charge: on a subscription nothing is billed, but
+reviews count against the plan's usage limits. A review that hits a cap is cut short and says
+what it didn't cover.
+
+> [!TIP]
+> In one test, a full review of a LaTeX folder took 52 turns and about 3 dollars
+> API-equivalent. The example values (2 dollars, 40 turns) stop a review of that size early,
+> so raise them for whole-paper reviews of LaTeX source.
+
+> [!NOTE]
+> Anthropic's Agent SDK docs say: "Unless previously approved, Anthropic does not allow third
+> party developers to offer claude.ai login or rate limits for their products, including
+> agents built on the Claude Agent SDK." If you run the bot on a subscription, keep it to a
+> small private group, or switch to an API key.
+
+### Shared settings
+
+These `.env` settings apply to every connector. Each guide lists its connector's own settings.
+
+| Name | What it does | Empty means |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | Bills reviews to this API key. | The Claude Code login on this PC is used. |
+| `REVIEW_MAX_BUDGET_USD` | Cap on one review, as an API-equivalent estimate in dollars. | 2.00 |
+| `REVIEW_MAX_TURNS` | Cap on the number of turns in one review. | 40 |
+| `REVIEW_MAX_TOOL_CALLS` | After this many tool calls the reviewer is told to write the review now. | The turn cap minus 6, and at least 5. |
+| `REVIEW_MODEL` | Model alias passed to the Agent SDK for reviews. | The Claude Code default. |
+| `ACK_STYLE` | `model`: a small model writes the first reply. `template`: fixed text only. Chat connectors only. | `model` |
+| `ACK_MODEL` | The model that writes first replies. | `haiku` |
+| `GITHUB_TOKEN` | The token of the bot account, which GitHub repositories are read as. | The `gh` CLI login on this PC is used, which is the owner's own account. With neither, only public repositories work. |
 
 ## What has been tested
 
-| Connector | Status |
-|---|---|
-| Discord | Verified live on 2026-12-24 by a test bot posting in a server channel: a plain question; a zip of LaTeX source with a note; a re-review by replying to the review; a private repository link from a non-owner (the access request); "done" after it (the retry); a public repository link. Not verified: DMs with the current code; .pdf and .docx through Discord in that session (they have unit tests). |
-| Command line | A full review of a LaTeX folder (the 52-turn run above). |
-| Slack | Unit tests only. Not run in a workspace. It is not known whether Slack includes attached files in a channel mention event; the [Slack guide](docs/guides/slack.md) says what to change if it does not. |
-| Microsoft Teams | Unit tests only. Not run against a tenant. |
-| GitHub | Downloading a private repository for the owner through the GitHub CLI login was verified directly against GitHub. Accepting a real collaborator invitation is not verified (unit tests with GitHub replaced by a fake). |
+| Area | Verified | Not verified |
+|---|---|---|
+| **Discord** | Live on 2026-12-24, by a test bot posting in a server channel: a plain question; a zip of LaTeX source with a note; a re-review by replying to the review; a private repository link from a non-owner (the access request); "done" after it (the retry); a public repository link. | DMs with the current code. `.pdf` and `.docx` through Discord in that session (they have unit tests). |
+| **Command line** | A full review of a LaTeX folder (the 52-turn run above). | |
+| **GitHub** | Downloading a private repository for the owner through the GitHub CLI login, directly against GitHub. | Accepting a real collaborator invitation (unit tests with GitHub replaced by a fake). |
+| **Slack** | Unit tests. | Running in a workspace. It is not known whether Slack includes attached files in a channel mention event; the [Slack guide](docs/guides/slack.md) says what to change if it does not. |
+| **Microsoft Teams** | Unit tests. | Running against a tenant. |
 
-The [Discord guide](docs/guides/discord.md) explains how to repeat the live checks with a
-test bot and `scripts/discord_smoke.py`.
+The [Discord guide](docs/guides/discord.md) explains how to repeat the live checks with a test
+bot and `scripts/discord_smoke.py`.
 
-## Safety rules
-
-- **Consent:** review a paper only with its author's consent. The bots say so, answer only
-  allowlisted users, and work best in DMs or private channels. On Teams an empty allowlist
-  means anyone in the tenant, so set `TEAMS_ALLOWED_USER_IDS`.
-- **No retention:** the bot deletes its copy of the paper when the review ends, including on
-  errors, and wipes leftovers at startup. Review sessions run with `--no-session-persistence`,
-  so no Claude transcript of the paper is saved. Copies uploaded to Discord, Teams or Slack stay until
-  the sender deletes the message.
-- **Untrusted input:** a paper may contain prompt injection. `backend/policy.py` is enforced
-  through a hook on every tool call:
-  - file access stays inside the temp workspace;
-  - Bash can only run the bundled skill scripts, with no shell operators;
-  - WebFetch is off, so the paper can't be sent to an arbitrary URL.
-- **No invented content:** the review must point every claim at a location in the paper and
-  must not invent citations, numbers or results.
-- **Secrets** live in `.env` or Azure Key Vault, never in the repo.
-
-## Layout
+<details>
+<summary><b>Repository layout</b></summary>
 
 | Path | What |
 |---|---|
 | `docs/guides/` | One guide per connector: [cli](docs/guides/cli.md), [discord](docs/guides/discord.md), [slack](docs/guides/slack.md), [teams](docs/guides/teams.md) |
 | `backend/review.py`, `backend/policy.py` | Reviewer and tool policy |
+| `backend/sources.py` | GitHub links and Word conversion |
 | `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py`, `bot/slack_bot.py` | Shared queue and file checks, and the three adapters ([bot/README.md](bot/README.md)) |
 | `bot/chat_logic.py`, `bot/teams_logic.py`, `bot/slack_logic.py` | What the Teams and Slack bots do with a message: the shared decisions, and each platform's settings and wording |
-| `skills/` | Default skill set (locked: list + pinned hashes, changes need code-owner approval) and optional local extras; skill files are synced, not committed ([details](skills/README.md)) |
 | `bot/replies.py` | First replies: model-written, with fixed text as the fallback |
+| `skills/` | Default skill set (locked: list and pinned hashes, changes need code-owner approval) and optional local extras; skill files are synced, not committed ([details](skills/README.md)) |
 | `scripts/` | `sync_skills.py`; `discord_smoke.py` sends one message as the test bot |
 | `infra/` | Pointers to the guides, and the Teams manifest template ([infra/teams/manifest.json](infra/teams/manifest.json)) |
 
-Tests: `python -m pytest backend/tests bot/tests`
+</details>
+
+Run the tests with `python -m pytest backend/tests bot/tests`.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests and the rules for handling papers, and
+[SECURITY.md](SECURITY.md) for how to report a security problem privately.
