@@ -263,6 +263,9 @@ class Platform:
     waiting_link_first: bool = False
     reply_needs_paper: str | None = None      # looks_up: no paper was found from the message replied to
     reply_unreadable: str | None = None       # looks_up: the message replied to is one the bot cannot read
+    # A task word with no paper asks for the paper (`rereview_needs_paper`) and is no conversation: for
+    # a chat app where a file cannot carry words, so that they are sent before it (Zalo).
+    task_word_asks_for_paper: bool = False
     # False where the earlier review comes from history: a re-review without one is a plain review.
     says_no_earlier_review: bool = True
     # What the first reply to a requester's first task ends with: the consent note, as the chat app shows it.
@@ -459,7 +462,7 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
             if own_task and not names_task:           # "is it done yet?": about the task, not an invitation
                 return Action("converse", note, own_task=True)
             return Action("say", note, text=platform.nothing_waiting)
-    if wants_rereview:
+    if wants_rereview or (names_task and platform.task_word_asks_for_paper and not own_task):
         return Action("say", note, text=platform.rereview_needs_paper)
     if discuss:
         return discussion()
