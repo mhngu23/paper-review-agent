@@ -48,6 +48,14 @@ _Avoid_: Ack, first responder, greeting
 A short message the bot posts in the thread of a request while a task runs, naming the stage it has reached.
 _Avoid_: Status, progress line, heartbeat
 
+**State reaction**:
+The single emoji the bot keeps on a requester's message to show where the task it started has got to: seen, waiting, done or failed.
+_Avoid_: Status emoji, ack reaction
+
+**Control word**:
+A fixed phrase a requester sends the bot about a watched paper: "deadline" with a date, or "stop watching".
+_Avoid_: Command, slash command
+
 **Discussion**:
 A free-form exchange between a requester and the bot about a paper and its results, in the paper's thread. It is not a task: it has no fixed format and does not wait behind one.
 _Avoid_: Chat, quick answer, Q&A, follow-up
