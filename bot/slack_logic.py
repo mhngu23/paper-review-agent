@@ -617,7 +617,13 @@ class Front:
             return await self._conversation(event, bot_id)
 
         if not self.handler.permits(uid):            # before any download
-            # The owner may always say "deadline <date>" and "stop watching", and nothing else.
+            # The owner may always stop tasks ("stop", "stop all") and say "deadline <date>" and
+            # "stop watching", and nothing else.
+            stopped = await self.handler.owner_only(uid, plain(event.get("text")), attached=bool(event.get("files")),
+                                                    bot_name=bot_id, place=channel)
+            if stopped:
+                await send(stopped)                           # fixed text, from what the queue did
+                return
             if self.watching is not None and uid in self.handler.owners:
                 word = chat_logic.owner_word(PLATFORM, plain(event.get("text")), attached=bool(event.get("files")),
                                              bot_name=bot_id)

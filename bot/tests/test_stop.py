@@ -25,11 +25,33 @@ PLATFORMS = pytest.mark.parametrize("platform", [discord_logic.PLATFORM, slack_l
 
 # ---------- the rule: fixed words, like a control word ----------
 
-@pytest.mark.parametrize("said", ["stop", "Stop.", "cancel", "cancel that", "Cancel that please", "never mind",
-                                  "nevermind", "forget it", "please stop", "stop it", "stop the review", "abort",
-                                  "cancel my request", "ok, cancel it", "stop now", "Never mind!", "forget about it"])
-def test_the_stop_words_as_a_whole_message(said):
+@pytest.mark.parametrize("said", [
+    "stop", "Stop.", "cancel", "cancel that", "Cancel that please", "please stop", "stop it", "stop the review",
+    "abort", "cancel my request", "ok, cancel it", "stop now",
+    # with words that go with a stop and say nothing more (review 2, S1)
+    "cancel the review, thanks", "stop the review now, thanks", "please cancel the review for today",
+    "stop the review right now", "abort the review immediately", "ok stop the review asap", "cancel the check, sorry",
+    "stop. thanks", "Stop, please.", "cancel it for now"])
+def test_stop_or_cancel_as_the_whole_message_stops_wherever_it_is_said(said):
     assert chat_logic.stop_word(said) == ("stop", "")
+
+
+@pytest.mark.parametrize("said, more", [
+    ("never mind", ""), ("nevermind", ""), ("forget it", ""), ("Never mind!", ""), ("forget about it", ""),
+    # a stop word and other words that ask for nothing: a stop, never a restart (review 1, item 11; review 2, S1)
+    ("never mind, just kidding", "just kidding"),
+    ("never mind, just ignore my last message", "just ignore my last message"),
+    ("cancel that, do not worry about it", "do not worry about it"),
+    ("cancel that, do not worry", "do not worry"),
+    ("stop the review, I uploaded the wrong file", "I uploaded the wrong file"),
+    ("stop the run, wrong paper", "wrong paper"), ("cancel, wrong file", "wrong file"),
+    ("forget it, try to finish quickly", "try to finish quickly"),
+    ("stop, I found a mistake in my draft", "I found a mistake in my draft"),
+    ("forget it, the reviewers will not care about that", "the reviewers will not care about that"),
+    ("stop, check your DMs", "check your DMs"), ("stop and do it again", "and do it again"),
+    ("cancel it - we changed the title", "we changed the title")])
+def test_a_soft_word_or_a_stop_with_other_words_stops_only_and_only_ones_own_task(said, more):
+    assert chat_logic.stop_word(said) == ("mine", more)
 
 
 @pytest.mark.parametrize("said", ["stop all", "cancel everything", "stop all tasks"])
@@ -44,16 +66,25 @@ def test_stop_all(said):
     ("actually focus on the experiments", "focus on the experiments"),
     ("Actually, only review the introduction", "only review the introduction"),
     ("never mind, just check the references", "just check the references"),
-    ("wait, review only section 3", "review only section 3")])
+    ("wait, review only section 3", "review only section 3"),
+    ("cancel that and just summarize it", "just summarize it"),
+    ("stop, only the introduction please", "only the introduction please"),
+    ("never mind - a summary is enough", "a summary is enough"),
+    ("stop the review. Check the references instead", "Check the references instead"),
+    ("on second thought, skip the related work", "skip the related work"),
+    ("actually, just the abstract", "just the abstract")])
 def test_stop_with_a_new_note_is_a_restart(said, note):
     assert chat_logic.stop_word(said) == ("restart", note)
 
 
 @pytest.mark.parametrize("said", [
     "can you stop a task?", "stop?", "don't stop", "stop watching", "I can't stop thinking about section 3",
-    "never mind the typos, what about the method?", "stop, I found a mistake in my draft", "cancel culture is a topic",
+    "never mind the typos, what about the method?", "cancel culture is a topic",
     "actually I think the result is fine", "thanks", "", None, "is it possible to cancel that?",
-    "forget it, the reviewers will not care about that"])
+    # ordinary words that used to restart a running task (review 1, item 11)
+    "stop with the jokes", "oh, only the authors can see it, right", "sorry, just the one file",
+    "wait, skip the meeting today", "stop reviewing", "actually, look at this", "wait, do it tomorrow",
+    "sorry, try the other file", "hmm, with the appendix it is long", "stop, review only the introduction?"])
 def test_anything_else_is_not_a_stop(said):
     assert chat_logic.stop_word(said) is None
 
@@ -68,6 +99,15 @@ def test_the_rules_take_a_stop_before_a_discussion_or_a_conversation_and_a_resta
     looked = ("earlier result", "earlier paper", "waiting link")
     without = chat_logic.decide(platform, "actually focus on the experiments", [], looked_up=looked)
     assert without.kind == "converse"                          # nothing of theirs to start again
+    # The soft words and a stop with more words need a task of one's own, asked for in this place.
+    for said in ("never mind", "forget it, the reviewers will not care about that", "never mind, just kidding",
+                 "stop, review only the introduction instead"):
+        assert chat_logic.decide(platform, said, [], looked_up=looked).kind == "converse", said
+        assert chat_logic.decide(platform, said, [], looked_up=looked, own_task=True, task_here=False).kind == "converse"
+        assert chat_logic.decide(platform, said, [], looked_up=looked, own_task=True).kind == "stop", said
+        talk = chat_logic.decide(platform, said, [], looked_up=looked, earlier_result=True, own_task=True, task_here=False)
+        assert talk.kind == "discuss", said                    # in the thread of an older result it is discussion
+    assert chat_logic.decide(platform, "cancel", [], own_task=True, task_here=False).kind == "stop"
     assert chat_logic.decide(platform, "stop", [("p.pdf", 10)]).kind == "review"     # a paper is a request
 
 
@@ -119,8 +159,9 @@ class World:
         self.platform = platform
         self.handler = chat_logic.Handler(platform, core.ReviewQueue(review_fn=review), fetch=fetch)
 
-    async def send(self, uid, text, files=(), link=None):
-        """One message: decided by the shared rules and carried out by the shared handler."""
+    async def send(self, uid, text, files=(), link=None, place=None):
+        """One message: decided by the shared rules and carried out by the shared handler. place:
+        the channel or direct message it is in, when the scene has more than one."""
         async def say(reply):
             self.said.append(reply)
 
@@ -131,13 +172,14 @@ class World:
         sizes = [(f.filename, len(f.content)) for f in files]
         while True:
             action = chat_logic.decide(self.platform, text, sizes, looked_up=looked,
-                                       own_task=self.handler.queue.standing(uid) is not None)
+                                       own_task=self.handler.queue.standing(uid) is not None,
+                                       task_here=self.handler.task_here(uid, place))
             if action.kind != "look up":
                 break
             looked.append(action.needs)
         if link is not None:
             action = chat_logic.Action("fetch", action.note, link=link)
-        await self.handler.carry_out(uid, action, list(files), say, deliver, said=action.note,
+        await self.handler.carry_out(uid, action, list(files), say, deliver, said=action.note, place=place,
                                      on_state=lambda state: self.states.append((uid, state)))
         return self.said[before:]
 
@@ -177,7 +219,7 @@ def test_stop_while_the_task_runs_ends_it_and_says_so_from_what_the_queue_did(pl
         await world.send("alice", "", [Paper("OPERA.pdf")])
         await world.running.wait()
         assert await world.send("alice", "cancel that") == [
-            "Stopped the review of `OPERA.pdf`. No result will be posted, and my copy of the paper is deleted."]
+            "Stopped the review of `OPERA.pdf`. No result will be posted, and I'm deleting my copy of the paper."]
         assert world.ended_runs == 1 and world.handler.queue.standing("alice") is None
         assert ("alice", core.STOPPED) in world.states and ("alice", core.FAILED) not in world.states
         # twice: nothing is claimed the second time
@@ -197,7 +239,7 @@ def test_stop_while_the_task_waits_takes_it_out_of_the_queue(platform, play):
         await world.send("alice", "summarize this", [Paper("OPERA.pdf")])
         await world.running.wait()
         assert await world.send("alice", "never mind") == [
-            "Took the summary of `OPERA.pdf` out of the queue before it started. My copy of the paper is deleted."]
+            "Took the summary of `OPERA.pdf` out of the queue before it started. I'm deleting my copy of the paper."]
         world.release.set()
         await world.handler.queue._queue.join()
         assert [(who, label) for who, label, _ in world.delivered] == [("bob", "first.pdf")]
@@ -240,15 +282,15 @@ def test_another_member_cannot_stop_a_task_and_the_owner_can(platform, play):
         await world.send("alice", "", [Paper("OPERA.pdf")])
         await world.running.wait()
         assert await world.send("bob", "stop") == [
-            "You have no task running or waiting. A task can be stopped by the person who asked for it or by the "
-            "bot's owner."]
+            "Nothing of yours is running. Only the person who asked for a task, or the bot's owner, can stop it."]
+        assert world.handler.queue.standing("alice").running and world.ended_runs == 0
+        assert await world.send("olga", "never mind") != []         # a soft word of the owner's ends nothing
         assert world.handler.queue.standing("alice").running and world.ended_runs == 0
         assert await world.send("olga", "stop") == [
-            "Stopped the review of `OPERA.pdf` that another member asked for. No result will be posted; they are "
-            "told that it was stopped."]
+            "Stopped the review of `OPERA.pdf`, which someone else had asked for. I've told them."]
         assert world.ended_runs == 1
-        assert world.delivered == [("alice", "OPERA.pdf", "The bot's owner stopped this review before it finished. "
-                                    "Nothing was written.")]
+        assert world.delivered == [("alice", "OPERA.pdf", "The bot's owner stopped this review before it finished, "
+                                    "so there is no result.")]
     play(platform, scene)
 
 
@@ -256,8 +298,8 @@ def test_another_member_cannot_stop_a_task_and_the_owner_can(platform, play):
 def test_with_nothing_running_stop_costs_no_model_call_and_says_so(platform, play):
     async def scene(world):
         assert await world.send("alice", "stop") == ["Nothing of yours is running or waiting, so there's nothing to stop."]
-        assert await world.send("alice", "never mind") == ["Nothing of yours is running or waiting, so there's "
-                                                           "nothing to stop."]
+        assert await world.send("alice", "cancel that") == ["Nothing of yours is running or waiting, so there's "
+                                                            "nothing to stop."]
     play(platform, scene)
 
 
@@ -326,7 +368,13 @@ def test_a_question_about_stopping_is_a_conversation_reply_that_cannot_claim_a_s
 @PLATFORMS
 def test_the_fact_sheet_the_help_text_and_the_prompt_say_what_stop_really_does(platform):
     facts = chat_logic.fact_sheet(platform)
-    assert 'Stop a task: its requester, or the bot\'s owner, sends "stop" or "cancel" as the whole message' in facts
+    assert 'Stop a task: its requester sends "stop" or "cancel" as the whole message, anywhere I can read them' in facts
+    assert "only in the place the task was asked in" in facts                 # the soft words and a new note
+    assert "Other words after a stop word only stop" in facts
+    assert ('The bot\'s owner can stop other people\'s tasks: "stop" as the whole message stops the tasks asked for '
+            'in the place where the owner says it, and "stop all" stops every task') in facts
+    assert "I post progress updates and then the result" not in facts          # untrue on Teams: the platforms say it
+    assert ("progress updates" in facts) == (platform is not teams_logic.PLATFORM or "no progress updates" in facts)
     assert "Cancel, stop or pause a task once it has been taken" not in facts
     assert "I cannot pause a task" in facts
     assert '- Stop a task: say "stop" or "cancel".' in " ".join(chat_logic.help_text(platform).split())
@@ -334,3 +382,159 @@ def test_the_fact_sheet_the_help_text_and_the_prompt_say_what_stop_really_does(p
     assert "A task cannot be cancelled, stopped or paused" not in system
     assert 'the words "stop" or "cancel" sent on their own do that, and that message never reaches you' in system
     assert "Never say that something was done, started, stopped, cancelled" in system
+
+
+# ---------- review of 2026-12-25 ----------
+
+@PLATFORMS
+@pytest.mark.parametrize("said, hint", [
+    ("stop the review, I uploaded the wrong file", ""), ("never mind, just kidding", ""),
+    ("cancel that, do not worry", ""), ("cancel the review, thanks", ""),
+    ("forget it, try to finish quickly", chat_logic.HOW_TO_RESTART)])
+def test_a_stop_with_other_words_stops_and_starts_nothing_again(platform, said, hint, play):
+    async def scene(world):
+        await world.send("alice", "focus on the method", [Paper("OPERA.pdf")])
+        await world.running.wait()
+        assert await world.send("alice", said) == [
+            "Stopped the review of `OPERA.pdf`. No result will be posted, and I'm deleting my copy of the paper." + hint]
+        world.release.set()
+        await world.handler.queue._queue.join()
+        assert world.notes == ["focus on the method"] and world.ended_runs == 1 and world.delivered == []
+    play(platform, scene)
+
+
+def test_the_hint_says_how_to_ask_for_another_focus():
+    assert chat_logic.HOW_TO_RESTART == (' I only stopped it. For another focus, send the paper again with a note '
+                                         'such as "review only the introduction".')
+
+
+@PLATFORMS
+def test_a_paper_is_named_only_in_the_place_its_task_was_asked_in(platform, play):
+    """Alice sends a paper in a direct message. In a channel nothing the bot says names it."""
+    async def scene(world):
+        await world.send("alice", "", [Paper("secret-draft.pdf")], place="dm-alice")
+        await world.running.wait()
+        assert await world.send("alice", "are you still there?", place="dm-alice") == [
+            "I've just started the review of `secret-draft.pdf`."]
+        assert await world.send("alice", "are you still there?", place="channel") == ["I've just started your review."]
+        assert await world.send("alice", "", [Paper("other.pdf")], place="channel") == [
+            "I haven't finished your review yet, so I can't start another task for you now. Ask me again once "
+            "it's posted, or say \"stop\" to end it first."]
+        # A soft word or a new note said elsewhere is not about this task: it goes on.
+        for said in ("never mind", "actually focus on section 3", "forget it, the proof is fine"):
+            reply = await world.send("alice", said, place="channel")
+            assert "secret-draft" not in " ".join(reply) and "topped" not in " ".join(reply), said
+        assert world.handler.queue.standing("alice").running and world.ended_runs == 0
+        assert world.notes == [None]
+        # "stop" as the whole message works anywhere, and still names nothing there.
+        assert await world.send("alice", "stop", place="channel") == [
+            "Stopped your review. No result will be posted, and I'm deleting my copy of the paper."]
+        assert await world.send("alice", "stop", place="channel") == [
+            "Nothing of yours is running or waiting, so there's nothing to stop. Your review was stopped a moment ago."]
+        assert await world.send("alice", "stop", place="dm-alice") == [
+            "Nothing of yours is running or waiting, so there's nothing to stop. The review of `secret-draft.pdf` "
+            "was stopped a moment ago."]
+        assert not any("secret-draft" in line for line in world.said[1:] if "your review" in line.lower())
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_the_owners_stop_ends_the_tasks_of_the_place_it_is_said_in_and_stop_all_every_task(platform, play):
+    async def scene(world):
+        await world.send("alice", "", [Paper("a.pdf")], place="dm-alice")
+        await world.running.wait()
+        await world.send("bob", "summarize this", [Paper("b.pdf")], place="channel")
+        assert await world.send("olga", "stop", place="elsewhere") == [
+            'No task was asked for here, so I stopped nothing. To stop every task, say "stop all".']
+        assert world.ended_runs == 0 and world.handler.queue.standing("bob") is not None
+        assert await world.send("olga", "stop", place="channel") == [
+            "Stopped the summary of `b.pdf`, which someone else had asked for. I've told them."]
+        assert world.handler.queue.standing("bob") is None and world.handler.queue.standing("alice").running
+        # "stop all" from a channel: the task of a direct message is stopped, and its paper is not named.
+        assert await world.send("olga", "stop all", place="channel") == [
+            "Stopped a review, which someone else had asked for. I've told them."]
+        assert world.ended_runs == 1 and not world.handler.queue.has_jobs()
+        assert sorted((who, label) for who, label, _ in world.delivered) == [("alice", "a.pdf"), ("bob", "b.pdf")]
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_an_owner_who_is_not_on_the_allowlist_can_stop_tasks_and_nothing_else(platform, play, monkeypatch):
+    async def scene(world):
+        handler = world.handler
+        handler.allowed_users = {"alice", "bob"}                    # olga owns the bot and is not on the list
+        said = []
+
+        async def say(text):
+            said.append(text)
+
+        async def deliver(label, result):
+            world.delivered.append(("olga", label, result.text))
+
+        await world.send("alice", "", [Paper("a.pdf")], place="channel")
+        await world.running.wait()
+        refusal = handler.refusal("olga")
+        for text in ("never mind", "stop, review only the introduction instead", "hello", "can you stop it?"):
+            await handler.handle("olga", text, [], [], say, deliver, place="channel")
+            assert said[-1] == refusal, text
+        await handler.handle("olga", "stop", [Paper("x.pdf")], [], say, deliver, place="channel")
+        assert said[-1] == refusal and handler.queue.standing("alice").running
+        assert await handler.owner_only("mallory", "stop", place="channel") is None      # not an owner
+        await handler.handle("olga", "stop", [], [], say, deliver, place="channel")
+        assert said[-1] == "Stopped the review of `a.pdf`, which someone else had asked for. I've told them."
+        assert world.ended_runs == 1
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_a_requester_behind_another_task_is_told_how_many_are_ahead_never_starting_now(platform, play):
+    async def scene(world):
+        await world.send("bob", "", [Paper("first.pdf")])
+        await world.running.wait()
+        (first_reply,) = await world.send("alice", "", [Paper("OPERA.pdf")])
+        assert "1 request ahead of yours" in first_reply and "tarting now" not in first_reply
+        (third,) = await world.send("olga", "summarize", [Paper("third.pdf")])
+        assert "2 requests ahead of yours" in third and "tarting now" not in third
+    play(platform, scene)
+
+
+# ---------- "cancel" for a link that waits on an invitation ----------
+
+@PLATFORMS
+@pytest.mark.parametrize("said", ["cancel", "never mind", "stop", "forget it", "cancel that, thanks"])
+def test_cancel_as_a_reply_to_the_access_request_forgets_the_link_and_never_retries_it(platform, said):
+    action = chat_logic.decide(platform, said, [], pending=True, reply_to=chat_logic.ACCESS_REQUEST)
+    assert action.kind == "forget"
+    assert chat_logic.decide(platform, said, [], pending=True).kind == "forget"          # said on its own, no task
+    # With a task of one's own, "stop" said on its own is about the task.
+    assert chat_logic.decide(platform, said, [], pending=True, own_task=True).kind == "stop"
+    assert chat_logic.decide(platform, said, [], pending=True, own_task=True,
+                             reply_to=chat_logic.ACCESS_REQUEST).kind == "forget"
+    assert chat_logic.decide(platform, "done", [], pending=True, reply_to=None).kind == "retry"
+
+
+@pytest.mark.parametrize("platform", [slack_logic.PLATFORM, teams_logic.PLATFORM], ids=["slack", "teams"])
+def test_cancel_drops_the_waiting_link_and_a_later_done_starts_nothing(platform, monkeypatch):
+    monkeypatch.setenv(platform.allowed_env, "alice")
+    monkeypatch.setenv("ACK_STYLE", "template")
+    fetched, said = [], []
+
+    def fetch(link, inbox, **given):
+        fetched.append(link)
+        raise core.AccessNeeded(link, "review-bot")
+
+    async def say(text):
+        said.append(text)
+
+    async def deliver(label, result):
+        raise AssertionError("nothing is reviewed")
+
+    async def go():
+        handler = chat_logic.Handler(platform, core.ReviewQueue(), fetch=fetch)
+        await handler.handle("alice", "https://github.com/alice/private-paper", [], [], say, deliver, place="c1")
+        assert "alice" in handler.pending and len(fetched) == 1
+        await handler.handle("alice", "cancel", [], [], say, deliver, place="c1")
+        assert said[-1] == chat_logic.LINK_FORGOTTEN and handler.pending == {}
+        await handler.handle("alice", "done", [], [], say, deliver, place="c1")
+        assert len(fetched) == 1 and said[-1] == platform.nothing_waiting
+    asyncio.run(go())

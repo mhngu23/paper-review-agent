@@ -115,7 +115,7 @@ def test_the_model_is_given_the_fact_sheet_where_the_task_stands_and_the_message
     prompt = model.calls[0]
     assert f"<task>\n{STANDS}\n</task>" in prompt
     assert "<requester_message>\nare you still there?\n</requester_message>" in prompt
-    for fact in ("Stop a task: its requester, or the bot's owner", "Run two tasks for the same requester at once",
+    for fact in ("Stop a task: its requester sends", "Run two tasks for the same requester at once",
                  "My copy is deleted when the task ends", "software, not a person", ".pdf, .docx, .tex or .zip",
                  "Find related work"):
         assert fact in prompt

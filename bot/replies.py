@@ -192,7 +192,8 @@ _TEMPLATES = [
 
 
 def _where(ahead: int) -> str:
-    return "starting now" if ahead == 0 else f"{ahead} review{'s' if ahead > 1 else ''} ahead of yours"
+    """ahead: the jobs before this one, the running one included. They may be any task."""
+    return "starting now" if ahead == 0 else f"{ahead} request{'s' if ahead > 1 else ''} ahead of yours"
 
 
 def template_ack(label: str, ahead: int, *, followup: bool = False, note: str | None = None,

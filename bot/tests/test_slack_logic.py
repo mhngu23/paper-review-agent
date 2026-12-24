@@ -2248,7 +2248,7 @@ def test_stop_in_the_thread_of_a_running_task_ends_it_and_takes_the_reaction_off
         await world.front.on_event(mention(text=f"<@{BOT}> cancel that", ts="200.5", thread_ts="200.1"), BOT)
         await settle()
         assert [text for _, _, text in world.posts[before:]] == [
-            "Stopped the review of `OPERA.pdf`. No result will be posted, and my copy of the paper is deleted."]
+            "Stopped the review of `OPERA.pdf`. No result will be posted, and I'm deleting my copy of the paper."]
         assert world.reactions.get(("C1", "200.1"), []) == [] and world.handler.queue.standing("U1") is None
         world.held.set()
         await world.handler.queue._queue.join()

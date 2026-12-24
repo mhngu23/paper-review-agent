@@ -2,6 +2,8 @@ import asyncio
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import core  # noqa: E402
 import progress  # noqa: E402
@@ -660,4 +662,193 @@ def test_a_stopped_job_frees_its_place_in_a_full_queue():
         q.submit(core.Job("u1", _paper(), _no_reply))
         assert await q.stop("u1")
         assert q.submit(core.Job("u2", _paper(), _no_reply)) == 0
+    asyncio.run(go())
+
+
+# ---------- review of 2026-12-25: a failed delete, a stopped run, the place of a job ----------
+
+def _undeletable(monkeypatch, times=1):
+    """Make the delete of an inbox folder fail `times` times, as Windows does for a file in use."""
+    real, failed = core._rmtree, []
+
+    def rmtree(path):
+        if len(failed) < times:
+            failed.append(path)
+            raise PermissionError(13, "The process cannot access the file because it is being used", str(path))
+        real(path)
+
+    monkeypatch.setattr(core, "_rmtree", rmtree)
+    return failed
+
+
+def test_a_failed_delete_after_a_task_neither_kills_the_worker_nor_keeps_the_requester_busy(monkeypatch, capsys):
+    async def go():
+        posted, states = [], []
+
+        async def review(paper, **given):
+            return core.ReviewResult("# Review", 0.1, 3, False, "success")
+
+        async def reply(result):
+            posted.append(result.text)
+
+        q = core.ReviewQueue(review_fn=review)
+        worker = asyncio.create_task(q.worker())
+        first = _paper()
+        failed = _undeletable(monkeypatch)
+        q.submit(core.Job("u1", first, reply), on_state=states.append)
+        await asyncio.wait_for(q._queue.join(), 5)
+        assert failed == [first.parent] and posted == ["# Review"] and states[-1] == core.FINISHED
+        assert not worker.done()                                   # the worker lives
+        assert q.standing("u1") is None and not q.has_jobs()       # and the requester is free again
+        second = _paper()
+        assert q.submit(core.Job("u1", second, reply)) == 0        # a new task is taken, and runs
+        await asyncio.wait_for(q._queue.join(), 5)
+        assert posted == ["# Review", "# Review"]
+        assert not first.parent.exists() and not second.parent.exists()     # the copy was deleted at the next chance
+        worker.cancel()
+    asyncio.run(go())
+    assert "could not delete" in capsys.readouterr().out
+
+
+def test_a_failed_delete_of_a_waiting_job_still_takes_it_out(monkeypatch):
+    async def go():
+        q = core.ReviewQueue(review_fn=Held())
+        q.submit(core.Job("u1", _paper(), _no_reply))
+        waiting, states = _paper(), []
+        q.submit(core.Job("u2", waiting, _no_reply), on_state=states.append)
+        _undeletable(monkeypatch)
+        stopped = await q.stop("u2")
+        assert [(s.requester, s.was_running, s.ended) for s in stopped] == [("u2", False, True)]
+        assert q.standing("u2") is None and states[-1] == core.STOPPED
+        third = _paper()
+        q.submit(core.Job("u2", third, _no_reply))                 # they can ask again
+        await q.stop(None, everything=True)
+        assert not waiting.parent.exists()                         # the old copy went with the next delete
+        assert not third.parent.exists()
+    asyncio.run(go())
+
+
+def test_a_refused_job_whose_copy_cannot_be_deleted_is_still_refused_cleanly(monkeypatch):
+    async def go():
+        q = core.ReviewQueue(review_fn=Held())
+        q.submit(core.Job("u1", _paper(), _no_reply))
+        again = _paper()
+        _undeletable(monkeypatch)
+        with pytest.raises(core.AlreadyQueued):
+            q.submit(core.Job("u1", again, _no_reply))
+        await q.stop("u1")
+        core.discard(again.parent)
+        assert not again.parent.exists()
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("broken", ["state", "reply"])
+def test_a_callback_that_raises_never_kills_the_worker(broken):
+    async def go():
+        async def review(paper, **given):
+            return core.ReviewResult("# Review", 0.1, 3, False, "success")
+
+        def bad_state(state):
+            raise RuntimeError("state callback broke")
+
+        async def bad_reply(result):
+            raise RuntimeError("reply broke")
+
+        q = core.ReviewQueue(review_fn=review)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), bad_reply if broken == "reply" else _no_reply),
+                 on_state=bad_state if broken == "state" else None)
+        await asyncio.wait_for(q._queue.join(), 5)
+        assert not worker.done() and q.standing("u1") is None
+        worker.cancel()
+    asyncio.run(go())
+
+
+def test_a_stopped_run_that_comes_back_with_a_result_is_still_stopped():
+    """The run is told to end and answers with a failed result instead of ending (the SDK's own
+    error while it is cancelled). The stop was confirmed, so nothing is posted."""
+    async def go():
+        posted, states, started = [], [], asyncio.Event()
+
+        async def review(paper, **given):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return core.ReviewResult("The review did not finish because something went wrong.", None, 0, True,
+                                         "exception")
+
+        async def reply(result):
+            posted.append(result.text)
+
+        q = core.ReviewQueue(review_fn=review)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), reply), on_state=states.append)
+        await started.wait()
+        stopped = await q.stop("u1")
+        assert [(s.was_running, s.ended) for s in stopped] == [(True, True)]
+        assert posted == [] and states[-1] == core.STOPPED
+        worker.cancel()
+    asyncio.run(go())
+
+
+def test_a_restarted_run_that_comes_back_with_a_result_is_still_run_again():
+    async def go():
+        posted, notes, release = [], [], asyncio.Event()
+
+        async def review(paper, *, note=None, **given):
+            notes.append(note)
+            if len(notes) > 1:
+                return core.ReviewResult(f"# Review ({note})", 0.1, 3, False, "success")
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass
+            return core.ReviewResult("something went wrong", None, 0, True, "exception")
+
+        async def reply(result):
+            posted.append(result.text)
+
+        q = core.ReviewQueue(review_fn=review)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), reply, note="all of it"))
+        await asyncio.sleep(0.01)
+        assert q.refocus("u1", "only the method").running
+        await asyncio.wait_for(q._queue.join(), 5)
+        assert notes == ["all of it", "only the method"] and posted == ["# Review (only the method)"]
+        worker.cancel()
+    asyncio.run(go())
+
+
+def test_a_job_behind_a_running_one_is_told_how_many_are_ahead():
+    async def go():
+        q = core.ReviewQueue(review_fn=Held())
+        worker = asyncio.create_task(q.worker())
+        assert q.submit(core.Job("u1", _paper(), _no_reply)) == 0
+        await asyncio.sleep(0.01)                                   # u1's task runs
+        assert q.submit(core.Job("u2", _paper(), _no_reply)) == 1   # never "starting now"
+        assert q.submit(core.Job("u3", _paper(), _no_reply)) == 2
+        assert q.standing("u2").ahead == 1 and q.standing("u3").ahead == 2
+        await q.stop(None, everything=True)
+        worker.cancel()
+    asyncio.run(go())
+
+
+def test_an_owners_stop_in_a_place_stops_only_the_jobs_of_that_place():
+    async def go():
+        q = core.ReviewQueue(review_fn=Held())
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), _no_reply, place="dm-1", label="a.pdf"))
+        await asyncio.sleep(0.01)
+        q.submit(core.Job("u2", _paper(), _no_reply, place="channel-9", label="b.pdf"))
+        q.submit(core.Job("u3", _paper(), _no_reply, place="channel-9", label="c.pdf"))
+        assert q.standing("u1").place == "dm-1" and q.standing("u2").place == "channel-9"
+        assert await q.stop(None, place="nowhere", by_other=True) == []
+        stopped = await q.stop(None, place="channel-9", by_other=True)
+        assert [(s.requester, s.label, s.place) for s in stopped] == [("u2", "b.pdf", "channel-9"),
+                                                                     ("u3", "c.pdf", "channel-9")]
+        assert q.standing("u1").running                             # the task of another place goes on
+        everything = await q.stop(None, everything=True, by_other=True)
+        assert [s.requester for s in everything] == ["u1"]
+        worker.cancel()
     asyncio.run(go())

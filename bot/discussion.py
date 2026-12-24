@@ -217,7 +217,4 @@ class Discussions:
             return SORRY
         finally:
             if inbox is not None:
-                try:
-                    core._rmtree(inbox)          # the paper is never kept
-                except Exception as e:
-                    print(f"could not delete {inbox}: {e!r}", file=sys.stderr)
+                core.discard(inbox)              # the paper is never kept; never raises

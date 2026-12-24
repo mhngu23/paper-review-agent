@@ -304,8 +304,8 @@ def test_a_reply_with_no_paper_to_be_found_says_so_in_discords_words():
 def test_a_reply_to_a_message_discord_hides_is_told_why_and_no_other_paper_is_looked_for(text):
     action = decide(text, [], reply_to=UNREADABLE, looked_up=[EARLIER_RESULT])
     assert action.kind == "say"
-    assert action.text.startswith("Discord doesn't show me what's in the message you replied to")
-    assert "with an @mention" in action.text and "bot's owner" in action.text
+    assert action.text.startswith("I can't see the message you replied to: Discord only shows me messages that mention me")
+    assert "with an @mention" in action.text and len(action.text) < 220      # two sentences, no menu
 
 
 def test_a_reply_to_a_hidden_message_is_still_a_request_or_a_discussion_when_it_can_be():

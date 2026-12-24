@@ -358,6 +358,8 @@ class Handler:
         async for h in msg.channel.history(before=msg, limit=HISTORY_LIMIT):
             if self._is_result_for(h, msg.author):
                 return None
+            if self._mine(h) and (getattr(h, "content", None) or "") == chat_logic.LINK_FORGOTTEN:
+                return None                        # "cancel" was said for it: it waits no longer
             if h.author.id == msg.author.id:
                 if await self._result_in_thread_of(h, msg.author):
                     return None                    # it has its result, in the thread on h
@@ -709,7 +711,14 @@ class Handler:
         replies.start_timing("discord")
         me, uid = str(self.me.id), str(msg.author.id)
         if not self.shared.permits(uid):
-            # The owner may always say "deadline <date>" and "stop watching", and nothing else.
+            # The owner may always stop tasks ("stop", "stop all") and say "deadline <date>" and
+            # "stop watching", and nothing else.
+            stopped = await self.shared.owner_only(uid, msg.content, attached=bool(msg.attachments), bot_name=me,
+                                                   place=self._audience(msg))
+            if stopped:
+                await msg.reply(stopped)                   # fixed text, from what the queue did
+                replies.reply_sent()
+                return
             word = None
             if self.watching is not None and uid in self.owners:
                 word = chat_logic.owner_word(PLATFORM, msg.content, attached=bool(msg.attachments), bot_name=me)
@@ -727,7 +736,8 @@ class Handler:
         # What the message itself shows and what is in memory. History is read only when asked for.
         files = [(a.filename, a.size) for a in msg.attachments]
         known = {"bot_name": me, "pending": waiting is not None, "watching": self.watching is not None,
-                 "own_task": self.shared.queue.standing(uid) is not None}     # a task of theirs runs or waits
+                 "own_task": self.shared.queue.standing(uid) is not None,     # a task of theirs runs or waits
+                 "task_here": self.shared.task_here(uid, self._audience(msg))}  # and was asked for in this place
         looked_up: set[str] = set()
 
         on_state, begun, handed_over = self._state_reaction(msg), False, False
@@ -782,6 +792,8 @@ class Handler:
                     action = chat_logic.retried(link, note)
                 elif own and action.rereview:              # a new version, sent as a reply to its review
                     previous = await self._review_text(referenced)
+                if action.kind == "forget":                # "cancel" for the link that waited here
+                    self.pending.pop(key, None)
                 if action.kind in ("review", "fetch"):
                     await begin()
                     self.pending.pop(key, None)            # this paper replaces a link that was waiting here
@@ -861,8 +873,14 @@ class Handler:
                                     on_link=on_link,
                                     before_fetch=before_fetch, on_access_needed=on_access_needed,
                                     conversation=conversation, where=str(msg.channel.id),
-                                    channel_at=self._posted_in_channel(msg),
+                                    place=self._audience(msg), channel_at=self._posted_in_channel(msg),
                                     speaker=getattr(msg.author, "display_name", None))
+
+    @staticmethod
+    def _audience(msg) -> str:
+        """The place a message is in, as the shared handler means it: the channel, also for a
+        message in one of its threads (whoever reads the thread can read the channel), or the DM."""
+        return str(getattr(msg.channel, "parent_id", None) or msg.channel.id)
 
     @staticmethod
     def _posted_in_channel(msg) -> float | None:

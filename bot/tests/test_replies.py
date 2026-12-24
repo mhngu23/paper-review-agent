@@ -120,7 +120,7 @@ def test_template_style_skips_the_model_call(model, monkeypatch):
     model.answer = "Invite `review-bot` to `alice/paper`."
     assert natural(ACCESS, "hi") == ACCESS
     text = asyncio.run(replies.ack("p.pdf", 1, followup=True, note="focus on section 3"))
-    assert "`p.pdf`" in text and "1 review ahead" in text and "what changed" in text and "note" in text
+    assert "`p.pdf`" in text and "1 request ahead" in text and "what changed" in text and "note" in text
     assert model.calls == []
 
 
@@ -128,7 +128,7 @@ def test_got_your_paper_reply_is_written_from_the_facts(model):
     model.answer = "Got p.pdf, two ahead of you. I'll look at section 3 as you asked."
     assert asyncio.run(replies.ack("p.pdf", 2, note="focus on section 3")) == model.answer
     facts = model.calls[0]
-    assert "p.pdf" in facts and "2 reviews ahead" in facts and "focus on section 3" in facts
+    assert "p.pdf" in facts and "2 requests ahead" in facts and "focus on section 3" in facts
 
 
 # ---------- the first reply names the task ----------

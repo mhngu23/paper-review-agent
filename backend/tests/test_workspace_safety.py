@@ -142,3 +142,49 @@ def test_a_discussion_run_gets_no_secrets_either(monkeypatch, tmp_path):
     assert "from-paper" in seen["prompt"]
     assert ask(seen["options"], "Read", {"file_path": "paper/main.tex"})["permissionDecision"] == "allow"
     assert ask(seen["options"], "Bash", {"command": "python .claude/skills/x/scripts/y.py"})["permissionDecision"] == "deny"
+
+
+# --- the sweep at start: two bots run from one checkout and share the work folder ----------------
+
+def test_starting_a_bot_leaves_the_copies_of_a_task_that_another_bot_is_running(monkeypatch, tmp_path):
+    import os
+    import time
+    root = tmp_path / "work"
+    monkeypatch.setattr(review, "WORK_ROOT", root)
+    assert review.sweep_work_root() == 0                    # no folder yet
+    old = time.time() - review.SWEEP_AGE_SECONDS - 60
+    for name, when in (("inbox-crashed", old), ("review-crashed", old), ("inbox-live", None), ("review-live", None)):
+        (root / name / "paper").mkdir(parents=True)
+        (root / name / "paper" / "main.tex").write_text("x", encoding="utf-8")
+        if when:
+            for path in (root / name / "paper" / "main.tex", root / name / "paper", root / name):
+                os.utime(path, (when, when))
+    (root / "stray.tmp").write_text("x", encoding="utf-8")
+    os.utime(root / "stray.tmp", (old, old))
+    # A folder made long ago in which the other bot's task is still writing is in use, not left over.
+    (root / "review-long" / "scratch").mkdir(parents=True)
+    os.utime(root / "review-long", (old, old))
+    assert review.sweep_work_root() == 3
+    assert sorted(p.name for p in root.iterdir()) == ["inbox-live", "review-live", "review-long"]
+
+
+def test_a_copy_that_cannot_be_deleted_does_not_stop_a_bot_from_starting(monkeypatch, tmp_path):
+    import os
+    import time
+    root = tmp_path / "work"
+    monkeypatch.setattr(review, "WORK_ROOT", root)
+    old = time.time() - review.SWEEP_AGE_SECONDS - 60
+    for name in ("inbox-a", "inbox-b"):
+        (root / name).mkdir(parents=True)
+        os.utime(root / name, (old, old))
+
+    real = review._rmtree
+
+    def rmtree(path):
+        if path.name == "inbox-a":
+            raise PermissionError(13, "in use", str(path))
+        real(path)
+
+    monkeypatch.setattr(review, "_rmtree", rmtree)
+    assert review.sweep_work_root() == 1
+    assert [p.name for p in root.iterdir()] == ["inbox-a"]

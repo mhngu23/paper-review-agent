@@ -2361,8 +2361,8 @@ def test_stop_in_the_thread_of_a_running_task_ends_it_and_takes_the_reaction_off
         stop = first.thread.post(ALICE, "cancel that")
         await world.handler.handle(stop)
         await settle()
-        assert stop.said == ["Stopped the review of `OPERA.pdf`. No result will be posted, and my copy of the "
-                             "paper is deleted."]
+        assert stop.said == ["Stopped the review of `OPERA.pdf`. No result will be posted, and I'm deleting my copy "
+                             "of the paper."]
         assert first.reactions == [] and stop.reactions == [] and world.discussed == []
         assert world.handler.queue.standing(str(ALICE.id)) is None
         world.held.set()

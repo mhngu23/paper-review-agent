@@ -39,12 +39,17 @@ with watched papers, which says so by giving `Handler.handle` the callable that 
 out and returns the fixed answer (Slack). They are checked after every way a message can start a
 task and before discussion; the answer is posted as it is, with no model call. Teams gives none.
 
-"stop", "cancel", "cancel that", "never mind" and "forget it" as the whole message (`stop_word`)
-stop the requester's own task: `decide` answers "stop" before a discussion or a conversation reply,
-and `Handler._stop` carries it out through the review queue and answers with fixed text written
-from what the queue did (a waiting task taken out, a running one ended, one that is still being
-fetched never started). A stop word followed by an instruction starts the task again with that as
-its note. The bot's owner may stop a task of someone else. No model writes any of this.
+"stop" and "cancel" as the whole message (`stop_word`) stop the requester's own task wherever they
+are said; "never mind", "forget it" and a stop word followed by other words ("stop the review, I
+uploaded the wrong file") do so in the place the task was asked in. `decide` answers "stop" before
+a discussion or a conversation reply, and `Handler.stop` carries it out through the review queue
+and answers with fixed text written from what the queue did (a waiting task taken out, a running
+one ended, one that is still being fetched never started). Only a stop word followed by an explicit
+request for the task again ("stop, review only the introduction instead") starts it again, with
+that as its note. The bot's owner may stop other people's tasks: "stop" stops the tasks asked for
+in the place it is said in, "stop all" every task; an owner who is not on the allowlist can do
+that too. A stop word for a link that waits on an invitation forgets the link. No model writes any
+of this.
 
 A message that starts no task, is no control word and is not a discussion gets a conversation
 reply (GLOSSARY.md): `decide` answers "converse", and `Handler` has the small model write one to
@@ -94,18 +99,21 @@ import watching
 
 CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
                 "I delete my copy when I'm done with it.")
-NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation. "
-                   "Send the link again and I'll start the review.")
+NOTHING_WAITING = "No repository link of yours is waiting on an invitation. Send the link again."
+# "cancel" was said for a link that waits on an invitation: it is forgotten, never retried.
+LINK_FORGOTTEN = ("Okay, I've dropped the repository link that was waiting on an invitation, and nothing was "
+                  "started. Send the link again whenever you want it.")
 NO_EARLIER_REVIEW = ("I don't have an earlier review of yours to compare with (I only remember my last one, "
                      "and not across restarts), so this will be a regular review.")
 ONE_PAPER = ("Please send one paper per message. If these files are one paper, zip them together; if they are "
              "separate papers, send them one at a time.")
-# Contains {noun} and {label}: the requester asks for a task while their earlier one runs or waits.
-STILL_BUSY = ("I haven't finished the {noun} of `{label}` yet, so I can't start another task for you now. "
+# Contains {what}, the task as `_what` names it ("the review of `x.pdf`", or "your review" in another
+# place than the one it was asked in): the requester asks for a task while their earlier one runs or waits.
+STILL_BUSY = ("I haven't finished {what} yet, so I can't start another task for you now. "
               "Ask me again once it's posted, or say \"stop\" to end it first.")
 QUEUE_FULL = "Too many papers are waiting right now, so I can't take another. Try again in a little while."
 # The requester asked where their task stands, and it ended while the message was looked at.
-JUST_ENDED = "That task has just ended. The result should be where you asked for it."
+JUST_ENDED = "That one has just finished. The result is where you asked for it."
 
 # Stopping a task. The words are fixed, like a control word (GLOSSARY.md), and every reply below is
 # written from what the review queue did: a model never says that a task was stopped.
@@ -114,30 +122,57 @@ _HARD = (r"(?:stop|cancel|abort|halt|kill)(?:\s+(?:it|that|this|the|my))?"
          r"(?:\s+(?:task|review|re-?review|summary|writing\s+check|reference\s+check|check|request|job|run|one|paper))?")
 _SOFT = r"(?:never\s*mind|forget\s+(?:about\s+)?(?:it|that)|scrap\s+(?:it|that))"
 _ALL = r"(?:stop|cancel|abort)\s+(?:all|everything|them\s+all|all\s+of\s+(?:it|them)|all\s+(?:the\s+|my\s+)?tasks|every\s+task)"
-_AFTER = r"(?:\s+(?:please|pls|now|thanks|thank\s+you|for\s+now))*"
+# Words that go with a stop and say nothing more: "stop the review now, thanks", "cancel it for today".
+_AFTER = (r"(?:[\s,.;:!]+(?:please|pls|now|right\s+now|thanks|thank\s+you|thx|for\s+now|for\s+today|today|asap"
+          r"|immediately|sorry))*")
 _LEAD = rf"^\W*(?:{_POLITE}\W+)*"
-_STOP_ONLY = re.compile(rf"{_LEAD}(?:{_HARD}|{_SOFT}){_AFTER}\W*$", re.IGNORECASE)
+_SEP = r"\s*[,.;:!\u2013\u2014-]+\s*"
+_STOP_ONLY = re.compile(rf"{_LEAD}{_HARD}{_AFTER}\W*$", re.IGNORECASE)
+_SOFT_ONLY = re.compile(rf"{_LEAD}{_SOFT}{_AFTER}\W*$", re.IGNORECASE)
 _STOP_ALL = re.compile(rf"{_LEAD}{_ALL}{_AFTER}\W*$", re.IGNORECASE)
-# What a new note begins with when it follows a stop word: an instruction for the task.
-_INSTRUCTION = (r"(?:review|re-?review|summari[sz]e|check|proofread|focus|look|only|just|do|redo|restart|start|run|try"
-                r"|concentrate|limit|restrict|skip|leave|with|this\s+time)\b")
-_STOP_THEN = re.compile(rf"{_LEAD}(?:{_HARD}|{_SOFT}){_AFTER}\s*[,.;:!\u2013\u2014-]*\s*"
-                        rf"(?:(?:and|then|instead|please|pls|but)\W+)*(?P<note>{_INSTRUCTION}.*)$",
+# A new note is an explicit request for the task again: a task ("review ...", "summarize it", "check the
+# references") or a focus ("focus on ...", "only the introduction"). Narrow on purpose: any other words
+# after a stop word ("just kidding", "do not worry", "I uploaded the wrong file") only stop.
+_PART = (r"(?:intro(?:duction)?|abstract|title|methods?|methodology|experiments?|results?|related\s+work|background"
+         r"|discussion|conclusions?|references|bibliography|citations?|appendix|appendices|proofs?|theory|theorems?"
+         r"|figures?|tables?|equations?|math|statistics|stats|evaluation|analysis|ablations?|claims|writing"
+         r"|sections?(?:\s+\w+)?|sec\.?\s*\w+|chapter\s+\w+|first\s+\w+|last\s+\w+|pages?\s+\w+)")
+_ONLY = r"(?:(?:just|only|please|pls)\s+)*"
+_REQUEST = (rf"(?:{_ONLY}(?:review|re-?review|summari[sz]e|proofread)\b"
+            rf"|{_ONLY}check\s+(?:only\s+)?(?:(?:the|my|its)\s+)?(?:writing|grammar|wording|prose|language|refs|{_PART})\b"
+            rf"|{_ONLY}(?:focus|concentrate)\s+(?:(?:only|just)\s+)?on\b"
+            rf"|{_ONLY}look\s+only\s+at\b|(?:only|just)\s+look\s+at\b"
+            rf"|(?:only|just)\s+(?:the\s+)?{_PART}\b"
+            rf"|(?:restrict|limit)\s+it\s+to\b|skip\s+(?:the\s+)?{_PART}\b"
+            rf"|(?:(?:give|write|send)\s+(?:me\s+)?)?a\s+(?:short\s+|quick\s+)?summary\b)")
+_STOP_THEN = re.compile(rf"{_LEAD}(?:{_HARD}|{_SOFT}){_AFTER}(?:{_SEP}|\s+(?=(?:and|then|but)\b))"
+                        rf"(?:(?:and|then|instead|please|pls|but)\W+)*(?P<note>{_REQUEST}.*)$",
                         re.IGNORECASE | re.DOTALL)
 # Without a stop word the new note has to be unmistakable: "actually focus on ...", "wait, review only ...".
-_INSTEAD = re.compile(r"^\W*(?:actually|instead|wait|sorry|oh|hmm|on\s+second\s+thought)\W+(?:(?:please|pls)\W+)?"
-                      r"(?P<note>(?:focus\s+on|concentrate\s+on|review\s+only|only\s+(?:review|look\s+at|check|the)"
-                      r"|just\s+(?:review|check|look\s+at|the)|look\s+only\s+at|restrict\s+it\s+to|limit\s+it\s+to"
-                      r"|skip\s+the)\b.*)$", re.IGNORECASE | re.DOTALL)
+_INSTEAD = re.compile(rf"^\W*(?:actually|instead|wait|on\s+second\s+thought)\W+(?:(?:please|pls)\W+)?"
+                      rf"(?P<note>{_REQUEST}.*)$", re.IGNORECASE | re.DOTALL)
+# A stop word, a separator, and other words: a stop, said with a reason or a remark.
+_STOP_AND_MORE = re.compile(rf"{_LEAD}(?:{_HARD}|{_SOFT}){_AFTER}(?:{_SEP}|\s+(?=(?:and|then|but)\s))(?P<more>\w.*)$",
+                            re.IGNORECASE | re.DOTALL)
+# Other words that may have been meant as a new note: the stop reply then says how to ask for one.
+_MAYBE_A_NOTE = re.compile(r"^\W*(?:and\s+|then\s+|but\s+|please\s+)*(?:only|look|try|start|run|redo|restart|skip"
+                           r"|leave|with|this\s+time|again|instead|do\s+(?:it|the|a)\b)", re.IGNORECASE)
 
 
 def stop_word(note: str | None) -> tuple[str, str] | None:
     """What a note says about stopping the requester's task, or None when it says nothing of the
-    kind: ("stop", "") for "stop", "cancel", "cancel that", "never mind", "forget it" as the whole
-    message (with "please", "the review", ...); ("all", "") for "stop all" or "cancel everything";
-    ("restart", the new note) for a stop word followed by an instruction ("stop, review only the
-    introduction instead") and for "actually focus on the experiments". A question is never one
-    ("can you stop it?"), nor a sentence that only begins like one ("stop, I found a mistake")."""
+    kind. A question is never one ("can you stop it?"), nor a sentence that only begins like one
+    ("stop watching", "cancel culture is a topic", "never mind the typos").
+    - ("stop", ""): "stop" or "cancel" as the whole message, with "please", "the review", "now",
+      "thanks" ("cancel that", "stop the review now, thanks"). It works wherever it is said.
+    - ("all", ""): "stop all", "cancel everything".
+    - ("mine", more): "never mind", "forget it" (more is ""), or a stop word followed by other
+      words ("never mind, just kidding", "stop the review, I uploaded the wrong file"; more is
+      those words). It stops, and never starts anything again. `decide` takes it only from a
+      requester whose task was asked for in the same place: elsewhere these are ordinary words.
+    - ("restart", the new note): a stop word followed by an explicit request for the task again
+      ("stop, review only the introduction instead", "cancel that and just summarize it"), or
+      "actually focus on the experiments". Under the same condition as "mine"."""
     text = (note or "").replace("\u2019", "'").strip()
     if not text or "?" in text:
         return None
@@ -145,27 +180,36 @@ def stop_word(note: str | None) -> tuple[str, str] | None:
         return ("all", "")
     if _STOP_ONLY.match(text):
         return ("stop", "")
+    if _SOFT_ONLY.match(text):
+        return ("mine", "")
     found = _STOP_THEN.match(text) or _INSTEAD.match(text)
-    return ("restart", found["note"].strip()) if found else None
+    if found:
+        return ("restart", found["note"].strip())
+    found = _STOP_AND_MORE.match(text)
+    return ("mine", found["more"].strip()) if found else None
 
 
-STOPPED_RUNNING = "Stopped the {noun} of `{label}`. No result will be posted, and my copy of the paper is deleted."
-STOPPING = ("I've ended the {noun} of `{label}`; it is still shutting down. No result will be posted, and my copy of "
-            "the paper is deleted when it has.")
-STOPPED_WAITING = "Took the {noun} of `{label}` out of the queue before it started. My copy of the paper is deleted."
-STOPPED_FETCHING = ("Stopped. The {noun} of `{label}` will not start, and the copy I was fetching is deleted as soon "
+# {what} and {What} are the task as `_what` names it: "the review of `x.pdf`" in the place it was asked
+# in, "your review" anywhere else, so a paper's name is never said where the paper was not sent.
+STOPPED_RUNNING = "Stopped {what}. No result will be posted, and I'm deleting my copy of the paper."
+STOPPING = ("Stopping {what}. No result will be posted, and my copy of the paper is deleted once it has stopped.")
+STOPPED_WAITING = "Took {what} out of the queue before it started. I'm deleting my copy of the paper."
+STOPPED_FETCHING = ("Stopped. {What} will not start, and the copy I was fetching is deleted as soon "
                     "as the download ends.")
-STOPPED_OTHERS = ("Stopped the {noun} of `{label}` that another member asked for. No result will be posted; they "
-                  "are told that it was stopped.")
+STOPPED_OTHERS = "Stopped {what}, which someone else had asked for. I've told them."
 NOTHING_TO_STOP = "Nothing of yours is running or waiting, so there's nothing to stop."
-STOPPED_BEFORE = " The {noun} of `{label}` was stopped a moment ago."
-ALREADY_FINISHED = ("The {noun} of `{label}` had already finished: its result is posted. Nothing else of yours is "
+STOPPED_BEFORE = " {What} was stopped a moment ago."
+ALREADY_FINISHED = ("{What} had already finished: its result is posted. Nothing else of yours is "
                     "running or waiting.")
-NOT_YOURS = ("You have no task running or waiting. A task can be stopped by the person who asked for it or by the "
-             "bot's owner.")
-RESTARTED = ("Stopped the {noun} of `{label}` and started it again with your new note: \"{note}\". Nothing of the "
+NOT_YOURS = "Nothing of yours is running. Only the person who asked for a task, or the bot's owner, can stop it."
+# The owner said "stop" where no task was asked for, and tasks of other people run elsewhere.
+NOT_HERE = "No task was asked for here, so I stopped nothing. To stop every task, say \"stop all\"."
+RESTARTED = ("Stopped {what} and started it again with your new note: \"{note}\". Nothing of the "
              "first run will be posted.")
-RENOTED = "The {noun} of `{label}` hasn't started yet. It will run with your new note: \"{note}\"."
+RENOTED = "{What} hasn't started yet. It will run with your new note: \"{note}\"."
+# Added to a stop whose other words may have been meant as a new note.
+HOW_TO_RESTART = (" I only stopped it. For another focus, send the paper again with a note such as \"review only "
+                  "the introduction\".")
 RECENT_SECONDS = 600        # how long the handler remembers that a requester's task ended or was stopped
 # What a requester who asks about stopping is told when the model's own reply cannot be used.
 HOW_TO_STOP = "Say \"stop\" on its own and I'll end it."
@@ -286,7 +330,8 @@ class Platform:
 @dataclass
 class Action:
     """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "tell" | "help"
-    | "discuss" | "control" | "converse" | "stop" | "look up". "stop" stops the requester's task
+    | "discuss" | "control" | "converse" | "stop" | "forget" | "look up". "forget" drops the link
+    that waits on an invitation ("cancel" was said for it). "stop" stops the requester's task
     or starts it again with a new note (`stop_word`); its answer is fixed text from what the
     review queue did. "say" is a fixed message that must stay exact,
     reworded as an answer; "tell" is a fixed line sent as it is; "help" is the help text, sent as
@@ -315,7 +360,7 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
            attachments: Sequence[str] = (), pending: bool = False, remembered: bool = False,
            bot_name: str | None = None, earlier_link: object = None, earlier_result: bool = False,
            watching: bool = False, reply_to: str | None = None, earlier_file: bool = False,
-           looked_up: Collection[str] = (), own_task: bool = False) -> Action:
+           looked_up: Collection[str] = (), own_task: bool = False, task_here: bool = True) -> Action:
     """files: (name, size) of each file. attachments: the names of files the bot could not
     download. pending: a link is waiting on an invitation. remembered: the bot holds an earlier
     review for this requester. earlier_link: the GitHub link of an earlier paper, when the
@@ -330,6 +375,11 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     own_task: the requester has a task running or waiting. "done" when no link is waiting then
     asks about that task ("converse") and does not get "no link is waiting". Everything else is
     decided as if there were no such task; where a discussion is possible it stays one.
+    task_here: that task was asked for in the place this message is in. Only there do the soft stop
+    words, a stop with more words and a new note count (`stop_word`: "mine", "restart"); "stop" and
+    "cancel" as the whole message count everywhere.
+    A stop word for a link that waits on an invitation (pending), from a requester with no task
+    or as a reply to the access request, forgets the link ("forget") and never retries it.
 
     A message with no paper, no task word, no re-review words and no control word that is not a
     discussion gets a conversation reply ("converse"), with words or without (a bare mention).
@@ -402,14 +452,21 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     # "try again" is both a done word and one of the re-review words: a link that is waiting comes
     # before a paper found in earlier messages, also one that could not be downloaded.
     retry_first = retry and (compares or platform.waiting_link_first)
+    stopping = None if (watching and _control_word(note)) else stop_word(note)
+    # "cancel" for the link that waits: said as a reply to the access request, or with no task of
+    # one's own that it could mean. The link is forgotten; it is never fetched on a stop word.
+    if (stopping and pending and stopping[0] in ("stop", "mine") and not attachments
+            and (reply_to == ACCESS_REQUEST or (not replies_to and not own_task))):
+        return Action("forget", note)
     if attachments and not (earlier_file and retry_first):    # e.g. a channel file stored in SharePoint
         return Action("say", note, text=platform.cant_download.format(name=attachments[0]))
     if retry_first:
         return Action("retry", note)
     # Stopping comes before a task on an earlier paper, a discussion and a conversation reply, and
-    # needs nothing looked up. A new note is one only for a requester who has a task to give it to.
-    stopping = None if (watching and _control_word(note)) else stop_word(note)
-    if stopping and (stopping[0] != "restart" or own_task):
+    # needs nothing looked up. "stop" and "cancel" as the whole message always count. The soft
+    # words, a stop with more words and a new note count only for a requester whose task was asked
+    # for in this place: anywhere else they are ordinary words of a conversation or a discussion.
+    if stopping and (stopping[0] in ("stop", "all") or (own_task and task_here)):
         return Action("stop", note, word=stopping)
     earlier = bool(earlier_link or (earlier_file and files))
 
@@ -481,9 +538,10 @@ What I can do, one task on one paper per request:
 - a reference check (say "check the references"): for each cited work, whether it exists and matches.
 - a re-review (say "re-review"): a review of a new version that says what changed since my earlier review.
 - A note sent with the paper sets the focus or the scope, for example "review the introduction".
-- A task takes a few minutes, longer for a long paper; a summary about a minute. I post progress updates and then the result.
-- Stop a task: its requester, or the bot's owner, sends "stop" or "cancel" as the whole message ("cancel that", "never mind" and "forget it" work too). A waiting task is taken out of the queue; a running one is ended, no result is posted and my copy of the paper is deleted. I cannot pause a task.
-- Start a running or waiting task again with another focus: "stop, review only the introduction instead" or "actually focus on the experiments". It runs again on the same paper with the new note.
+- A task takes a few minutes, longer for a long paper; a summary about a minute.
+- Stop a task: its requester sends "stop" or "cancel" as the whole message, anywhere I can read them. "cancel that", "never mind", "forget it" and a stop with a reason ("stop the review, I uploaded the wrong file") work too, but only in the place the task was asked in. A waiting task is taken out of the queue; a running one is ended, no result is posted and my copy of the paper is deleted. I cannot pause a task.
+- Start a running or waiting task again with another focus, in the place it was asked in: "stop, review only the introduction instead" or "actually focus on the experiments". It runs again on the same paper with the new note. Other words after a stop word only stop the task.
+- The bot's owner can stop other people's tasks: "stop" as the whole message stops the tasks asked for in the place where the owner says it, and "stop all" stops every task. The requester is told.
 What I need:
 - The paper as a .pdf, .docx, .tex or .zip file (a .zip of the LaTeX source), up to 20 MB, or a GitHub repository link.
 - For a private repository the bot account has to be invited first; I say which account when I can't see it.
@@ -530,10 +588,25 @@ def help_text(platform: Platform, watching: bool = False) -> str:
     return f"{text}\n{platform.help_watching}" if watching and platform.help_watching else text
 
 
-def where_it_stands(standing: core.Standing) -> str:
+def _what(task: str, label: str, named: bool = True, theirs: bool = False) -> str:
+    """How a task is named in a fixed reply: "the review of `x.pdf`" where the paper may be named,
+    which is the place the task was asked in; elsewhere "your review" (or "a review" for a task
+    of someone else), so that a file or repository name never shows up where it was not sent."""
+    noun = core.tasks.get(task).noun
+    return f"the {noun} of `{label}`" if named else f"a {noun}" if theirs else f"your {noun}"
+
+
+def same_place(asked_in: str | None, here: str | None) -> bool:
+    """True if a message in `here` is in the place a task was asked in. A front end that names
+    no place has one audience only, so everything is the same place."""
+    return asked_in is None or here is None or asked_in == here
+
+
+def where_it_stands(standing: core.Standing, named: bool = True) -> str:
     """The fixed text that tells a requester where their task stands: what is running, the last
-    stage it reached and for how long, or how many tasks it waits behind."""
-    what = f"the {core.tasks.get(standing.task).noun} of `{standing.label}`"
+    stage it reached and for how long, or how many tasks it waits behind. named: the paper may
+    be named (`_what`)."""
+    what = _what(standing.task, standing.label, named)
     if not standing.running:
         if not standing.ahead:
             return f"{what[0].upper()}{what[1:]} is about to start."
@@ -573,6 +646,17 @@ def owner_word(platform: Platform, text: str | None, *, attached: bool = False,
         return None
     action = decide(platform, text, [], bot_name=bot_name, watching=True)
     return action.word if action.kind == "control" else None
+
+
+def owner_stop(platform: Platform, text: str | None, *, attached: bool = False,
+               bot_name: str | None = None) -> tuple[str, str] | None:
+    """The stop word in a message from an owner who is not on the allowlist, or None: only "stop"
+    or "cancel" as the whole message and "stop all" (`stop_word`: "stop", "all"), with nothing
+    attached and no link. Such an owner has no task of their own, so it is about other people's."""
+    if attached or core.find_github_link(text or ""):
+        return None
+    word = stop_word(platform.note_of(text, bot_name))
+    return word if word and word[0] in ("stop", "all") else None
 
 
 def retried(link: object, note: str | None) -> Action:
@@ -629,6 +713,7 @@ class _Preparing:
     action: Action
     label: str
     stopped: bool = False
+    place: str | None = None     # where it was asked for
 
 
 class Handler:
@@ -646,8 +731,8 @@ class Handler:
         # requester -> the task request that is being prepared (the paper is fetched, nothing is
         # queued yet), so that it can be stopped or given a new note before it starts
         self.preparing: dict[str, _Preparing] = {}
-        # requester -> ("finished" | "stopped", task, label, when): what their last task came to
-        self.recent: dict[str, tuple[str, str, str, float]] = {}
+        # requester -> ("finished" | "stopped", task, label, when, place): what their last task came to
+        self.recent: dict[str, tuple[str, str, str, float, str | None]] = {}
         # place -> the summary of the older part of its conversation; in memory only
         self.summaries = context.Summaries(lambda system, prompt: replies._ask(system, prompt), core.log)
 
@@ -659,6 +744,21 @@ class Handler:
 
     def refusal(self, uid: str) -> str:
         return self.platform.not_allowed.format(id=uid)
+
+    def task_here(self, uid: str, place: str | None) -> bool:
+        """True if uid's task (running, waiting or being fetched) was asked for in this place,
+        for `decide`; also True when they have none, which `decide` learns from own_task."""
+        standing, prep = self.queue.standing(uid), self.preparing.get(uid)
+        asked_in = standing.place if standing else prep.place if prep else None
+        return same_place(asked_in, place)
+
+    async def owner_only(self, uid: str, text: str | None, *, attached: bool = False, bot_name: str | None = None,
+                         place: str | None = None) -> str | None:
+        """What an owner who is not on the allowlist is answered when the message is a stop word
+        (`owner_stop`), after carrying it out; None for anyone else and any other message, which
+        is refused like a stranger's. Fixed text: no model call."""
+        word = owner_stop(self.platform, text, attached=attached, bot_name=bot_name) if uid in self.owners else None
+        return await self.stop(uid, word, place) if word else None
 
     async def handle(self, uid: str, text: str | None, files: Sequence, attachments: Sequence[str],
                      send: SendFn, deliver: DeliverFn, *, bot_name: str | None = None,
@@ -696,8 +796,12 @@ class Handler:
 
         control is given by a front end with watched papers. A message that `decide` then takes
         for "deadline <date>" or "stop watching" is answered with what it returns, as it is."""
+        here = place if place is not None else where
         if not self.permits(uid):
-            await send(self.refusal(uid))             # fixed text: strangers get no model call
+            # An owner off the allowlist may stop tasks, as they may say the control words.
+            stopped = await self.owner_only(uid, text, attached=bool(files or attachments), bot_name=bot_name,
+                                            place=here)
+            await send(stopped or self.refusal(uid))  # fixed text: strangers get no model call
             return
         replies.cutoff_without_setting(self.platform.first_reply_seconds)
         sizes = [(f.filename, getattr(f, "declared_size", None) or len(f.content)) for f in files]
@@ -707,10 +811,12 @@ class Handler:
                         remembered=previous is not None or uid in self.last_review, bot_name=bot_name,
                         earlier_link=earlier_link, earlier_result=discuss is not None,
                         watching=control is not None, earlier_file=earlier and earlier_link is None,
-                        own_task=self.queue.standing(uid) is not None)
+                        own_task=self.queue.standing(uid) is not None, task_here=self.task_here(uid, here))
         said = action.note
         if action.kind == "retry":
             action = retried(waiting[0], waiting[1])
+        if action.kind == "forget":
+            self.pending.pop(uid, None)
         if action.kind in ("review", "fetch"):
             # A paper sent now replaces a link that was waiting. A paper looked up from earlier
             # messages leaves it waiting, unless it is that very link.
@@ -731,7 +837,8 @@ class Handler:
                              previous=lambda: previous or self.last_review.get(uid),
                              on_state=on_state, on_progress=on_progress, discuss=discuss, control=control,
                              on_link=on_link, before_fetch=before_fetch, on_access_needed=wait_for_invitation,
-                             conversation=conversation, where=where, channel_at=channel_at, speaker=speaker)
+                             conversation=conversation, where=where, channel_at=channel_at, speaker=speaker,
+                             place=here)
 
     async def carry_out(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                         said: str | None, previous: str | Callable[[], str | None] | None = None,
@@ -741,7 +848,8 @@ class Handler:
                         before_fetch: Callable[[object, str], Awaitable[None]] | None = None,
                         on_access_needed: Callable[[], None] | None = None,
                         conversation: ConversationFn | None = None, where: str | None = None,
-                        channel_at: float | None = None, speaker: str | None = None) -> None:
+                        channel_at: float | None = None, speaker: str | None = None,
+                        place: str | None = None) -> None:
         """Carry out what a message from uid was decided to ask for. `handle` ends here; a front
         end that decides itself, because it looks things up between two asks of `decide`
         (Discord), starts here. Nothing remembered per requester is read or written, except who
@@ -794,14 +902,23 @@ class Handler:
         channel_at: when the message was posted (seconds since the epoch), given for a message
         in a channel outside any thread and for no other. The conversation is then only what was
         said there shortly before (context.recent): a channel holds many unrelated exchanges.
-        speaker: how the requester is named in the conversation's turns, when that is not uid."""
+        speaker: how the requester is named in the conversation's turns, when that is not uid.
+        place names the audience the message is in: the channel (also for a message in one of its
+        threads) or the direct message; `where` when the front end gives none. A task belongs to
+        the place it was asked in. Its paper is named only there, a soft stop word or a new note
+        counts only there, and an owner's "stop" stops the tasks of the place it is said in."""
+        place = place if place is not None else where
         if action.kind == "control":
             core.report(on_state, core.DROPPED)
             await send(await control(action.word))    # fixed text: no model call
             return
         if action.kind == "stop":
             core.report(on_state, core.DROPPED)
-            await send(await self._stop(uid, action.word))    # fixed text, from what the queue did
+            await send(await self.stop(uid, action.word, place))    # fixed text, from what the queue did
+            return
+        if action.kind == "forget":                   # whoever remembers the waiting link has dropped it
+            core.report(on_state, core.DROPPED)
+            await send(LINK_FORGOTTEN)                # fixed text: no model call
             return
         if action.kind == "discuss":
             if action.text:                           # only thanks: one fixed line, no model run
@@ -819,7 +936,7 @@ class Handler:
                 await send(help_text(self.platform, control is not None))
             else:
                 await send(await self._conversation_reply(uid, action, control is not None, conversation, where,
-                                                          channel_at=channel_at, speaker=speaker))
+                                                          channel_at=channel_at, speaker=speaker, place=place))
             return
 
         core.report(on_state, core.RECEIVED)
@@ -828,7 +945,7 @@ class Handler:
         # Read beside the fetch, so the first reply does not wait for it.
         talk = asyncio.ensure_future(self._talk(conversation if replies.model_written() else None, channel_at))
         label = action.link.label if action.kind == "fetch" else files[action.file].filename
-        prep = self.preparing.setdefault(uid, _Preparing(action, label))
+        prep = self.preparing.setdefault(uid, _Preparing(action, label, place=place))
         if action.task == core.tasks.DEFAULT:
             # The review may only be a guess: the note's words named no task ("sumarize this pls",
             # another language). The small model is then asked once which task was meant.
@@ -839,7 +956,7 @@ class Handler:
         try:
             job = await self._job(uid, action, files, send, deliver, said=said, previous=previous,
                                   on_state=on_state, on_progress=on_progress, on_link=on_link,
-                                  before_fetch=before_fetch, on_access_needed=on_access_needed)
+                                  before_fetch=before_fetch, on_access_needed=on_access_needed, place=place)
         finally:
             if self.preparing.get(uid) is prep:
                 del self.preparing[uid]
@@ -885,15 +1002,18 @@ class Handler:
 
     async def _conversation_reply(self, uid: str, action: Action, watching: bool,
                                   conversation: ConversationFn | None = None, where: str | None = None, *,
-                                  channel_at: float | None = None, speaker: str | None = None) -> str:
+                                  channel_at: float | None = None, speaker: str | None = None,
+                                  place: str | None = None) -> str:
         """The conversation reply to a message of uid that starts no task. A bare mention gets
         fixed text where it can: where uid's task stands, or the help text when nothing was said
         in the place before. Anything else is answered by the small model from the fact sheet,
         where uid's task stands in the review queue at this moment, and the newest part of the
         conversation; the fallback is one sentence: where the task stands (after `HOW_TO_STOP`
-        when the message asks about stopping it), or how to send a paper."""
+        when the message asks about stopping it), or how to send a paper. The paper of the task
+        is named only in the place it was asked in (place); elsewhere it is "your review"."""
         standing = self.queue.standing(uid)
-        stands = where_it_stands(standing) if standing else JUST_ENDED if action.own_task else None
+        named = standing is not None and same_place(standing.place, place)
+        stands = where_it_stands(standing, named) if standing else JUST_ENDED if action.own_task else None
         if not action.note and stands:
             return stands
         turns = await self._talk(conversation, channel_at)
@@ -909,53 +1029,69 @@ class Handler:
                                           standing=stands, fallback=fallback, context=said_before,
                                           speaker=speaker or uid)
 
-    async def _stop(self, uid: str, word: tuple[str, str]) -> str:
+    async def stop(self, uid: str, word: tuple[str, str], place: str | None = None) -> str:
         """Carry out what `stop_word` found in a message of uid and say what was done, as fixed
-        text from what the review queue reports. A requester stops their own task: one that is
-        being prepared never starts, a waiting one is taken out, a running one is ended. An owner
-        with no task of their own stops the running task, or with "stop all" every task; its
-        requester is told. With a new note the task is started again (or, while it waits, just
-        given the note). Nothing is said to be stopped that was not."""
+        text from what the review queue reports. place: where the message is.
+
+        A requester stops their own task: one that is being prepared never starts, a waiting one
+        is taken out, a running one is ended. With a new note the task is started again (or,
+        while it waits, just given the note). Other words after a stop word start nothing.
+
+        The bot's owner, with no task of their own, stops other people's: "stop" or "cancel" as
+        the whole message stops every task that was asked for in this place, "stop all" every
+        task there is; each requester is told. A soft word never touches someone else's task.
+
+        Nothing is said to be stopped that was not, and a paper is named only in the place its
+        task was asked in."""
         kind, new = word
         prep, mine = self.preparing.get(uid), self.queue.standing(uid)
 
-        def text(fixed: str, task: str, label: str, **more) -> str:
-            return fixed.format(noun=core.tasks.get(task).noun, label=label, **more)
+        def text(fixed: str, task: str, label: str, asked_in: str | None, theirs: bool = False, **more) -> str:
+            what = _what(task, label, same_place(asked_in, place), theirs)
+            return fixed.format(what=what, What=what[0].upper() + what[1:], **more)
+
+        def remember(what: str, task: str, label: str, asked_in: str | None) -> None:
+            self.recent[uid] = (what, task, label, time.monotonic(), asked_in)
 
         if kind == "restart":
             task = None if core.tasks.names_none(new) else core.tasks.choose(new)
             if prep is not None and not prep.stopped:
                 prep.action.note, prep.action.task = new, task or prep.action.task
-                return text(RENOTED, prep.action.task, prep.label, note=new)
+                return text(RENOTED, prep.action.task, prep.label, prep.place, note=new)
             standing = self.queue.refocus(uid, new, task)
             if standing is not None:
-                return text(RESTARTED if standing.running else RENOTED, standing.task, standing.label, note=new)
+                return text(RESTARTED if standing.running else RENOTED, standing.task, standing.label,
+                            standing.place, note=new)
         elif prep is not None and not prep.stopped:
             prep.stopped = True
-            self.recent[uid] = ("stopped", prep.action.task, prep.label, time.monotonic())
-            return text(STOPPED_FETCHING, prep.action.task, prep.label)
+            remember("stopped", prep.action.task, prep.label, prep.place)
+            return text(STOPPED_FETCHING, prep.action.task, prep.label, prep.place)
         elif mine is not None:
             for stopped in await self.queue.stop(uid):
-                self.recent[uid] = ("stopped", stopped.task, stopped.label, time.monotonic())
+                remember("stopped", stopped.task, stopped.label, stopped.place)
                 fixed = STOPPED_WAITING if not stopped.was_running else STOPPED_RUNNING if stopped.ended else STOPPING
-                return text(fixed, stopped.task, stopped.label)
-        elif uid in self.owners and self.queue.has_jobs():
-            done = await self.queue.stop(None, everything=kind == "all", by_other=True)
+                hint = HOW_TO_RESTART if kind == "mine" and _MAYBE_A_NOTE.match(new) else ""
+                return text(fixed, stopped.task, stopped.label, stopped.place) + hint
+        elif kind in ("stop", "all") and self.queue.has_jobs():
+            if uid not in self.owners:
+                return NOT_YOURS
+            done = await self.queue.stop(None, everything=kind == "all", by_other=True, place=place)
             if done:
-                return " ".join(text(STOPPED_OTHERS, s.task, s.label) for s in done)
-        elif self.queue.has_jobs():
-            return NOT_YOURS
+                return " ".join(text(STOPPED_OTHERS, s.task, s.label, s.place, theirs=True) for s in done)
+            if kind == "stop" and place is not None and self.queue.has_jobs():
+                return NOT_HERE
         # Nothing was stopped: say what is true instead.
-        what, task, label, when = self.recent.get(uid, ("", "", "", 0.0))
+        what, task, label, when, asked_in = self.recent.get(uid, ("", "", "", 0.0, None))
         if what and time.monotonic() - when <= RECENT_SECONDS:
             if what == "finished":
-                return text(ALREADY_FINISHED, task, label)
-            return NOTHING_TO_STOP + text(STOPPED_BEFORE, task, label)
+                return text(ALREADY_FINISHED, task, label, asked_in)
+            return NOTHING_TO_STOP + text(STOPPED_BEFORE, task, label, asked_in)
         return NOTHING_TO_STOP
 
     async def _job(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                    said: str | None, previous, on_state: core.StateFn | None,
-                   on_progress: core.ProgressFn | None, on_link, before_fetch, on_access_needed):
+                   on_progress: core.ProgressFn | None, on_link, before_fetch, on_access_needed,
+                   place: str | None = None):
         """Get the paper of a task and give the job to the review queue. Returns (label, jobs
         ahead, the review to compare with), or None when the requester was told why there is no
         job."""
@@ -970,7 +1106,7 @@ class Handler:
                 else:
                     path.write_bytes(paper.content)
             except Exception:                         # e.g. the message was deleted: keep no partial copy
-                core._rmtree(inbox)
+                core.discard(inbox)
                 raise
         else:
             try:
@@ -978,7 +1114,7 @@ class Handler:
                     await before_fetch(link, task)
                 path = await asyncio.to_thread(self.fetch, link, inbox, requester_is_owner=uid in self.owners)
             except core.SourceError as e:
-                core._rmtree(inbox)
+                core.discard(inbox)
                 needs_access = isinstance(e, core.AccessNeeded)
                 if needs_access and on_access_needed is not None:
                     on_access_needed()
@@ -987,7 +1123,7 @@ class Handler:
                 await send(await replies.natural(e.still if needs_access and action.retry else str(e), said))
                 return None
             except Exception:                         # anything unexpected: still keep no copy
-                core._rmtree(inbox)
+                core.discard(inbox)
                 raise
             label = link.label
         if callable(previous):
@@ -997,21 +1133,22 @@ class Handler:
 
         async def reply(result: core.ReviewResult) -> None:
             if result.subtype != "stopped":           # one an owner stopped is no result of the task
-                self.recent[uid] = ("finished", result.task, label, time.monotonic())
+                self.recent[uid] = ("finished", result.task, label, time.monotonic(), place)
             await deliver(label, result)
 
         prep = self.preparing.get(uid)
         if prep is not None and prep.action is action:
             if prep.stopped:                          # "stop" came while the paper was fetched
-                core._rmtree(inbox)
+                core.discard(inbox)
                 return None
             note, task = action.note, action.task     # a new note may have come meanwhile
         busy_with = self.queue.standing(uid)          # the requester's earlier job, which makes this one refused
         try:
             ahead = self.queue.submit(core.Job(uid, path, reply, note=note, previous_review=previous, task=task,
-                                               label=label), on_state, on_progress)
+                                               label=label, place=place), on_state, on_progress)
         except core.AlreadyQueued:
-            fixed = STILL_BUSY.format(noun=core.tasks.get(busy_with.task).noun, label=busy_with.label)
+            fixed = STILL_BUSY.format(what=_what(busy_with.task, busy_with.label,
+                                                 same_place(busy_with.place, place)))
             await send(await replies.natural(fixed, said))
             return None
         except core.QueueFull:

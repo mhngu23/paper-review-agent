@@ -247,7 +247,8 @@ def test_a_workspace_that_cannot_be_removed_at_once_still_loses_the_paper_and_is
     (workspace / "paper").mkdir(parents=True)
     (workspace / "paper" / "p.pdf").write_bytes(b"%PDF-1.4 test")
     (workspace / "scratch").mkdir()
-    real, held, waits = review._rmtree, [True], []
+    import threading
+    real, held, waits, looked = review._rmtree, [True], [], threading.Event()
 
     def rmtree(path):
         if held[0] and path == workspace:
@@ -256,12 +257,14 @@ def test_a_workspace_that_cannot_be_removed_at_once_still_loses_the_paper_and_is
 
     def wait(seconds):
         waits.append(seconds)
+        looked.wait(5)                       # not before the test has seen the folder still there
         held[0] = False                      # the command has ended by now
 
     monkeypatch.setattr(review, "_rmtree", rmtree)
     retry = review.remove_workspace(workspace, wait=wait)
     assert not list(workspace.rglob("*.pdf")), "the paper's copy is gone at once"
     assert workspace.exists()
+    looked.set()
     retry.join(5)
     assert not workspace.exists() and waits == [review.REMOVE_RETRY_SECONDS]
     assert "p.pdf" not in capsys.readouterr().out

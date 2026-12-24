@@ -128,14 +128,40 @@ def _safe_extract(zip_path: Path, dest: Path) -> None:
 _INPUT_RE = re.compile(r"^[^%\n]*\\(?:input|include|subfile)\{([^}]+)\}", re.MULTILINE)
 
 
-def sweep_work_root() -> int:
-    """Delete paper copies left by earlier runs. Call at startup, before any review runs."""
+# The work folder is shared by every bot started from this checkout (Discord and Slack may run side
+# by side), so a bot that starts must not delete what another one is working on. Only a folder in
+# which nothing was written for this long is taken for a leftover of a crash or a forced stop: far
+# longer than a task writes nothing, since a run is capped by REVIEW_MAX_TURNS and its commands end
+# within two minutes.
+SWEEP_AGE_SECONDS = 2 * 3600
+
+
+def _last_written(path: Path) -> float:
+    """When path, or anything directly inside it, was last written (seconds since the epoch)."""
+    newest = path.stat().st_mtime
+    if path.is_dir():
+        for child in path.iterdir():
+            newest = max(newest, child.stat().st_mtime)
+    return newest
+
+
+def sweep_work_root(now: float | None = None) -> int:
+    """Delete paper copies left by earlier runs: every folder and file under WORK_ROOT in which
+    nothing was written for SWEEP_AGE_SECONDS. Younger ones may belong to a task that another bot
+    is running, and are left for a later start. Call at startup. Never raises: a copy that cannot
+    be deleted is logged and left for the next start. Returns how many were deleted."""
     if not WORK_ROOT.exists():
         return 0
+    now = time.time() if now is None else now
     n = 0
     for d in WORK_ROOT.iterdir():
-        _rmtree(d) if d.is_dir() else d.unlink()
-        n += 1
+        try:
+            if now - _last_written(d) < SWEEP_AGE_SECONDS:
+                continue
+            _rmtree(d) if d.is_dir() else d.unlink()
+            n += 1
+        except OSError as e:
+            print(f"could not delete the leftover {d.name}: {e!r}", file=sys.stderr)
     return n
 
 
