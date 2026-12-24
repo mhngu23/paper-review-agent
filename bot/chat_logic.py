@@ -84,6 +84,7 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable, Collection, Hashable, Sequence
 
@@ -1020,3 +1021,58 @@ class Handler:
         if on_link is not None:
             on_link(None if action.kind == "review" else link, commit)
         return label, ahead, previous
+
+
+def result_line(label: str, result: core.ReviewResult, when: datetime) -> str:
+    """What is kept of a result in the conversation's turns: that it was posted, for which paper
+    and on which day. Never its text."""
+    return f"[{core.tasks.status(result.task, not result.is_error)} for `{label}`, posted {when:%Y-%m-%d}]"
+
+
+class RememberingHandler(Handler):
+    """Handler for a front end that cannot read earlier messages (Teams, Zalo): it keeps the turns
+    of each conversation itself (context.Memory), in memory only, and handles a message once."""
+
+    def __init__(self, platform: Platform, queue: core.ReviewQueue, *, fetch=core.fetch_github,
+                 clock: Callable[[], datetime] | None = None) -> None:
+        super().__init__(platform, queue, fetch=fetch)
+        self.memory = context.Memory()
+        self.edits = Edits()                          # which messages were handled, for one that is edited
+        self.clock = clock or (lambda: datetime.now().astimezone())
+
+    @staticmethod
+    def message_key(conversation_id: str | None, message_id: str) -> Hashable:
+        """What names a message, for handling it once."""
+        return conversation_id, message_id
+
+    async def handle(self, uid: str, text: str | None, files: Sequence, attachments: Sequence[str],
+                     send: SendFn, deliver: DeliverFn, *, conversation_id: str | None = None,
+                     speaker: str | None = None, message_id: str | None = None, **given) -> None:
+        """Handler.handle for one message. conversation_id names the conversation it is in and
+        speaker the requester as the conversation shows them. With a conversation named, the
+        message of an allowlisted requester and everything the bot says in answer are kept as its
+        turns, and the reply is given the turns before the message. A message named by
+        message_id is handled once."""
+        if message_id and not self.edits.claim(self.message_key(conversation_id, message_id)):
+            return
+        if conversation_id is None or not self.permits(uid):
+            await super().handle(uid, text, files, attachments, send, deliver, **given)
+            return
+        before = self.memory.turns(conversation_id)
+        said = [self.platform.note_of(text, given.get("bot_name")) or ""]
+        said += [f"[attached: {name}]" for name in [f.filename for f in files] + list(attachments)]
+        self.memory.add(conversation_id, speaker or uid, "\n".join(part for part in said if part))
+
+        async def say(reply: str):
+            self.memory.add(conversation_id, context.BOT, reply)
+            return await send(reply)
+
+        async def post(label: str, result: core.ReviewResult) -> None:
+            self.memory.add(conversation_id, context.BOT, result_line(label, result, self.clock()), result=True)
+            await deliver(label, result)
+
+        async def conversation() -> list[context.Turn]:
+            return before
+
+        await super().handle(uid, text, files, attachments, say, post, conversation=conversation,
+                             where=conversation_id, **given)

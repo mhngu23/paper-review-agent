@@ -19,7 +19,6 @@ from datetime import datetime
 from typing import Callable, Sequence
 
 import chat_logic
-import context
 import core
 from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 
@@ -67,12 +66,6 @@ def result_message(mention: str, label: str, result: core.ReviewResult) -> str:
     return f"{mention} {core.tasks.status(result.task, not result.is_error)} for `{label}`.\n\n{result.text}"
 
 
-def result_line(label: str, result: core.ReviewResult, when: datetime) -> str:
-    """What is kept of a result in the conversation's turns: that it was posted, for which paper
-    and on which day. Never its text."""
-    return f"[{core.tasks.status(result.task, not result.is_error)} for `{label}`, posted {when:%Y-%m-%d}]"
-
-
 def is_edit(channel_data: object) -> bool:
     """True if the channel data of a message update says that the message was edited (Teams
     reports a deletion that was undone as an update too)."""
@@ -104,16 +97,15 @@ def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Actio
     return chat_logic.decide(PLATFORM, text, files, **known)
 
 
-class Handler(chat_logic.Handler):
-    """chat_logic.Handler with the Teams settings and wording, and the turns of each Teams
-    conversation kept in memory."""
+class Handler(chat_logic.RememberingHandler):
+    """chat_logic.RememberingHandler with the Teams settings and wording: the turns of each Teams
+    conversation are kept in memory."""
+
+    message_key = staticmethod(_message_key)
 
     def __init__(self, queue: core.ReviewQueue, *, fetch=core.fetch_github,
                  clock: Callable[[], datetime] | None = None) -> None:
-        super().__init__(PLATFORM, queue, fetch=fetch)
-        self.memory = context.Memory()
-        self.edits = chat_logic.Edits()               # which messages were handled, for one that is edited
-        self.clock = clock or (lambda: datetime.now().astimezone())
+        super().__init__(PLATFORM, queue, fetch=fetch, clock=clock)
 
     async def takes_edit(self, message_id: str | None, conversation_id: str | None, *, addressed: bool,
                          personal: bool) -> bool:
@@ -127,35 +119,3 @@ class Handler(chat_logic.Handler):
         return await self.edits.newly_addressed(
             _message_key(conversation_id, message_id or ""), addressed=addressed, before=True if personal else None,
             posted=posted_at(message_id), now=self.clock().timestamp(), answered=answered)
-
-    async def handle(self, uid: str, text: str | None, files: Sequence, attachments: Sequence[str], send, deliver, *,
-                     conversation_id: str | None = None, speaker: str | None = None,
-                     message_id: str | None = None, **given) -> None:
-        """chat_logic.Handler.handle for one Teams message. conversation_id names the Teams
-        conversation it is in and speaker the requester as the conversation shows them. With a
-        conversation named, the message of an allowlisted requester and everything the bot says
-        in answer are kept as its turns, and the reply is given the turns before the message.
-        A message named by message_id is handled once."""
-        if message_id and not self.edits.claim(_message_key(conversation_id, message_id)):
-            return
-        if conversation_id is None or not self.permits(uid):
-            await super().handle(uid, text, files, attachments, send, deliver, **given)
-            return
-        before = self.memory.turns(conversation_id)
-        said = [note_of(text, given.get("bot_name")) or ""]
-        said += [f"[attached: {name}]" for name in [f.filename for f in files] + list(attachments)]
-        self.memory.add(conversation_id, speaker or uid, "\n".join(part for part in said if part))
-
-        async def say(reply: str):
-            self.memory.add(conversation_id, context.BOT, reply)
-            return await send(reply)
-
-        async def post(label: str, result: core.ReviewResult) -> None:
-            self.memory.add(conversation_id, context.BOT, result_line(label, result, self.clock()), result=True)
-            await deliver(label, result)
-
-        async def conversation() -> list[context.Turn]:
-            return before
-
-        await super().handle(uid, text, files, attachments, say, post, conversation=conversation,
-                             where=conversation_id, **given)
