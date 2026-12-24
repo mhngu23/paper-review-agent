@@ -16,6 +16,10 @@ Two things are remembered per requester, in memory only and lost on restart:
   "re-review" is compared against. Only a review is remembered, never a summary or a check.
   The paper itself is never kept.
 
+A message in a conversation that holds an earlier result of the bot, with no paper and no task
+word, is a discussion (GLOSSARY.md): `decide` says so when the front end reports the earlier
+result, and the front end writes the discussion reply. Teams never reports one.
+
 The requester's note also selects the task (core.tasks.choose): a review unless it asks for a
 summary, a writing check or a reference check.
 
@@ -63,7 +67,8 @@ class Platform:
 
 @dataclass
 class Action:
-    """What to do with one message. kind: "review" | "fetch" | "retry" | "say"."""
+    """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "discuss".
+    "discuss" asks for a discussion reply; `Handler` does not carry it out, the front end does."""
     kind: str
     note: str | None = None
     file: int | None = None      # review: index of the paper in the files given
@@ -76,11 +81,13 @@ class Action:
 
 def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]], *,
            attachments: Sequence[str] = (), pending: bool = False, remembered: bool = False,
-           bot_name: str | None = None, earlier_link: object = None) -> Action:
+           bot_name: str | None = None, earlier_link: object = None, earlier_result: bool = False) -> Action:
     """files: (name, size) of each file. attachments: the names of files the bot could not
     download. pending: a link is waiting on an invitation. remembered: the bot holds an earlier
     review for this requester. earlier_link: the GitHub link of an earlier paper, when the
-    front end found one, used for a "re-review" or another task that has no paper of its own."""
+    front end found one, used for a "re-review" or another task that has no paper of its own.
+    earlier_result: the conversation holds an earlier result of the bot. A message there that is
+    no task, no "done" for a waiting link and gets no other fixed reply is a discussion."""
     note = platform.note_of(text, bot_name)
     wants_rereview = bool(note and REREVIEW_WORDS.search(note))
     task = core.tasks.choose(core.without_github_link(note))    # a link's own words select nothing
@@ -102,10 +109,16 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         return Action("say", note, text=platform.cant_download.format(name=attachments[0]))
     if (wants_rereview or task != core.tasks.DEFAULT) and earlier_link:
         return Action("fetch", note, link=earlier_link, **compare)
+    discuss = earlier_result and not wants_rereview and task == core.tasks.DEFAULT
     if note and DONE_WORDS.search(note):      # "done", "invited", ...: the invitation should be done
-        return Action("retry", note) if pending else Action("say", note, text=NOTHING_WAITING)
+        if pending:
+            return Action("retry", note)
+        if not discuss:
+            return Action("say", note, text=NOTHING_WAITING)
     if wants_rereview:
         return Action("say", note, text=platform.rereview_needs_paper)
+    if discuss:
+        return Action("discuss", note)
     return Action("say", note, text=platform.help)
 
 
