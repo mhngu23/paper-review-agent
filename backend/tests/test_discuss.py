@@ -160,9 +160,28 @@ def test_a_paper_that_cannot_be_opened_is_answered_from_the_conversation(agent, 
     assert not reply.is_error and "from the conversation only" in agent.calls[0][0]
 
 
-def test_a_reply_that_hits_a_cap_says_so(agent, folder):
+def test_a_reply_that_hits_a_cap_says_so_in_plain_words(agent, folder):
     agent.run = [result(subtype="error_max_turns", is_error=True, result=None)]
     reply = asyncio.run(discuss.run_discussion(CONVERSATION, folder))
     assert reply.is_error and reply.subtype == "error_max_turns"
-    assert "DISCUSSION_MAX_TURNS" in reply.text and "12" in reply.text
+    assert "did not finish" in reply.text and "limit" in reply.text
+    assert ".env" not in reply.text and "DISCUSSION_MAX" not in reply.text and "error_" not in reply.text
+    assert "DISCUSSION_MAX_TURNS" in reply.detail
     assert not Path(agent.calls[0][1].cwd).exists()
+
+
+def test_a_reply_the_model_did_not_answer_for_says_so_and_keeps_the_cause_for_the_log(agent, folder):
+    limit = "You've hit your limit \u00b7 resets 3am"
+    agent.run = [AssistantMessage(content=[TextBlock(limit)], model="m", error="rate_limit"),
+                 result(is_error=True, result=limit, api_error_status=429)]
+    reply = asyncio.run(discuss.run_discussion(CONVERSATION, folder))
+    assert reply.is_error and "model" in reply.text and "Try again" in reply.text
+    assert "success" not in reply.text and "hit your limit" not in reply.text and ".env" not in reply.text
+    assert "rate_limit" in reply.detail and "hit your limit" in reply.detail and "429" in reply.detail
+
+
+def test_a_reply_that_failed_for_another_reason_never_logs_what_the_agent_said(agent, folder):
+    agent.run = [AssistantMessage(content=[TextBlock("Section 4 says GateMix wins.")], model="m"),
+                 result(subtype="error_during_execution", is_error=True, result="Section 4 says GateMix wins.")]
+    reply = asyncio.run(discuss.run_discussion(CONVERSATION, folder))
+    assert reply.is_error and "went wrong" in reply.text and "GateMix" not in reply.detail

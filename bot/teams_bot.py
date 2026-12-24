@@ -73,11 +73,8 @@ async def on_message(context: TurnContext, state: TurnState) -> None:
 
     async def deliver(label: str, result: core.ReviewResult) -> None:
         async def send(ctx: TurnContext) -> None:
-            status = core.tasks.status(result.task, not result.is_error)
-            if result.is_error:
-                status += f" ({result.subtype})"
             mention = f"<at>{requester.name}</at>"
-            msg = MessageFactory.text(f"{mention} {status} for `{label}`.\n\n{result.text}")
+            msg = MessageFactory.text(teams_logic.result_message(mention, label, result))
             msg.entities = [{"type": "mention", "text": mention,
                              "mentioned": {"id": requester.id, "name": requester.name}}]
             await ctx.send_activity(msg)

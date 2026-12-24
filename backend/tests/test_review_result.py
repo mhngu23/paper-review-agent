@@ -42,6 +42,8 @@ def run(monkeypatch, tmp_path):
     def go(messages, **given):
         async def fake_query(*, prompt, options):
             for message in messages:
+                if callable(message):          # something the SDK raises at that point of the run
+                    await message()
                 yield message
 
         monkeypatch.setattr(review, "query", fake_query)
@@ -93,7 +95,7 @@ def test_a_re_review_that_starts_with_what_changed_is_kept_too(run):
 
 def test_a_run_stopped_at_a_cap_shows_the_result_it_had_written_not_the_note(run):
     result = run([said(REVIEW), said(NOTE), ended(None, subtype="error_max_turns", is_error=True)])
-    assert result.is_error and result.text.endswith(REVIEW) and "stopped before it was finished" in result.text
+    assert result.is_error and result.text.endswith(REVIEW) and "did not finish" in result.text
 
 
 def test_the_text_of_a_tool_call_message_is_only_talk(run):
@@ -101,3 +103,99 @@ def test_the_text_of_a_tool_call_message_is_only_talk(run):
     talk = AssistantMessage(content=[TextBlock("Now the references."),
                                      ToolUseBlock("t1", "Read", {"file_path": "paper/p.pdf"})], model="m")
     assert run([talk, said(REVIEW), ended(REVIEW)]).text == REVIEW
+
+
+# ---------- a task that failed: plain words for the requester, the cause for the owner ----------
+
+from claude_agent_sdk import ProcessError, RateLimitEvent, RateLimitInfo, ResultError  # noqa: E402
+
+LIMIT = "You've hit your limit \u00b7 resets 3am"
+OWNER_ONLY = ("success", ".env", "REVIEW_MAX", "error_", "429", "API Error", "rate_limit", "subtype")
+
+
+def model_said(text, error):
+    return AssistantMessage(content=[TextBlock(text)], model="m", error=error)
+
+
+def for_the_requester(result):
+    """The text is something a person can use: nothing in it is meant for the owner."""
+    assert result.is_error and "did not finish" in result.text
+    assert not [word for word in OWNER_ONLY if word in result.text]
+    return result.text
+
+
+def test_a_model_that_stopped_answering_is_said_in_plain_words_and_the_cause_is_kept_for_the_log(run):
+    """What a usage limit looks like in the stream: the last message carries an error and the
+    limit's text, and the run ends "success" with is_error and the HTTP status."""
+    result = run([said("Reading."), model_said(LIMIT, "rate_limit"),
+                  ended(LIMIT, is_error=True, api_error_status=429)])
+    text = for_the_requester(result)
+    assert "model" in text and "Try again" in text and "owner" in text and "hit your limit" not in text
+    assert "not written anything" in text
+    for cause in ("rate_limit", "429", "hit your limit", "subtype success"):
+        assert cause in result.detail
+
+
+@pytest.mark.parametrize("error", ["authentication_failed", "billing_error", "server_error", "unknown"])
+def test_a_failed_model_call_of_any_kind_is_the_model_not_answering(run, error):
+    result = run([model_said("API Error: 401 Invalid bearer token", error),
+                  ended("API Error: 401 Invalid bearer token", is_error=True)])
+    assert "model" in for_the_requester(result) and error in result.detail and "401" in result.detail
+
+
+def test_a_rejected_rate_limit_is_in_the_log_with_when_it_resets(run):
+    event = RateLimitEvent(RateLimitInfo(status="rejected", resets_at=1798164000, rate_limit_type="five_hour"),
+                           uuid="u", session_id="s")
+    result = run([event, ended("", is_error=True)])
+    assert "model" in for_the_requester(result)
+    assert "five_hour" in result.detail and "rejected" in result.detail and "2026-12-2" in result.detail
+
+
+def test_a_run_that_ended_as_an_api_error_raised_by_the_sdk_is_the_model_too(run):
+    async def raises():
+        raise ResultError("Claude Code returned an error result", {
+            "subtype": "success", "result": "API Error: 529 Overloaded", "api_error_status": 529,
+            "terminal_reason": "api_error"}, exit_code=1)
+    result = run([said("Reading."), raises])
+    assert "model" in for_the_requester(result) and "529" in result.detail and "Overloaded" in result.detail
+
+
+@pytest.mark.parametrize("subtype, setting", [("error_max_turns", "REVIEW_MAX_TURNS"),
+                                              ("error_max_budget_usd", "REVIEW_MAX_BUDGET_USD")])
+def test_a_cap_is_named_as_a_limit_and_the_setting_goes_to_the_log(run, subtype, setting):
+    result = run([said("Reading."), ended(None, subtype=subtype, is_error=True)])
+    text = for_the_requester(result)
+    assert "limit" in text and "model" not in text and "owner" in text
+    assert setting in result.detail and subtype in result.detail
+
+
+def test_anything_else_is_something_wrong_on_the_bots_side(run):
+    result = run([said("Reading the introduction, which says GateMix wins."),
+                  ended("Reading the introduction, which says GateMix wins.",
+                        subtype="error_during_execution", is_error=True)])
+    text = for_the_requester(result)
+    assert "went wrong" in text and "Try again" in text
+    assert "error_during_execution" in result.detail
+    assert "GateMix" not in result.detail          # what the agent said may quote the paper: never logged
+
+
+def test_a_crash_of_the_agent_process_is_reported_the_same_way(run):
+    async def raises():
+        raise ProcessError("Command failed", exit_code=1, stderr="boom")
+    result = run([said("Reading."), raises])
+    assert "went wrong" in for_the_requester(result) and "ProcessError" in result.detail
+
+
+def test_a_run_with_no_result_at_all_is_reported_the_same_way(run):
+    result = run([said("Reading.")])
+    assert "went wrong" in for_the_requester(result) and "no result" in result.detail
+
+
+def test_a_failed_run_says_that_what_it_had_written_follows(run):
+    result = run([said(REVIEW), model_said(LIMIT, "rate_limit"), ended(LIMIT, is_error=True)])
+    text = for_the_requester(result)
+    assert "What it had written" in text and text.endswith(REVIEW) and "not written anything" not in text
+
+
+def test_a_run_that_ended_well_has_nothing_for_the_log(run):
+    assert run([said(REVIEW), ended(REVIEW)]).detail == ""

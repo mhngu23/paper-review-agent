@@ -160,7 +160,8 @@ by a fake).
 | What you see | Cause | What to do |
 |---|---|---|
 | `paper must be an existing .docx, .pdf, .tex, .zip file or a GitHub URL` | The path does not exist or has another extension. | Check the path. Zip a LaTeX folder. |
-| "The review stopped before it was finished because it reached the per-review usage cap" or "turn cap", exit code 1 | The review stopped at a cap. Text written so far follows the message. | Raise `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS` in `.env` and run again. |
+| "The review did not finish: it reached the limit set for one review.", exit code 1 | The review stopped at a cap. Text written so far follows the message; the line "why it failed" on stderr names the cap. | Raise `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS` in `.env` and run again. |
+| "The review did not finish because the model I work with stopped answering.", exit code 1 | A model call failed: a rate limit, the account's usage limit, an expired sign-in or an outage. "why it failed" on stderr has the API's error text. | Check the Claude login (or `ANTHROPIC_API_KEY`) and the account's usage, then run again. |
 | "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | Renew `GITHUB_TOKEN` or run `gh auth login`. |
 | "I can't see `owner/repo`." | The account can't see the repository, or the link has a typo. | Check the link, or invite the account named in the message, then run again. |
 | "Private repos aren't set up on this bot" | No `GITHUB_TOKEN` and no `gh` login. | Run `gh auth login`, or set `GITHUB_TOKEN` in `.env`. |

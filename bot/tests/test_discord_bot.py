@@ -2100,3 +2100,24 @@ def test_the_stage_a_running_task_has_reached_is_part_of_where_it_stands(env):
         await world.handler.queue._queue.join()
         worker.cancel()
     play(scene)
+
+
+# ---------- a failed task whose partial result is long ----------
+
+SAID_ON_FAILURE = ("The review did not finish because the model I work with stopped answering. "
+                   "What it had written before it stopped follows.")
+
+
+async def _fails_with_a_long_partial(paper, **given):
+    return core.ReviewResult(f"{SAID_ON_FAILURE}\n\nWhat it had written so far:\n\n# Review: P\n" + "x" * 3000,
+                             0.1, 3, True, "success", detail="subtype success; model error rate_limit")
+
+
+def test_a_failed_task_with_a_long_partial_result_says_in_chat_what_happened(env):
+    """The partial result goes in a file; what the requester needs to know is in the message."""
+    async def scene(world, ch):
+        world.handler.queue.review_fn = _fails_with_a_long_partial
+        msg = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert msg.result.content == f"{ALICE.mention} Review incomplete for `p.pdf`.\n{SAID_ON_FAILURE}"
+        assert msg.result.attachments[0].filename == "review-p.md" and "rate_limit" not in msg.result.content
+    play(scene)

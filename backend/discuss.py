@@ -22,11 +22,12 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, HookMatcher, ResultError,
+from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKError, HookMatcher, ResultError,
                               ResultMessage, TextBlock, query)
 from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import failures  # noqa: E402
 import policy  # noqa: E402
 import sources  # noqa: E402
 import tasks  # noqa: E402
@@ -43,6 +44,8 @@ class DiscussionReply:
     turns: int
     is_error: bool
     subtype: str
+    # A failed reply: why, for the owner's log (backend/failures.py). Never shown to a requester.
+    detail: str = ""
 
 
 SYSTEM = """\
@@ -133,9 +136,13 @@ async def run_discussion(conversation: str, paper: Path | None = None) -> Discus
         )
         result: ResultMessage | None = None
         last_text = ""
+        watch = failures.Watch()
         try:
             async for msg in query(prompt=request(conversation, where), options=options):
+                watch.see(msg)
                 if isinstance(msg, AssistantMessage):
+                    if msg.error:               # the API's error text, not a reply
+                        continue
                     for block in msg.content:
                         if isinstance(block, TextBlock):
                             last_text = block.text
@@ -143,21 +150,31 @@ async def run_discussion(conversation: str, paper: Path | None = None) -> Discus
                     result = msg
         except ResultError as e:  # hard cap or API error raised instead of reported
             if result is None:
-                return _stopped_early(e.subtype or "error", budget, max_turns, None, 0)
+                return _stopped_early(watch.failure(e.subtype or "error", caps=CAPS, result=e.result,
+                                                    errors=e.errors, api_error_status=e.api_error_status,
+                                                    terminal_reason=e.terminal_reason))
+        except ClaudeSDKError as e:     # the agent's process could not be started or died
+            if result is None:
+                return _stopped_early(watch.failure("exception", caps=CAPS, raised=e))
 
         if result is None:
-            return DiscussionReply("No reply from the agent.", None, 0, True, "no_result")
+            return _stopped_early(watch.failure("no_result", caps=CAPS,
+                                                errors=["the run ended with no result message"]))
         if result.is_error:
-            return _stopped_early(result.subtype, budget, max_turns, result.total_cost_usd, result.num_turns)
+            return _stopped_early(watch.failure(result.subtype, caps=CAPS, result=result.result,
+                                                errors=result.errors, api_error_status=result.api_error_status,
+                                                terminal_reason=result.terminal_reason),
+                                  result.total_cost_usd, result.num_turns)
         return DiscussionReply(result.result or last_text, result.total_cost_usd, result.num_turns, False,
                                result.subtype)
     finally:
         _rmtree(workspace)
 
 
-def _stopped_early(subtype: str, budget: float, max_turns: int, cost: float | None, turns: int) -> DiscussionReply:
-    reason = {"error_max_budget_usd": f"it reached the usage cap of a discussion reply (${budget:g} API-equivalent)",
-              "error_max_turns": f"it reached the turn cap of a discussion reply ({max_turns} turns)"
-              }.get(subtype, f"of an error ({subtype})")
-    return DiscussionReply(f"I couldn't finish this reply because {reason}. The bot's owner can raise "
-                           "DISCUSSION_MAX_BUDGET_USD / DISCUSSION_MAX_TURNS in .env.", cost, turns, True, subtype)
+CAPS = "DISCUSSION_MAX_BUDGET_USD / DISCUSSION_MAX_TURNS"      # the settings that cap one reply
+
+
+def _stopped_early(failure: failures.Failure, cost: float | None = None, turns: int = 0) -> DiscussionReply:
+    """A reply that failed: what the requester is told, and why for the owner's log only."""
+    return DiscussionReply(failures.told(failure.kind, "reply"), cost, turns, True, failure.subtype,
+                           failure.detail)

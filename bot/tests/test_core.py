@@ -105,8 +105,55 @@ def test_a_task_that_crashes_is_reported_under_its_own_name():
         await q._queue.join()
         worker.cancel()
         assert results[0].is_error and results[0].task == "references"
-        assert results[0].text.startswith("The reference check failed")
+        assert results[0].text.startswith("The reference check did not finish")
     asyncio.run(go())
+
+
+def _failed_job(review_fn):
+    """The result a requester gets from a job that failed."""
+    async def go():
+        results = []
+
+        async def reply(r):
+            results.append(r)
+
+        q = core.ReviewQueue(review_fn=review_fn)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u", _paper(), reply, label="tiny.zip"))
+        await q._queue.join()
+        worker.cancel()
+        return results[0]
+    return asyncio.run(go())
+
+
+def test_a_crash_is_told_in_plain_words_and_its_cause_goes_to_the_log(capsys):
+    async def boom(p, **kw):
+        raise RuntimeError("the socket closed")
+
+    result = _failed_job(boom)
+    assert result.is_error and "something went wrong on my side" in result.text and "Try again" in result.text
+    assert "RuntimeError" not in result.text and "socket" not in result.text
+    logged = capsys.readouterr().out
+    assert "review of tiny.zip failed" in logged and "RuntimeError: the socket closed" in logged
+
+
+def test_why_a_task_failed_is_logged_and_never_posted(capsys):
+    async def limited(p, **kw):
+        return core.ReviewResult("The review did not finish because the model I work with stopped answering.",
+                                 None, 1, True, "success", detail="subtype success; model error rate_limit: "
+                                 "You've hit your limit \u00b7 resets 3am")
+
+    result = _failed_job(limited)
+    assert "hit your limit" not in result.text
+    logged = capsys.readouterr().out
+    assert "review of tiny.zip failed" in logged and "model error rate_limit" in logged
+
+
+def test_a_task_that_ended_well_logs_nothing_about_a_failure(capsys):
+    async def fine(p, **kw):
+        return core.ReviewResult("# Review: P", 0.1, 3, False, "success")
+
+    assert not _failed_job(fine).is_error and "failed" not in capsys.readouterr().out
 
 
 class Held:

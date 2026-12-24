@@ -228,12 +228,15 @@ def test_a_paper_that_cannot_be_fetched_leaves_the_reply_to_the_conversation_alo
     assert seen[1] is None and not seen[0].exists()
 
 
-def test_a_reply_that_stopped_at_a_cap_is_posted_as_the_backend_worded_it():
+def test_a_reply_that_failed_is_posted_as_the_backend_worded_it_and_the_cause_is_logged(capsys):
     async def fake_discuss(conversation, paper=None):
-        return discussion.DiscussionReply("I couldn't finish this reply because it reached the turn cap.", 0.5, 12,
-                                          True, "error_max_turns")
+        return discussion.DiscussionReply("The reply did not finish: it reached the limit set for one reply.", 0.5,
+                                          12, True, "error_max_turns",
+                                          detail="subtype error_max_turns; raise DISCUSSION_MAX_TURNS")
 
-    assert answer(fake_discuss).startswith("I couldn't finish this reply")
+    assert answer(fake_discuss).startswith("The reply did not finish")
+    logged = capsys.readouterr().out
+    assert "discussion reply failed" in logged and "DISCUSSION_MAX_TURNS" in logged
 
 
 def piped_stdout(monkeypatch, encoding="cp1252"):

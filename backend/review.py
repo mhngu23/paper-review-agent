@@ -27,11 +27,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, HookMatcher, ResultError,
+from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKError, HookMatcher, ResultError,
                               ResultMessage, StreamEvent, TextBlock, ToolUseBlock, query)
 from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import failures  # noqa: E402
 import policy  # noqa: E402
 import sources  # noqa: E402
 import skillset  # noqa: E402
@@ -54,6 +55,8 @@ class ReviewResult:
     is_error: bool
     subtype: str
     task: str = tasks.DEFAULT    # which task this is the result of
+    # A failed run: why, for the owner's log (backend/failures.py). Never shown to a requester.
+    detail: str = ""
 
 
 def _rmtree(path: Path) -> None:
@@ -169,7 +172,6 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
     of its issues were addressed. Only a review uses it.
     on_stage: called with each stage the run reaches (stages.Stage), once per stage, from the
     event loop and never awaited. Whatever it does, it cannot stop the run."""
-    noun = tasks.get(task).noun
     if task != "review":
         previous_review = None
     load_dotenv(REPO / ".env")
@@ -227,9 +229,16 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
         result: ResultMessage | None = None
         last_text = ""
         written = ""        # the latest message of the run that holds the task's result
+        watch = failures.Watch()
+
+        def stopped(failure: failures.Failure, cost: float | None = None, turns: int = 0) -> ReviewResult:
+            return _stopped_early(task, failure, written or last_text, cost, turns)
         try:
             async for msg in query(prompt=prompt, options=options):
+                watch.see(msg)
                 if isinstance(msg, AssistantMessage):
+                    if msg.error:               # the API's error text, not something the agent wrote
+                        continue
                     if msg.parent_tool_use_id is None and tasks.is_result(task, _whole_text(msg)):
                         written = _whole_text(msg)
                     for block in msg.content:
@@ -250,13 +259,20 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
                     result = msg
         except ResultError as e:  # hard cap or API error raised instead of reported
             if result is None:
-                return _stopped_early(noun, e.subtype or "error", written or last_text, budget, max_turns, None, 0, task)
+                return stopped(watch.failure(e.subtype or "error", caps=CAPS, result=e.result, errors=e.errors,
+                                             api_error_status=e.api_error_status,
+                                             terminal_reason=e.terminal_reason))
+        except ClaudeSDKError as e:     # the agent's process could not be started or died
+            if result is None:
+                return stopped(watch.failure("exception", caps=CAPS, raised=e))
 
         if result is None:
-            return ReviewResult("No result from the agent.", None, 0, True, "no_result", task)
+            return stopped(watch.failure("no_result", caps=CAPS, errors=["the run ended with no result message"]))
         if result.is_error:
-            return _stopped_early(noun, result.subtype, written or last_text, budget, max_turns,
-                                  result.total_cost_usd, result.num_turns, task)
+            return stopped(watch.failure(result.subtype, caps=CAPS, result=result.result, errors=result.errors,
+                                         api_error_status=result.api_error_status,
+                                         terminal_reason=result.terminal_reason),
+                           result.total_cost_usd, result.num_turns)
         return ReviewResult(_result_text(task, written, result.result or last_text), result.total_cost_usd, result.num_turns, False,
                             result.subtype, task)
     finally:
@@ -286,17 +302,18 @@ def _result_text(task: str, written: str, last: str) -> str:
     return written
 
 
-def _stopped_early(noun: str, subtype: str, last_text: str, budget: float, max_turns: int,
-                   cost: float | None, turns: int, task: str = tasks.DEFAULT) -> ReviewResult:
-    """A clear message for a run that hit a cap, plus any text it had written. noun names the task."""
-    reason = {"error_max_budget_usd": f"it reached the per-review usage cap (${budget:g} API-equivalent)",
-              "error_max_turns": f"it reached the per-review turn cap ({max_turns} turns)"
-              }.get(subtype, f"of an error ({subtype})")
-    text = (f"The {noun} stopped before it was finished because {reason}. "
-            "The bot's owner can raise REVIEW_MAX_BUDGET_USD / REVIEW_MAX_TURNS in .env for full runs.")
-    if last_text.lstrip().startswith("#") or tasks.is_result(task, last_text):
+CAPS = "REVIEW_MAX_BUDGET_USD / REVIEW_MAX_TURNS"      # the settings that cap one run of a task
+
+
+def _stopped_early(task: str, failure: failures.Failure, last_text: str, cost: float | None = None,
+                   turns: int = 0) -> ReviewResult:
+    """The result of a run that failed: what the requester is told (backend/failures.py), then
+    any result it had written. Why it failed goes in `detail`, for the owner's log only."""
+    partial = last_text.lstrip().startswith("#") or tasks.is_result(task, last_text)
+    text = failures.told(failure.kind, tasks.get(task).noun, partial)
+    if partial:
         text += "\n\nWhat it had written so far:\n\n" + last_text
-    return ReviewResult(text, cost, turns, True, subtype, task)
+    return ReviewResult(text, cost, turns, True, failure.subtype, task, failure.detail)
 
 
 def main() -> int:
@@ -338,6 +355,8 @@ def main() -> int:
     # subscription nothing is billed; it only shows how much usage the review took.
     usage = f"~${res.cost_usd:.2f} API-equivalent" if res.cost_usd is not None else "unknown"
     billed = "billed to API key" if os.environ.get("ANTHROPIC_API_KEY") else "not billed on subscription"
+    if res.detail:
+        print(f"\nwhy it failed: {res.detail}", file=sys.stderr)
     print(f"\n[{res.subtype}] turns={res.turns} usage={usage} ({billed})", file=sys.stderr)
     return 1 if res.is_error else 0
 

@@ -529,6 +529,8 @@ class Front:
             watch = self._watching_on(channel)
             closing = watching.WATCHED_LINE if watch else await self._exists_line(channel)
         end = f"\n{closing}" if closing else ""
+        if result.is_error:                          # a long failed result: what happened, in the message
+            end = f"\n{chat_logic.said_on_failure(result)}"
         try:
             await self.upload(channel, thread, core.tasks.filename(result.task, stem), result.text, head + end)
         except Exception as e:                       # e.g. no files:write scope: the review is not lost

@@ -774,7 +774,8 @@ class Handler:
                 return await to(f"{head}\n{result.text}")
             file = discord.File(io.BytesIO(result.text.encode("utf-8")),
                                 filename=core.tasks.filename(result.task, stem))
-            return await to(head, file=file)
+            said = chat_logic.said_on_failure(result)     # a long failed result: what happened, in the message
+            return await to(f"{head}\n{said}" if said else head, file=file)
 
         if place is not None and place.id != msg.channel.id:
             try:

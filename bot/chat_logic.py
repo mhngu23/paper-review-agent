@@ -301,6 +301,13 @@ def where_it_stands(standing: core.Standing) -> str:
     return f"Still working on {what}{doing}, about {'a minute' if minutes == 1 else f'{minutes} minutes'} in."
 
 
+def said_on_failure(result: core.ReviewResult) -> str:
+    """What a failed result tells the requester, without any partial result that follows it: its
+    first paragraph. A front end that posts a long failed result as a file puts this in the
+    message, so the requester does not have to open the file to learn what happened."""
+    return result.text.split("\n\n", 1)[0].strip() if result.is_error else ""
+
+
 _control_word = watching.control_word      # `decide` has a parameter named like the module
 
 

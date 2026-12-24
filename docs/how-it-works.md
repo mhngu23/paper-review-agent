@@ -144,6 +144,7 @@ the task's heading is posted and the note is left out. Unit tests only.
 | `docs/guides/` | One guide per connector: [cli](guides/cli.md), [discord](guides/discord.md), [slack](guides/slack.md), [teams](guides/teams.md) |
 | `backend/review.py`, `backend/policy.py` | Reviewer and tool policy |
 | `backend/stages.py` | Which stage a run has reached, told from its tool calls and text |
+| `backend/failures.py` | Why a run failed (the model not answering, a cap, anything else): the plain sentences a requester reads, and the cause for the owner's log |
 | `backend/discuss.py` | The entry point for a discussion reply, beside the reviewer |
 | `backend/tasks.py` | The tasks: the words that select each, its instructions, output and skills |
 | `backend/sources.py` | GitHub links and Word conversion |

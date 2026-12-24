@@ -12,7 +12,8 @@ for a turn. `Discussions.answer` gets the paper into a fresh inbox
 through a callable of the front end, has the reply written and deletes the inbox, whether the
 reply succeeded or not; a paper that cannot be fetched means a reply from the conversation
 alone, never an access request. It returns the text to post, `SORRY` when the reply failed, and
-never raises. `chunks` splits a long reply at the platform's limit. A discussion reply gets no
+never raises. A reply the backend could not finish comes back in plain words (backend/failures.py);
+why goes to the log. `chunks` splits a long reply at the platform's limit. A discussion reply gets no
 reaction, no first reply and no progress updates.
 """
 
@@ -137,6 +138,8 @@ class Discussions:
                 except Exception as e:
                     core.log(f"no paper for a discussion reply: {type(e).__name__}: {e}")
             reply = await self.reply(conversation, paper)
+            if reply.is_error:               # the requester reads plain words; why is for the owner
+                core.log(f"discussion reply failed: {reply.detail or reply.subtype}")
             return reply.text.strip() or SORRY
         except Exception as e:
             core.log(f"discussion reply failed: {type(e).__name__}: {e}")

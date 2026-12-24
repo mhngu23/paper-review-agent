@@ -228,3 +228,45 @@ def test_a_first_reply_written_without_a_timing_logs_nothing(model, capsys):
     model.answer = "Got p.pdf, starting now."
     assert asyncio.run(replies.ack("p.pdf", 0)) == model.answer
     assert capsys.readouterr().out == ""
+
+
+# ---------- a first reply whose model call failed: the fixed text, and the cause in the log ----------
+
+def test_a_failed_model_call_gives_the_fixed_text_and_logs_why(model, capsys):
+    model.answer = RuntimeError("API Error: 429 rate limited")
+    assert natural(ACCESS, "review it") == ACCESS
+    assert "first reply: the model call failed: RuntimeError: API Error: 429 rate limited" in capsys.readouterr().out
+    assert "`paper.pdf`" in asyncio.run(replies.ack("paper.pdf", 0))
+    assert "the model call failed: RuntimeError" in capsys.readouterr().out
+
+
+def test_a_slow_model_call_is_not_logged_as_a_failure(model, monkeypatch, capsys):
+    async def slow():
+        await asyncio.sleep(5)
+    model.answer = slow
+    monkeypatch.setenv("ACK_TIMEOUT_SECONDS", "0.05")
+    assert natural(ACCESS, "review it") == ACCESS and "failed" not in capsys.readouterr().out
+
+
+def asked(monkeypatch, *messages, raises=None):
+    """What replies._ask returns, or raises, when the small model's run is these messages."""
+    async def fake_query(*, prompt, options):
+        for message in messages:
+            yield message
+        if raises is not None:
+            raise raises
+
+    monkeypatch.setattr(replies, "query", fake_query)
+    return asyncio.run(replies._ask("system", "prompt"))
+
+
+def test_the_text_of_a_failed_model_call_is_never_taken_for_the_reply(monkeypatch):
+    """With a usage limit the stream ends with a message that carries the limit's text and an
+    error mark. That text is the API's, not a reply to post."""
+    from claude_agent_sdk import AssistantMessage, TextBlock
+    limit = AssistantMessage(content=[TextBlock("You've hit your limit \u00b7 resets 3am")], model="m",
+                             error="rate_limit")
+    with pytest.raises(replies.ModelFailed, match="rate_limit: You've hit your limit"):
+        asked(monkeypatch, limit)
+    fine = AssistantMessage(content=[TextBlock("Got it, starting now.")], model="m")
+    assert asked(monkeypatch, fine) == "Got it, starting now."

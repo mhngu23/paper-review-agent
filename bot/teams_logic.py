@@ -16,7 +16,8 @@ import core
 from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 
 # The shared wording is re-exported so the adapter and the tests only import this module.
-__all__ = ["CONSENT_NOTE", "NO_EARLIER_REVIEW", "NOTHING_WAITING", "Action", "Handler", "decide", "note_of"]
+__all__ = ["CONSENT_NOTE", "NO_EARLIER_REVIEW", "NOTHING_WAITING", "Action", "Handler", "decide", "note_of",
+           "result_message"]
 
 HELP = ("Send me a paper in this 1:1 chat, or @mention me with it: attach a .pdf, .docx, .tex, "
         "or a .zip of the LaTeX source, or paste a GitHub repo link "
@@ -44,6 +45,12 @@ def note_of(text: str | None, bot_name: str | None = None) -> str | None:
         return "" if bot_name is None or m.group(1).strip() == bot_name else m.group(1)
     text = re.sub(r"<at[^>]*>(.*?)</at>", swap, text or "", flags=re.DOTALL).replace("&nbsp;", " ")
     return " ".join(text.split()) or None
+
+
+def result_message(mention: str, label: str, result: core.ReviewResult) -> str:
+    """The message that carries a result: who asked, "Review ready" or "Review incomplete", the
+    paper, then the text. Why a task failed is for the owner's log and is never part of it."""
+    return f"{mention} {core.tasks.status(result.task, not result.is_error)} for `{label}`.\n\n{result.text}"
 
 
 # TEAMS_ALLOWED_USER_IDS / TEAMS_OWNER_USER_IDS hold Entra object IDs; an empty allowlist = anyone in the tenant.

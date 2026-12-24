@@ -7,6 +7,8 @@ covers every other first reply (help, access request, a refused file, ...): it r
 fixed message in answer to what the requester wrote, and the result is used only if it
 kept every name, link and command of the fixed message. If the model call fails or takes
 longer than ACK_TIMEOUT_SECONDS (a setting; without it 5 seconds, on Teams 12), the fixed text is sent instead.
+A call that failed (a usage limit, a sign-in that expired) is logged with the API's error text; that
+text is never taken for a reply.
 Set ACK_STYLE=template in .env to skip the model calls entirely.
 
 A front end that wants to know how long its first replies take calls `start_timing` when a
@@ -29,6 +31,7 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+import core  # noqa: E402
 import tasks  # noqa: E402
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, TextBlock, query
 
@@ -110,10 +113,24 @@ async def _within_cutoff(call):
     except TimeoutError:
         outcome = TIMED_OUT
         raise
+    except Unusable:
+        raise
+    except Exception as e:      # the requester gets the fixed text; why is for the owner
+        core.log(f"first reply: the model call failed: {type(e).__name__}: {e}")
+        raise
     finally:
         if timing:
             timing.model_seconds += timing.clock() - began
             timing.outcome = outcome
+
+
+class Unusable(ValueError):
+    """The model answered, and its reply cannot be used."""
+
+
+class ModelFailed(RuntimeError):
+    """The model call failed: its message is the API's error, for the log."""
+
 
 _SYSTEM = """\
 You write the first, immediate reply of a research-paper bot in a chat app. The bot does one
@@ -181,7 +198,10 @@ async def _ask(system: str, prompt: str) -> str:
     text = ""
     async for msg in query(prompt=prompt, options=options):
         if isinstance(msg, AssistantMessage):
-            text = "".join(b.text for b in msg.content if isinstance(b, TextBlock)) or text
+            said = "".join(b.text for b in msg.content if isinstance(b, TextBlock))
+            if msg.error:       # a usage limit, a sign-in that expired, ...: the API's text, not a reply
+                raise ModelFailed(f"{msg.error}: {' '.join(said.split())[:200]}")
+            text = said or text
     return text.strip()
 
 
@@ -191,10 +211,10 @@ async def _model_ack(label: str, ahead: int, followup: bool, note: str | None, t
              f"Re-review: {'yes' if followup else 'no'}\nRequester's note: {note[:500] if note else '(none)'}")
     text = await _ask(_SYSTEM, facts)
     if not text or len(text) > 600:
-        raise ValueError("unusable reply")
+        raise Unusable("unusable reply")
     # A task other than the default must be named, or the requester can't tell what was picked.
     if task != tasks.DEFAULT and noun.split()[0] not in text.lower():
-        raise ValueError("the reply does not name the task")
+        raise Unusable("the reply does not name the task")
     return text
 
 
@@ -209,7 +229,7 @@ async def _model_natural(fixed: str, said: str | None) -> str:
               f"</requester_message>\n\n<information>\n{fixed}\n</information>")
     text = await _ask(_NATURAL_SYSTEM, prompt)
     if not text or len(text) > max(600, 2 * len(fixed)) or not kept_everything(fixed, text):
-        raise ValueError("unusable reply")
+        raise Unusable("unusable reply")
     return text
 
 

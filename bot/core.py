@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+import failures  # noqa: E402
 import progress  # noqa: E402
 import stages  # noqa: E402
 import tasks  # noqa: E402
@@ -229,12 +230,15 @@ class ReviewQueue:
                     result = await self.review_fn(job.paper, task=job.task, note=job.note,
                                                   previous_review=job.previous_review, **staged)
                 except Exception as e:  # report, keep the worker alive
-                    result = ReviewResult(f"The {tasks.get(job.task).noun} failed: {type(e).__name__}: {e}",
-                                          None, 0, True, "exception")
+                    result = ReviewResult(failures.told(failures.OTHER, tasks.get(job.task).noun, False),
+                                          None, 0, True, "exception", detail=f"{type(e).__name__}: {e}")
                 finally:
                     if limiter is not None:
                         limiter.close()         # no progress update after the task has ended
                 result = replace(result, task=job.task)   # the reply names the task that was asked for
+                if result.is_error:     # the requester reads plain words; why is for the owner
+                    log(f"{tasks.get(job.task).noun} of {job.label or job.paper.name} failed: "
+                        f"{result.detail or result.subtype}")
                 await job.reply(result)
                 posted_ok = not result.is_error
             except Exception as e:

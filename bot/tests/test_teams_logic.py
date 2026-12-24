@@ -605,3 +605,14 @@ def test_the_first_reply_model_call_gets_twelve_seconds_unless_the_setting_is_gi
         await world.send("u2", "hello")
     play(scene)
     assert cutoffs == [12, 12, 3]
+
+
+def test_a_failed_result_is_posted_without_the_words_meant_for_the_owner():
+    failed = core.ReviewResult("The review did not finish because something went wrong on my side.", None, 0,
+                               True, "error_during_execution", detail="subtype error_during_execution")
+    text = teams_logic.result_message("<at>Alice</at>", "p.pdf", failed)
+    assert text == ("<at>Alice</at> Review incomplete for `p.pdf`.\n\n"
+                    "The review did not finish because something went wrong on my side.")
+    done = core.ReviewResult("# Summary: P", 0.1, 3, False, "success", task="summarize")
+    assert teams_logic.result_message("<at>Alice</at>", "p.pdf", done) == (
+        "<at>Alice</at> Summary ready for `p.pdf`.\n\n# Summary: P")
