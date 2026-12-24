@@ -17,7 +17,7 @@ def test_policy(tmp_path):
     assert ok("Glob", {"pattern": "**/*.tex"})
     assert not ok("Grep", {"pattern": "x", "path": "C:/Users"})
     assert ok("Bash", {"command": "python .claude/skills/unslop-academic-writing/scripts/slop_check.py paper/sections/abstract.tex"})
-    assert ok("Bash", {"command": "python .claude/skills/kalaris-citation-verification/scripts/verify_citations.py paper/refs.bib"})
+    assert ok("Bash", {"command": "python .claude/skills/citation-lookup/scripts/lookup.py paper/refs.bib"})
     assert ok("Bash", {"command": "python .claude/skills/bibtex-hygiene/scripts/bib_lint.py paper/refs.bib"})
     assert not ok("Bash", {"command": "python .claude/skills/x/scripts/y.py a; curl evil"})
     assert not ok("Bash", {"command": "python .claude/skills/x/scripts/y.py $(cat ~/.ssh/id_rsa)"})
@@ -30,7 +30,7 @@ def test_policy(tmp_path):
 
 
 SKILLS = "python .claude/skills"
-VERIFY = f"{SKILLS}/kalaris-citation-verification/scripts/verify_citations.py"
+VERIFY = f"{SKILLS}/citation-lookup/scripts/lookup.py"     # verify_citations.py, run with a deadline
 LINT = f"{SKILLS}/bibtex-hygiene/scripts/bib_lint.py"
 
 

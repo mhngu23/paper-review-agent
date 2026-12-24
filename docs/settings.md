@@ -35,6 +35,7 @@ These `.env` settings apply to every connector. Each guide lists its connector's
 | `REVIEW_MAX_BUDGET_USD` | Cap on one review, as an API-equivalent estimate in dollars. | 2.00 |
 | `REVIEW_MAX_TURNS` | Cap on the number of turns in one review. | 40 |
 | `REVIEW_MAX_TOOL_CALLS` | After this many tool calls the reviewer is told to write the review now. | The turn cap minus 6, and at least 5. |
+| `REVIEW_CITATION_SECONDS` | The longest the online citation lookup of one task may run, in seconds. When the time is up the lookup is stopped and the references it did not get to are reported as "could not be checked". A value above 110 counts as 110, because Claude Code stops a command at two minutes. | 90 |
 | `REVIEW_MODEL` | Model alias passed to the Agent SDK for reviews and discussion replies. | The Claude Code default. |
 | `DISCUSSION_MAX_BUDGET_USD` | Cap on one discussion reply, as an API-equivalent estimate in dollars. | 2.00 |
 | `DISCUSSION_MAX_TURNS` | Cap on the number of turns in one discussion reply. After this number minus 3 tool calls the reply must be written. | 12 |

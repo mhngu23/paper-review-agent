@@ -537,6 +537,8 @@ Limits:
 - Queue: one review runs at a time, with up to five more waiting, and one per requester.
 - Each review stops at `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS`. The dollar figure is an
   API-equivalent estimate, not a charge.
+- The online citation lookup of a task stops after `REVIEW_CITATION_SECONDS` (90 unless set).
+  The references it did not get to are reported as "could not be checked".
 - The link waiting on an invitation and the last review are held per requester, in memory
   only. Both are lost when the bot restarts.
 - A thread is read up to its first 1000 messages.
@@ -571,6 +573,8 @@ Not verified live:
   Progress updates, a discussion reply and the watched line were run on 2026-12-24: see
   [what has been tested](../tested.md);
 - a reference check of a paper with a long reference list (the live one had one cited work);
+- the time limit on the citation lookup, and a result that is kept when the run writes a note
+  after it (unit tests only);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
 - the re-review words other than "re-review" and "look at this once more" ("check it again",

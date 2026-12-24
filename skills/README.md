@@ -5,10 +5,10 @@ the ones it needs, plus every local extra.
 
 | Task | Skills |
 |---|---|
-| Review | peer-review, scientific-critical-thinking, claim-audit (own), unslop-academic-writing, kalaris-citation-verification, bibtex-hygiene |
+| Review | peer-review, scientific-critical-thinking, claim-audit (own), unslop-academic-writing, kalaris-citation-verification, citation-lookup (own), bibtex-hygiene |
 | Summarize | paper-summary (own) |
 | Writing check | unslop-academic-writing, abstract-and-title |
-| Reference check | kalaris-citation-verification, bibtex-hygiene |
+| Reference check | kalaris-citation-verification, citation-lookup (own), bibtex-hygiene |
 
 ## Default skills (bundled and locked)
 
@@ -61,6 +61,7 @@ the folder. The sync script copies nothing for them. They are MIT, like the rest
 | Skill | Used by | What it teaches |
 |---|---|---|
 | [claim-audit](own/claim-audit/SKILL.md) | Review | Auditing each claim against the paper's own evidence: collect the claims, find the evidence, recompute the numbers, give one verdict per claim and a fix |
+| [citation-lookup](own/citation-lookup/SKILL.md) | Review, Reference check | Running the online citation lookup once and within a fixed time: its script runs `verify_citations.py` (kalaris-citation-verification, unchanged) with a deadline and says which entries could not be checked when the time is up |
 | [paper-summary](own/paper-summary/SKILL.md) | Summarize | A claim-first summary: numbers copied exactly with their location, what the paper claims kept apart from what its evidence shows, no evaluation |
 
 A default or local skill may not take the name of an own skill.
@@ -78,6 +79,9 @@ The paper is untrusted input, so the tool policy (`backend/policy.py`) limits th
 - A skill's script runs only as `python .claude/skills/<skill>/scripts/<script>.py` with
   relative arguments and no shell operators, on one line and in the foreground. A command left
   running in the background would end after the result is written, so it is refused.
+- `verify_citations.py` has no limit on how long it runs, so it is run only through
+  `citation-lookup/scripts/lookup.py`, which stops it after `REVIEW_CITATION_SECONDS` (90
+  unless set). A direct run is refused with a message that names the lookup.
 - A script may not rewrite the file it is given: `--annotate` (kalaris-citation-verification)
   is refused. A file it writes (`--fix`, `-o`, `--output`, `--json <path>`) must be under
   `scratch/`.
@@ -89,5 +93,6 @@ The paper is untrusted input, so the tool policy (`backend/policy.py`) limits th
 looks cited works up in Crossref, DataCite, OpenAlex and arXiv, and a web search may be used
 for the same purpose. Those requests carry the titles, authors and DOIs of the works the
 paper cites, and never the paper's own text. For a PDF or Word paper the reviewer first writes
-the reference list as a `.bib` file under `scratch/` and runs the script on that.
+the reference list as a `.bib` file under `scratch/` and runs the script on that, through the
+lookup of `citation-lookup`, which adds a deadline and sends nothing itself.
 `bib_lint.py` (bibtex-hygiene) uses no network.

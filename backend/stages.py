@@ -18,7 +18,7 @@ READING, REFERENCES, WRITING = "reading", "references", "writing"
 
 # The skills whose use means references are being checked. A task that loads none of them
 # has no such stage.
-CITATION_SKILLS = ("kalaris-citation-verification", "bibtex-hygiene")
+CITATION_SKILLS = ("kalaris-citation-verification", "citation-lookup", "bibtex-hygiene")
 _CITATION_SCRIPT = re.compile(r"\.claude/skills/(?:%s)/scripts/" % "|".join(map(re.escape, CITATION_SKILLS)))
 _BIB_ENTRY = re.compile(r"^[ \t]*@(?!comment\b|string\b|preamble\b)\w+\s*[{(]", re.MULTILINE | re.IGNORECASE)
 _LOOKS = {"Read": ("file_path",), "Glob": ("path", "pattern"), "Grep": ("path",)}   # where each names its target

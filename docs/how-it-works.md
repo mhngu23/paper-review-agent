@@ -75,10 +75,10 @@ needs, plus any local extras:
 
 | Task | Selected by | Skills loaded | Output file |
 |---|---|---|---|
-| Review | the default; "re-review" always | peer-review, scientific-critical-thinking, claim-audit (own), unslop-academic-writing, kalaris-citation-verification, bibtex-hygiene | `review-<name>.md` |
+| Review | the default; "re-review" always | peer-review, scientific-critical-thinking, claim-audit (own), unslop-academic-writing, kalaris-citation-verification, citation-lookup (own), bibtex-hygiene | `review-<name>.md` |
 | Summarize | "summarize", "tl;dr", "give me a summary" | paper-summary (this repo's own, in `skills/own/`) | `summary-<name>.md` |
 | Writing check | "check the writing", "proofread", "does it sound AI-written" | unslop-academic-writing, abstract-and-title | `writing-<name>.md` |
-| Reference check | "check the references", "verify the citations", "reference check" | kalaris-citation-verification, bibtex-hygiene | `references-<name>.md` |
+| Reference check | "check the references", "verify the citations", "reference check" | kalaris-citation-verification, citation-lookup (own), bibtex-hygiene | `references-<name>.md` |
 
 Mentioning a word is not asking for the task: "focus on the summary of results" stays a
 review. So does a message that also asks for a review, or that names two tasks. The first
@@ -94,6 +94,19 @@ paper's own text. The reviewer is told so in its instructions; the tool policy k
 fetching off and limits the shell to the bundled scripts. The script is never allowed to
 rewrite the bibliography (`--annotate` is refused), and any file a script writes must be under
 the workspace's `scratch/` folder.
+
+**A lookup that hangs does not hold a task.** The citation script has no limit on a whole run,
+and on 2026-12-24 one connection that never answered held a review for 16 minutes. The script
+is pinned and stays as it is; the reviewer runs it through `lookup.py` of the own skill
+`citation-lookup`, which stops it `REVIEW_CITATION_SECONDS` after the start (90 unless set, 110
+at most) and prints what it had, then "stopped after 90 s: the entries not listed above could
+not be checked". The tool policy refuses a direct run of the script and any command in the
+background, and the reviewer is told to run the lookup once and to report the rest as "could
+not be checked". Unit tests only, with a slow script in place of the network.
+
+**The result is the task's result.** The run's last message is normally the result. If the run
+writes something after it (a note that a check has ended), the latest message that starts with
+the task's heading is posted and the note is left out. Unit tests only.
 
 ## Safety rules
 

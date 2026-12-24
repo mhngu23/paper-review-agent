@@ -403,6 +403,8 @@ Limits:
 - Queue: one review runs at a time, with up to five more waiting, and one per requester.
 - Each review stops at `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS`. The dollar figure is an
   API-equivalent estimate, not a charge.
+- The online citation lookup of a task stops after `REVIEW_CITATION_SECONDS` (90 unless set).
+  The references it did not get to are reported as "could not be checked".
 - The link that is waiting on an invitation is held in memory. After a restart, "done" still
   works if your message with the link is among the last 50 in the chat and has not been
   reviewed since; otherwise the bot asks you to send the link again.
@@ -429,6 +431,8 @@ Not verified:
   The rest of the state reactions, the threads and progress updates, discussion (in the thread
   and as a reply to the paper), a deadline, "stop watching" and an offer were run on 2026-12-24: see [what has been tested](../tested.md);
 - the writing check and the reference check on Discord (unit tests only);
+- the time limit on the citation lookup, and a result that is kept when the run writes a note
+  after it (unit tests only);
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - DMs with the current code;
 - `.pdf` and `.docx` through Discord in that session (they have unit tests).

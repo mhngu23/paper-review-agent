@@ -21,8 +21,13 @@ Checking references with the bundled scripts:
   the reference list as BibTeX to ./scratch/refs.bib: one entry per reference, every field copied exactly as
   printed, nothing corrected or completed from memory.
 - To look each entry up in Crossref, DataCite, OpenAlex and arXiv, run (one command, with the .bib path):
-  python .claude/skills/kalaris-citation-verification/scripts/verify_citations.py scratch/refs.bib
-  Add --json scratch/citations.json to keep the full report. Never pass --annotate: it rewrites the file.
+  python .claude/skills/citation-lookup/scripts/lookup.py scratch/refs.bib
+  It runs verify_citations.py of kalaris-citation-verification with a time limit, and takes the same
+  arguments. Add --json scratch/citations.json to keep the full report. Never pass --annotate: it rewrites
+  the file.
+- Run the lookup once, in the foreground, and wait for it. If it ends with "stopped after N s", every entry
+  it did not list is "could not be checked": say so for those entries. Do not run it again, on the same list
+  or on a part of it, and never in the background.
 - To find duplicates and malformed entries without the network, run:
   python .claude/skills/bibtex-hygiene/scripts/bib_lint.py scratch/refs.bib
 - Any file a script writes (--json, --fix, -o) goes under scratch/.
@@ -68,7 +73,7 @@ _TASKS = {t.name: t for t in (
 ## References (what was checked, how, and what failed or could not be checked)
 ## Questions for the authors""",
         skills=("peer-review", "scientific-critical-thinking", "claim-audit", "unslop-academic-writing",
-                "kalaris-citation-verification", "bibtex-hygiene"),
+                "kalaris-citation-verification", "citation-lookup", "bibtex-hygiene"),
     ),
     Task(
         name="summarize", noun="summary", prefix="summary",
@@ -146,7 +151,7 @@ This task is a reference check only.
 ## Duplicates and malformed entries
 ## Cited in the text but missing from the list, and listed but never cited
 ## What could not be checked""",
-        skills=("kalaris-citation-verification", "bibtex-hygiene"),
+        skills=("kalaris-citation-verification", "citation-lookup", "bibtex-hygiene"),
     ),
 )}
 NAMES = tuple(_TASKS)

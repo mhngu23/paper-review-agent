@@ -277,6 +277,8 @@ Limits:
 - Queue: one review runs at a time, with up to five more waiting, and one per requester.
 - Each review stops at `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS`. The dollar figure is an
   API-equivalent estimate, not a charge.
+- The online citation lookup of a task stops after `REVIEW_CITATION_SECONDS` (90 unless set).
+  The references it did not get to are reported as "could not be checked".
 - The review is sent as one message holding the whole text. The code does not split a long
   review, and it is not known how Teams handles one.
 - The link waiting on an invitation and the last review are held per requester, in memory
@@ -291,6 +293,8 @@ Not verified:
   and posting the review later in the same conversation;
 - the setup steps in section 2, end to end;
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
+- the time limit on the citation lookup, and a result that is kept when the run writes a note
+  after it (unit tests only);
 - the re-review words other than "re-review" itself ("check it again", "look at this once more",
   "try again", "re-check" with another task named), and "try again" or "done, re-review" retrying
   a waiting link (unit tests only, like the rest of the connector).

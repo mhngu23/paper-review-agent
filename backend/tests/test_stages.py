@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import stages  # noqa: E402
 
-VERIFY = "python .claude/skills/kalaris-citation-verification/scripts/verify_citations.py"
+VERIFY = "python .claude/skills/citation-lookup/scripts/lookup.py"
 LINT = "python .claude/skills/bibtex-hygiene/scripts/bib_lint.py"
 BIB = """\
 @article{a2020, title={One}, year={2020}}

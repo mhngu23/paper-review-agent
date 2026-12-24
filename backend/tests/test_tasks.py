@@ -102,10 +102,11 @@ def test_an_unknown_task_name_is_refused():
 def test_each_task_loads_only_its_own_skills():
     assert set(tasks.get("review").skills) == {
         "peer-review", "scientific-critical-thinking", "claim-audit", "unslop-academic-writing",
-        "kalaris-citation-verification", "bibtex-hygiene"}
+        "kalaris-citation-verification", "citation-lookup", "bibtex-hygiene"}
     assert tasks.get("summarize").skills == ("paper-summary",)
     assert set(tasks.get("writing").skills) == {"unslop-academic-writing", "abstract-and-title"}
-    assert set(tasks.get("references").skills) == {"kalaris-citation-verification", "bibtex-hygiene"}
+    assert set(tasks.get("references").skills) == {"kalaris-citation-verification", "citation-lookup",
+                                                   "bibtex-hygiene"}
 
 
 def test_every_skill_a_task_loads_is_a_default_or_one_of_our_own():
@@ -176,3 +177,12 @@ def test_the_result_of_a_task_is_known_by_its_heading():
     assert not tasks.is_result("summarize", "## Changes since the previous review\n1. Fixed.")
     assert not tasks.is_result("review", "The review above doesn't change. See `# Review:` earlier.")
     assert not tasks.is_result("review", "") and not tasks.is_result("review", None)
+
+
+@pytest.mark.parametrize("name", ["review", "references"])
+def test_the_tasks_that_check_citations_run_the_lookup_once_and_through_its_deadline(name):
+    told = " ".join(tasks.system_prompt(name, []).split())
+    assert "python .claude/skills/citation-lookup/scripts/lookup.py scratch/refs.bib" in told
+    assert "python .claude/skills/kalaris-citation-verification/scripts/verify_citations.py" not in told
+    assert 'If it ends with "stopped after N s", every entry it did not list is "could not be checked"' in told
+    assert "Do not run it again" in told and "never in the background" in told

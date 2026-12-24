@@ -107,7 +107,7 @@ def test_real_repo_default_set_is_the_agreed_one():
     assert sorted(ss.read_list(ss.DEFAULTS_LIST)) == [
         "abstract-and-title", "bibtex-hygiene", "kalaris-citation-verification",
         "peer-review", "scientific-critical-thinking", "unslop-academic-writing"]
-    assert ss.own_names() == ["claim-audit", "paper-summary"]
+    assert ss.own_names() == ["citation-lookup", "claim-audit", "paper-summary"]
     head = (ss.OWN_DIR / "paper-summary" / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
     assert "name: paper-summary" in head and "license: MIT" in head and "description:" in head
 
