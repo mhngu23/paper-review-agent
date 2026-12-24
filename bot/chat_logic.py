@@ -133,7 +133,7 @@ class Handler:
     async def handle(self, uid: str, text: str | None, files: Sequence, attachments: Sequence[str],
                      send: SendFn, deliver: DeliverFn, *, bot_name: str | None = None,
                      previous: str | None = None, earlier_link: object = None, earlier: bool = False,
-                     place: str | None = None) -> None:
+                     place: str | None = None, on_state: core.StateFn | None = None) -> None:
         """files have .filename and .content (bytes); one that was refused before its download has
         .declared_size instead of its bytes. send posts a first reply now; deliver(label, result)
         posts the review later and must work after this call has returned.
@@ -145,7 +145,11 @@ class Handler:
 
         place names the conversation the message is in (a Slack channel ID). A link that is
         waiting on an invitation is retried only where it was sent, so "done" said in a channel
-        never brings the review of a link from a direct message into that channel."""
+        never brings the review of a link from a direct message into that channel.
+
+        on_state, if the front end gives one, is handed to the review queue, which calls it with
+        each state the job reaches (core.SUBMITTED, ...). It is called only for a message that
+        becomes a task, and first before the first reply is written."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
@@ -202,7 +206,8 @@ class Handler:
             await deliver(label, result)
 
         try:
-            ahead = self.queue.submit(core.Job(uid, path, reply, note=note, previous_review=previous, task=task))
+            ahead = self.queue.submit(core.Job(uid, path, reply, note=note, previous_review=previous, task=task),
+                                      on_state)
         except core.AlreadyQueued:
             await send(await replies.natural("You already have a review in progress. I'll do one paper at a time.",
                                              said))
@@ -210,6 +215,8 @@ class Handler:
         except core.QueueFull:
             await send(await replies.natural("The queue is full right now. Please try again later.", said))
             return
+        if on_state is not None:
+            await asyncio.sleep(0)    # what the front end started on SUBMITTED goes out before the model is asked
         first = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
         if action.no_previous:
             first += f" {NO_EARLIER_REVIEW}"

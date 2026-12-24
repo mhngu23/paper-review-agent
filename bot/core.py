@@ -4,7 +4,8 @@ An adapter (discord_bot.py, teams_bot.py, slack_bot.py) downloads the attachment
 folder from `new_inbox()`, then calls `ReviewQueue.submit()`. The queue runs one
 job at a time, whatever its task (a review, a summary, ...: backend/tasks.py), so a burst
 of requests doesn't burn through the subscription, and deletes the inbox folder once the
-job is done or fails.
+job is done or fails. A caller that wants to show where a job stands gives `submit()` a
+state callback.
 """
 
 from __future__ import annotations
@@ -38,6 +39,17 @@ DONE_WORDS = re.compile(r"\b(done|invited|added you|try again)\b", re.IGNORECASE
 
 ReviewFn = Callable[[Path], Awaitable[ReviewResult]]
 ReplyFn = Callable[[ReviewResult], Awaitable[None]]
+
+# The states a job reports to the callback given at submit, in the order they can occur:
+# SUBMITTED, then QUEUED only if another job is ahead, then STARTED, then FINISHED or FAILED.
+SUBMITTED = "submitted"    # the queue took the job
+QUEUED = "queued"          # it waits behind another job
+STARTED = "started"        # its task is running
+FINISHED = "finished"      # its result was posted
+FAILED = "failed"          # the task failed or stopped early, or its result could not be posted
+# Called from the event loop and never awaited, so it must return at once: a front end that
+# has to call its chat platform starts that as its own asyncio task.
+StateFn = Callable[[str], None]
 
 
 def id_set(env_name: str) -> set[str]:
@@ -83,6 +95,7 @@ class Job:
     note: str | None = None             # e.g. "focus on the method section"
     previous_review: str | None = None  # set for a re-review
     task: str = tasks.DEFAULT           # a name from tasks.NAMES
+    on_state: StateFn | None = None     # set by ReviewQueue.submit
 
 
 @dataclass
@@ -95,8 +108,10 @@ class ReviewQueue:
     def __post_init__(self) -> None:
         self._queue = asyncio.Queue(maxsize=self.maxsize)
 
-    def submit(self, job: Job) -> int:
-        """Queue a job; return how many reviews are ahead of it."""
+    def submit(self, job: Job, on_state: StateFn | None = None) -> int:
+        """Queue a job; return how many reviews are ahead of it. on_state, if given, is called
+        with each state the job reaches (SUBMITTED, QUEUED, ...); a job that is refused here
+        reports nothing."""
         if job.requester in self._pending:
             _rmtree(job.paper.parent)
             raise AlreadyQueued
@@ -105,12 +120,29 @@ class ReviewQueue:
         except asyncio.QueueFull:
             _rmtree(job.paper.parent)
             raise QueueFull from None
+        behind_another = bool(self._pending)    # a job is running or waiting
         self._pending.add(job.requester)
-        return self._queue.qsize() - 1
+        job.on_state = on_state
+        self._report(job, SUBMITTED)
+        if behind_another:
+            self._report(job, QUEUED)
+        return self._queue.qsize() - 1          # as before: the running job is not counted
+
+    @staticmethod
+    def _report(job: Job, state: str) -> None:
+        """Tell the job's state callback, which must never stop the job."""
+        if job.on_state is None:
+            return
+        try:
+            job.on_state(state)
+        except Exception as e:
+            print(f"state callback failed at {state!r}: {e!r}", file=sys.stderr)
 
     async def worker(self) -> None:
         while True:
             job: Job = await self._queue.get()
+            posted_ok = False
+            self._report(job, STARTED)
             try:
                 try:
                     result = await self.review_fn(job.paper, task=job.task, note=job.note,
@@ -120,9 +152,11 @@ class ReviewQueue:
                                           None, 0, True, "exception")
                 result = replace(result, task=job.task)   # the reply names the task that was asked for
                 await job.reply(result)
+                posted_ok = not result.is_error
             except Exception as e:
                 print(f"reply failed: {e!r}", file=sys.stderr)
             finally:
                 _rmtree(job.paper.parent)   # the paper is never kept
                 self._pending.discard(job.requester)
+                self._report(job, FINISHED if posted_ok else FAILED)
                 self._queue.task_done()

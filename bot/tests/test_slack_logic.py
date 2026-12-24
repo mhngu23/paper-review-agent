@@ -1,7 +1,8 @@
 """What the Slack front end does with an event, without Bolt, a workspace, the network or a model.
 
 `Front` is driven with event dicts shaped like Slack's; the file download, the message post, the
-file upload and the thread read are callables that record what they were asked to do.
+file upload, the thread read and the two reaction calls are callables that record what they were
+asked to do.
 """
 
 import asyncio
@@ -54,10 +55,22 @@ class GitHub:
         return path
 
 
+EYES, HOURGLASS, CHECK, WARNING = "eyes", "hourglass_flowing_sand", "white_check_mark", "warning"
+
+
+async def settle():
+    """Let the reaction changes the front has started reach the fake Slack."""
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
 class World:
     """A front wired to a fake GitHub, reviewer and Slack. `posts` are (channel, thread, text),
     `uploads` are (channel, thread, filename, content, comment), `downloads` the URLs fetched.
-    `threads` maps (channel, root ts) to the messages Slack would return for that thread."""
+    `threads` maps (channel, root ts) to the messages Slack would return for that thread.
+    `reactions` maps (channel, ts) to the bot's reactions on that message now, `reacted` lists
+    every (channel, ts, name) it added, `seen_while_running` what `reactions` was during each task.
+    `react_error`, when set, is raised by every reaction call, as Slack does without the scope."""
 
     def __init__(self):
         self.github, self.reviews, self.posts, self.uploads, self.downloads = GitHub(), [], [], [], []
@@ -66,11 +79,25 @@ class World:
         self.served = {}                    # url -> bytes, for downloads that differ from `content`
         self.threads, self.thread_reads, self.thread_error = {}, [], None
         self.fail_next = self.upload_fails = False
+        self.reactions, self.reacted, self.seen_while_running, self.react_error = {}, [], [], None
         self.handler = slack_logic.Handler(core.ReviewQueue(review_fn=self._review), fetch=self.github)
         self.front = slack_logic.Front(self.handler, download=self._download, post=self._post, upload=self._upload,
-                                       thread=self._thread)
+                                       thread=self._thread, react=self._react, unreact=self._unreact)
+
+    async def _react(self, channel, ts, name):
+        if self.react_error:
+            raise self.react_error
+        self.reactions.setdefault((channel, ts), []).append(name)
+        self.reacted.append((channel, ts, name))
+
+    async def _unreact(self, channel, ts, name):
+        if self.react_error:
+            raise self.react_error
+        self.reactions[(channel, ts)].remove(name)
 
     async def _review(self, paper, *, task="review", note=None, previous_review=None):
+        await settle()
+        self.seen_while_running.append({at: list(names) for at, names in self.reactions.items()})
         self.tasks.append(task)
         self.reviews.append({"paper": paper.name, "note": note, "previous": previous_review,
                              "bytes": paper.read_bytes()})
@@ -111,6 +138,7 @@ class World:
         worker = asyncio.create_task(self.handler.queue.worker())
         await self.handler.queue._queue.join()
         worker.cancel()
+        await settle()
         return [text for _, _, text in self.posts[before:]]
 
 
@@ -379,6 +407,114 @@ def test_a_review_that_cannot_be_uploaded_is_posted_as_text(env):
         world.upload_fails = True
         said = await world.get(dm(files=[pdf()]))
         assert said[-2].startswith("<@U1> Review ready for `p.pdf`.") and said[-1] == "# Review 1"
+    play(scene)
+
+
+# ---------- state reactions on the requester's message ----------
+
+def test_a_request_gets_eyes_while_its_task_runs_and_a_check_mark_when_the_result_is_posted(env):
+    async def scene(world):
+        await world.get(dm(files=[pdf()]))
+        assert world.seen_while_running == [{("D1", "100.1"): [EYES]}]
+        assert world.reactions == {("D1", "100.1"): [CHECK]}
+        assert world.reacted == [("D1", "100.1", EYES), ("D1", "100.1", CHECK)]
+    play(scene)
+
+
+def test_the_reaction_goes_on_the_requesters_message_also_inside_a_thread(env):
+    async def scene(world):
+        await world.get(mention(files=[pdf()], ts="300.5", thread_ts="300.1"))
+        assert world.reactions == {("C1", "300.5"): [CHECK]}
+    play(scene)
+
+
+def test_eyes_is_on_the_request_before_the_first_reply_is_asked_of_the_model(env):
+    async def scene(world):
+        seen = []
+
+        async def fake_ask(system, prompt):
+            seen.append({at: list(names) for at, names in world.reactions.items()})
+            return ""
+
+        env.setattr(replies, "_ask", fake_ask)
+        env.delenv("ACK_STYLE")
+        await world.get(dm(files=[pdf()]))
+        assert seen == [{("D1", "100.1"): [EYES]}]
+    play(scene)
+
+
+def test_a_request_behind_another_task_gets_the_hourglass_until_its_own_task_starts(env):
+    async def scene(world):
+        await world.front.on_event(dm(user="U1", files=[pdf()], ts="1.1"), BOT)
+        await world.front.on_event(dm(user="U2", files=[pdf()], ts="1.2"), BOT)
+        await settle()
+        assert world.reactions == {("D1", "1.1"): [EYES], ("D1", "1.2"): [HOURGLASS]}
+        await world.get(dm(text="hello", ts="1.3"))                  # runs both tasks
+        assert world.seen_while_running == [{("D1", "1.1"): [EYES], ("D1", "1.2"): [HOURGLASS]},
+                                            {("D1", "1.1"): [CHECK], ("D1", "1.2"): [EYES]}]
+        assert world.reactions == {("D1", "1.1"): [CHECK], ("D1", "1.2"): [CHECK]}
+    play(scene)
+
+
+def test_a_failed_task_leaves_a_warning_on_the_request(env):
+    async def scene(world):
+        world.fail_next = True
+        await world.get(dm(files=[pdf()]))
+        assert world.reactions == {("D1", "100.1"): [WARNING]}
+    play(scene)
+
+
+def test_a_message_that_starts_no_task_gets_no_reaction(env):
+    async def scene(world):
+        await world.get(dm(text="hi, what can you do?", ts="1.1"))               # the help text
+        await world.get(dm(user="U9", files=[pdf()], ts="1.2"))                  # not on the allowlist
+        await world.get(dm(files=[pdf("big.pdf", core.MAX_FILE_BYTES + 1)], ts="1.3"))
+        await world.get(dm(text=LINK, ts="1.4"))                                 # an access request
+        assert len(world.posts) == 4 and world.reviews == []
+        assert world.reacted == [] and world.reactions == {}
+    play(scene)
+
+
+def test_a_request_refused_because_the_requester_has_a_task_under_way_gets_no_reaction(env):
+    async def scene(world):
+        await world.front.on_event(dm(files=[pdf()], ts="1.1"), BOT)
+        await world.front.on_event(dm(files=[pdf()], ts="1.2"), BOT)
+        await settle()
+        assert "already" in world.posts[-1][2]
+        assert world.reactions == {("D1", "1.1"): [EYES]}
+    play(scene)
+
+
+def test_a_retried_access_request_reacts_on_the_message_that_said_done(env):
+    async def scene(world):
+        await world.get(dm(text=LINK, ts="1.1"))
+        world.github.visible.add("alice/paper")
+        await world.get(dm(text="done", ts="1.2"))
+        assert len(world.reviews) == 1
+        assert world.reactions == {("D1", "1.2"): [CHECK]}
+    play(scene)
+
+
+def test_a_task_runs_when_slack_refuses_the_reaction_and_that_is_logged_once_per_channel(env, capsys):
+    async def scene(world):
+        world.react_error = RuntimeError("missing_scope")
+        await world.get(dm(files=[pdf()], ts="1.1"))
+        await world.get(dm(files=[pdf()], ts="1.2"))
+        await world.get(mention(files=[pdf()], ts="2.1"))
+        assert [u[:3] for u in world.uploads] == [("D1", "1.1", "review-p.md"), ("D1", "1.2", "review-p.md"),
+                                                  ("C1", "2.1", "review-p.md")]
+        assert world.reactions == {}
+    play(scene)
+    lines = [line for line in capsys.readouterr().out.splitlines() if "react" in line]
+    assert len(lines) == 2 and "D1" in lines[0] and "C1" in lines[1] and "missing_scope" in lines[0]
+
+
+def test_a_front_without_reaction_callables_runs_the_task_as_before(env):
+    async def scene(world):
+        world.front = slack_logic.Front(world.handler, download=world._download, post=world._post,
+                                        upload=world._upload)
+        await world.get(dm(files=[pdf()]))
+        assert world.uploads[0][:3] == ("D1", "100.1", "review-p.md") and world.reacted == []
     play(scene)
 
 

@@ -8,11 +8,12 @@ Triggers: a direct message to the bot, or an @mention in a channel the bot was a
 with the paper attached or a GitHub repo link pasted. The bot answers at once in a thread
 on that message, runs the review in the shared queue (bot/core.py), and uploads the review
 to the same thread as review-<name>.md (summary-, writing- or references-<name>.md for the
-other tasks). "re-review" said inside a thread makes it read that thread
+other tasks). The requester's message carries one reaction that shows where its task stands
+(reactions.add / reactions.remove, which need the reactions:write scope). "re-review" said inside a thread makes it read that thread
 (conversations.replies) for the latest paper an allowlisted member sent and its own latest review.
 
 This file is only the adapter: it connects, downloads a shared file with the bot token,
-posts a message, uploads a file and reads a thread. Which events count, what a message means, the first
+posts a message, uploads a file, reads a thread and adds or removes a reaction. Which events count, what a message means, the first
 replies and what is remembered per requester live in bot/slack_logic.py and
 bot/chat_logic.py, which have no Slack import and are what the tests run. Importing this
 module connects to nothing and needs no token.
@@ -100,7 +101,25 @@ async def run(bot_token: str, app_token: str) -> None:
                 break
         return messages
 
-    front = slack_logic.Front(handler, download=fetch, post=post, upload=upload, thread=thread)
+    async def reaction(call, channel: str, ts: str, name: str) -> None:
+        """Add or remove the bot's reaction on a message. Raises SlackApiError if Slack refuses,
+        e.g. missing_scope without reactions:write; a reaction that is already there, or already
+        gone, is not a refusal."""
+        from slack_sdk.errors import SlackApiError
+        try:
+            await call(channel=channel, timestamp=ts, name=name)
+        except SlackApiError as e:
+            if e.response.get("error") not in ("already_reacted", "no_reaction"):
+                raise
+
+    async def react(channel: str, ts: str, name: str) -> None:
+        await reaction(client.reactions_add, channel, ts, name)
+
+    async def unreact(channel: str, ts: str, name: str) -> None:
+        await reaction(client.reactions_remove, channel, ts, name)
+
+    front = slack_logic.Front(handler, download=fetch, post=post, upload=upload, thread=thread,
+                              react=react, unreact=unreact)
 
     @app.event("message")
     async def on_message(event, context) -> None:

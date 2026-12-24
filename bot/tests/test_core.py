@@ -106,3 +106,134 @@ def test_a_task_that_crashes_is_reported_under_its_own_name():
         assert results[0].is_error and results[0].task == "references"
         assert results[0].text.startswith("The reference check failed")
     asyncio.run(go())
+
+
+class Held:
+    """A review function that waits until `release` is set, so a second job can be queued behind it."""
+
+    def __init__(self, result=None):
+        self.release = asyncio.Event()
+        self.result = result or core.ReviewResult("# Review", 0.1, 3, False, "success")
+
+    async def __call__(self, p, **kw):
+        await self.release.wait()
+        return self.result
+
+
+async def _no_reply(result):
+    pass
+
+
+def _run_one(review_fn, reply=_no_reply):
+    """The states one job on an otherwise empty queue reports."""
+    async def go():
+        states = []
+        q = core.ReviewQueue(review_fn=review_fn)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), reply), on_state=states.append)
+        await q._queue.join()
+        worker.cancel()
+        return states
+    return asyncio.run(go())
+
+
+def test_a_job_with_nothing_ahead_reports_submitted_started_finished():
+    review = Held()
+    review.release.set()
+    assert _run_one(review) == [core.SUBMITTED, core.STARTED, core.FINISHED]
+
+
+def test_a_job_behind_another_reports_queued_until_it_starts():
+    async def go():
+        first, second = [], []
+        review = Held()
+        q = core.ReviewQueue(review_fn=review)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), _no_reply), on_state=first.append)
+        await asyncio.sleep(0)                       # the worker takes the first job and is held in it
+        q.submit(core.Job("u2", _paper(), _no_reply), on_state=second.append)
+        assert first == [core.SUBMITTED, core.STARTED]
+        assert second == [core.SUBMITTED, core.QUEUED], "the running job is ahead of the second one"
+        review.release.set()
+        await q._queue.join()
+        worker.cancel()
+        assert first == [core.SUBMITTED, core.STARTED, core.FINISHED]
+        assert second == [core.SUBMITTED, core.QUEUED, core.STARTED, core.FINISHED]
+    asyncio.run(go())
+
+
+def test_a_job_whose_result_is_an_error_reports_failed():
+    review = Held(core.ReviewResult("Stopped at the usage cap.", 0.1, 3, True, "error_max_turns"))
+    review.release.set()
+    assert _run_one(review) == [core.SUBMITTED, core.STARTED, core.FAILED]
+
+
+def test_a_job_that_crashes_reports_failed():
+    async def boom(p, **kw):
+        raise RuntimeError("x")
+
+    assert _run_one(boom) == [core.SUBMITTED, core.STARTED, core.FAILED]
+
+
+def test_a_job_whose_result_could_not_be_posted_reports_failed():
+    async def reply(result):
+        raise RuntimeError("the chat platform refused")
+
+    review = Held()
+    review.release.set()
+    assert _run_one(review, reply) == [core.SUBMITTED, core.STARTED, core.FAILED]
+
+
+def test_the_final_state_is_reported_after_the_result_is_posted():
+    async def go():
+        order = []
+
+        async def reply(result):
+            order.append("posted")
+
+        review = Held()
+        review.release.set()
+        q = core.ReviewQueue(review_fn=review)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), reply), on_state=order.append)
+        await q._queue.join()
+        worker.cancel()
+        assert order == [core.SUBMITTED, core.STARTED, "posted", core.FINISHED]
+    asyncio.run(go())
+
+
+def test_a_refused_job_reports_nothing():
+    async def go():
+        states = []
+        q = core.ReviewQueue(review_fn=Held(), maxsize=1)
+        q.submit(core.Job("u1", _paper(), _no_reply))
+        for requester in ("u1", "u2"):               # already queued, then the queue is full
+            try:
+                q.submit(core.Job(requester, _paper(), _no_reply), on_state=states.append)
+                raise AssertionError("accepted")
+            except (core.AlreadyQueued, core.QueueFull):
+                pass
+        assert states == []
+    asyncio.run(go())
+
+
+def test_a_state_callback_that_raises_does_not_stop_the_job():
+    async def go():
+        replies = []
+
+        def broken(state):
+            raise RuntimeError("x")
+
+        async def reply(result):
+            replies.append(result.text)
+
+        review = Held()
+        review.release.set()
+        q = core.ReviewQueue(review_fn=review)
+        worker = asyncio.create_task(q.worker())
+        p = _paper()
+        assert q.submit(core.Job("u1", p, reply), on_state=broken) == 0
+        await q._queue.join()
+        worker.cancel()
+        assert replies == ["# Review"] and not p.parent.exists()
+    asyncio.run(go())
