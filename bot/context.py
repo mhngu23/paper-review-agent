@@ -37,6 +37,12 @@ CHARS_PER_TOKEN = 4
 CUT = " (cut)"
 BOT = "bot"                     # the speaker of the bot's own turns
 PLACES = 500                    # how many places are kept in memory at once
+# How far back the conversation of a channel goes for a reply to a message outside any thread: a
+# channel holds many exchanges that have nothing to do with each other, so only the last hour
+# counts, and the newest 12 messages of it. A thread or a direct message is one conversation and
+# is given whole (within the budget).
+CHANNEL_SECONDS = 3600
+CHANNEL_TURNS = 12
 SUMMARY_TOKENS = 400            # the room a summary gets in a budget
 SUMMARY_CHARS = SUMMARY_TOKENS * CHARS_PER_TOKEN
 SUMMARY_WAIT_SECONDS = 4.0      # the longest a reply waits for the summary
@@ -65,11 +71,13 @@ AskFn = Callable[[str, str], Awaitable[str]]
 @dataclass(frozen=True)
 class Turn:
     """One message of a conversation. result: it is a result the bot posted. at: where the
-    message stands in its place, a number that only grows (a message ID, a timestamp, a count)."""
+    message stands in its place, a number that only grows (a message ID, a timestamp, a count).
+    when: the time it was posted, in seconds since the epoch, where the front end knows it."""
     speaker: str
     text: str
     result: bool = False
     at: float = 0.0
+    when: float | None = None
 
 
 def tokens(text: str) -> int:
@@ -100,6 +108,14 @@ def main_tokens() -> int:
     """What a reply of the main model is given (a discussion reply): the cap, within what the
     model takes."""
     return min(max_tokens(), MAIN_MODEL_TOKENS)
+
+
+def recent(turns: Sequence[Turn], now: float) -> list[Turn]:
+    """The turns (oldest first) that count as the conversation of a channel at the time now: the
+    newest CHANNEL_TURNS of those posted in the last CHANNEL_SECONDS. A turn whose time is not
+    known is kept, so the count alone bounds it."""
+    fresh = [t for t in turns if t.when is None or now - t.when <= CHANNEL_SECONDS]
+    return fresh[-CHANNEL_TURNS:]
 
 
 def entry(turn: Turn, room: int | None = None) -> str:

@@ -70,7 +70,12 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   each. Discord reads the last 50 messages of the place with the history calls it already had,
   and only once a reply needs them; Slack reads the thread, or outside a thread the recent
   messages of the channel or direct message, and goes without when Slack refuses; Teams cannot
-  read earlier messages and keeps the turns in memory per conversation, lost on restart. The cap
+  read earlier messages and keeps the turns in memory per conversation, lost on restart. For a
+  message in a channel outside any thread (Discord, Slack) the conversation goes back one hour
+  and 12 messages at most: a channel holds many exchanges that have nothing to do with each
+  other. A thread and a direct message are given whole. What people said in the conversation is
+  something the reply may use and attribute ("You said Lan is handling the experiments"); only
+  what the bot can do and what a paper contains are limited to the fact sheet and to a task. The cap
   is `CONTEXT_MAX_TOKENS` (500000 unless set), counted as four characters to a token. A reply of
   the small model gets the newest `CONTEXT_SMALL_TOKENS` (8000 unless set); a discussion reply
   gets up to the cap and never more than 100000 tokens, with the text of the latest results. Past

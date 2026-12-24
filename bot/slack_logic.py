@@ -526,7 +526,7 @@ class Front:
             if body:
                 turns.append(discussion.Turn(discussion.BOT if mine else m["user"], body,
                                              result=mine and bool(_RESULT_READY.match(m.get("text") or "")),
-                                             at=float(m["ts"])))
+                                             at=float(m["ts"]), when=float(m["ts"])))
         return turns
 
     async def _reaction(self, call: ReactFn | None, channel: str, ts: str, name: str) -> None:
@@ -647,7 +647,9 @@ class Front:
                                   on_progress=on_progress, discuss=discuss,
                                   control=control if self.watching is not None else None,
                                   on_link=on_link, before_fetch=before_fetch, conversation=conversation,
-                                  where=f"{channel}:{event.get('thread_ts') or ''}")
+                                  where=f"{channel}:{event.get('thread_ts') or ''}",
+                                  channel_at=float(event["ts"]) if event.get("channel_type") != "im"
+                                  and event.get("thread_ts") in (None, event["ts"]) else None)
 
     def _watching_on(self, channel: str, private: bool = False) -> bool:
         """True where the owner turned watching on. Never in a direct message, whatever the setting says."""

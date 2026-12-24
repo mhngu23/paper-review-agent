@@ -93,6 +93,7 @@ import io
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -454,7 +455,9 @@ class Handler:
             body = "\n".join(part for part in said if part)
             if body:
                 speaker = discussion.BOT if mine else getattr(m.author, "display_name", None) or str(m.author.id)
-                turns.append(discussion.Turn(speaker, body, result=self._is_result(m), at=float(m.id)))
+                posted = getattr(m, "created_at", None)
+                turns.append(discussion.Turn(speaker, body, result=self._is_result(m), at=float(m.id),
+                                             when=posted.timestamp() if posted else None))
         return turns
 
     async def _conversation(self, msg, read: list) -> list[discussion.Turn]:
@@ -857,7 +860,18 @@ class Handler:
                                     discuss=discuss, control=control if self.watching is not None else None,
                                     on_link=on_link,
                                     before_fetch=before_fetch, on_access_needed=on_access_needed,
-                                    conversation=conversation, where=str(msg.channel.id))
+                                    conversation=conversation, where=str(msg.channel.id),
+                                    channel_at=self._posted_in_channel(msg),
+                                    speaker=getattr(msg.author, "display_name", None))
+
+    @staticmethod
+    def _posted_in_channel(msg) -> float | None:
+        """When msg was posted, for a message in a server channel outside any thread; None for
+        one in a thread or a DM, whose conversation is not cut to the last hour."""
+        if msg.guild is None or getattr(msg.channel, "parent_id", None) is not None:
+            return None
+        posted = getattr(msg, "created_at", None)
+        return posted.timestamp() if posted else time.time()
 
     async def _send_review(self, msg, place, label: str, result: core.ReviewResult, closing: str = ""):
         """Post the result of the request in msg and return the message that holds it. place is

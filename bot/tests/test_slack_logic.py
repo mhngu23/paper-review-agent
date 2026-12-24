@@ -1597,6 +1597,25 @@ def test_outside_a_thread_it_is_the_recent_messages_of_the_channel_or_direct_mes
     play(scene)
 
 
+def test_a_channel_message_outside_a_thread_gets_only_what_was_said_there_in_the_last_hour(model):
+    """Live, 2026-12-25: a channel reply listed requests from six hours earlier. A direct message
+    and a thread are one conversation and are not cut by time."""
+    async def scene(world):
+        old = {"user": "U1", "ts": "1000.1", "text": f"<@{BOT}> can you see the repository I sent?"}
+        new = {"user": "U1", "ts": "30000.1", "text": f"<@{BOT}> Lan will handle the experiments"}
+        world.recent["C1"] = [new, old]
+        world.recent["D1"] = [dict(new, text="Lan will handle the experiments"),
+                              dict(old, text="can you see the repository I sent?")]
+        model.answer = "Lan, you said."
+        await world.get(mention(text=f"<@{BOT}> who has the experiments?", ts="30100.1"))
+        block = conversation_block(model.calls[0])
+        assert "Lan will handle" in block and "repository" not in block
+        await world.get(dm(text="who has the experiments?", ts="30100.2"))
+        block = conversation_block(model.calls[1])
+        assert "Lan will handle" in block and "repository" in block
+    play(scene)
+
+
 def test_without_the_history_scope_the_reply_is_written_without_the_conversation(model, capsys):
     async def scene(world):
         world.history_error = RuntimeError("missing_scope")

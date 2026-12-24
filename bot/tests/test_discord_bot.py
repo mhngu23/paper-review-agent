@@ -554,7 +554,7 @@ def test_a_message_that_starts_no_task_gets_a_conversation_reply_not_the_help_te
         model.answer = "Hi. Send me a paper as a file or a GitHub link and I'll review it."
         msg = await world.send(ch.post(ALICE, "hi"))
         assert msg.said == [model.answer]
-        assert "<requester_message>\nhi\n</requester_message>" in model.calls[0]
+        assert "\nhi\n</requester_message>" in model.calls[0]
         assert f"<@{BOT.id}>" not in model.calls[0] and "What I cannot do" in model.calls[0]
         model.answer = "Sure, I've cancelled it."
         assert (await world.send(ch.post(ALICE, "who are you?"))).said == [discord_logic.HOW]
