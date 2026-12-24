@@ -2,6 +2,7 @@
 
 How to set up, run and use the review bot on Discord. The bot answers a direct message (DM),
 or a message that @mentions it in a server channel, with one first reply and then the review.
+In a server channel the review goes in a thread the bot opens on your message.
 
 Other connectors: [Slack](slack.md), [Teams](teams.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
@@ -35,9 +36,21 @@ Setup takes about 10 minutes. The PC has to stay on while people want reviews.
    mention the bot without the Message Content intent, and that is all the bot reads.
 5. **Optional: make it private.** Under **Bot**, turn off **Public Bot** so only you can add it
    to servers.
-6. **Invite it.** Under **OAuth2 → URL Generator**, pick the scope `bot` and the permissions
-   *View Channels*, *Send Messages*, *Send Messages in Threads*, *Attach Files* and *Read
-   Message History*. Open the generated URL and add the bot to your server.
+6. **Invite it.** Under **OAuth2 → URL Generator**, pick the scope `bot` and these permissions:
+
+   | Permission | What the bot uses it for |
+   |---|---|
+   | *View Channels* | To see the channels it is mentioned in. |
+   | *Send Messages* | The first reply, and a result when no thread could be opened. In a channel with watching on, also the introduction and the digest. |
+   | *Create Public Threads* | To open a thread on a request, where the progress updates and the result go. |
+   | *Send Messages in Threads* | To post the progress updates and the result in that thread, and the offers and reminders for a watched paper. |
+   | *Attach Files* | To upload the result as a file. |
+   | *Read Message History* | To find the earlier paper and review for a re-review or a discussion. |
+   | *Add Reactions* | The state reaction on a request (👀, ⏳, ✅, ⚠️). |
+
+   The generated URL ends in `permissions=309237746752`. Open it and add the bot to your server.
+   The same link written by hand, with the **Application ID** from **General Information**:
+   `https://discord.com/oauth2/authorize?client_id=YOUR_APPLICATION_ID&scope=bot&permissions=309237746752`
 7. **Allowlist.** In Discord, turn on **Settings → Advanced → Developer Mode**. Right-click
    each requester → **Copy User ID**, and put the IDs in `DISCORD_ALLOWED_USER_IDS`, separated
    by commas. Someone who is not listed gets a reply that shows their user ID, so they can
@@ -51,6 +64,33 @@ Setup takes about 10 minutes. The PC has to stay on while people want reviews.
     which is your own account. For a server you share with other people, create a separate
     GitHub account and put its token in `GITHUB_TOKEN`. The reason is in
     [Private repositories](#private-repositories).
+11. **Optional: watched papers.** Put the IDs of the channels where the bot may post unprompted
+    in `DISCORD_WATCH_CHANNEL_IDS`. [Watched papers](#watched-papers) says what it then does.
+
+### If the bot is already in your server
+
+A bot invited with this guide's earlier link has *View Channels*, *Send Messages*, *Send
+Messages in Threads*, *Attach Files* and *Read Message History*. Two permissions are new:
+*Add Reactions* and *Create Public Threads*. Add them in one of two ways:
+
+- Open the invite link from step 6 again and pick the same server. Afterwards look at the
+  bot's role as described next; if the two are still off, turn them on there.
+- Or, in Discord, open **Server Settings → Roles**, pick the bot's own role, and turn on
+  *Add Reactions* and *Create Public Threads*. Check that *Send Messages in Threads* is on too.
+
+If a channel has its own permission overrides, check the three there as well. No privileged
+intent is needed for any of this, and nothing changes in the Developer Portal.
+
+What is missing without them:
+
+| Missing | What you see |
+|---|---|
+| *Add Reactions* | No reaction on a request. Everything else works. |
+| *Create Public Threads* | The result is a reply in the channel, as before, and there are no progress updates. |
+| *Send Messages in Threads* (with *Create Public Threads*) | A thread is opened, the progress updates are lost, and the result is a reply in the channel. |
+
+Each of these prints one line per channel on the bot's console (`could not react in Discord
+channel ...`, `could not open a thread in Discord channel ...`).
 
 ## 3. Settings
 
@@ -62,12 +102,13 @@ All of these go in `.env`. IDs are separated by commas.
 | `DISCORD_ALLOWED_USER_IDS` | User IDs that may request reviews. | Nobody can. The bot prints a warning at startup. |
 | `DISCORD_ALLOWED_CHANNEL_IDS` | Channel IDs where @mentions are answered. | Any channel the bot can see. DMs from allowlisted users always work. |
 | `DISCORD_OWNER_USER_IDS` | User IDs of the owner. Only they get reviews of private repositories that the bot account itself owns. | Nobody gets those. |
+| `DISCORD_WATCH_CHANNEL_IDS` | Channel IDs where watching is on: a paper reviewed there becomes a watched paper, and the bot posts offers, reminders and a digest there unprompted. A thread counts as its parent channel. A DM is never watched. | Watching is off everywhere. |
 | `DISCORD_TEST_BOT_IDS` | User IDs of test bots that are answered like a requester. A test bot must also be in `DISCORD_ALLOWED_USER_IDS`. | Every other bot is ignored. |
 | `DISCORD_TEST_TOKEN` | The test bot's own token. Only `scripts/discord_smoke.py` reads it. | The smoke script can't run. The review bot is unaffected. |
 
 Settings shared by every connector (`REVIEW_MAX_BUDGET_USD`, `REVIEW_MAX_TURNS`,
-`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `ACK_STYLE`, `ACK_MODEL`, `ACK_TIMEOUT_SECONDS`,
-`GITHUB_TOKEN`,
+`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `DISCUSSION_MAX_BUDGET_USD`, `DISCUSSION_MAX_TURNS`,
+`ACK_STYLE`, `ACK_MODEL`, `ACK_TIMEOUT_SECONDS`, `WATCH_STATE_FILE`, `GITHUB_TOKEN`,
 `ANTHROPIC_API_KEY`) are listed in the [README](../settings.md#shared-settings).
 
 ## 4. Run it
@@ -78,7 +119,9 @@ python bot/discord_bot.py
 ```
 
 It prints `logged in as <name> (id <id>)` when it is connected. At startup it deletes any
-paper copies left by an earlier run. Stop it with Ctrl+C.
+paper copies left by an earlier run, and prints where watching is on: `watching is on in 1
+channel (DISCORD_WATCH_CHANNEL_IDS): <id>`, or `watching is off: DISCORD_WATCH_CHANNEL_IDS
+names no channel`. Stop it with Ctrl+C.
 
 ## 5. Use it
 
@@ -100,12 +143,36 @@ DM the bot, or @mention it in a channel, with one of these in the same message:
 Rules: one paper per message, and a file can be at most 20 MB. In a server the bot only sees
 messages that mention it.
 
-The bot replies once straight away (the first reply), then says nothing until the review. The
-review arrives as a reply to your message, with a mention, as a file named `review-<name>.md`.
-A review takes a few minutes. Reviews run one at a time, and you can have one waiting or
-running at a time.
+The bot puts 👀 on your message when it has seen the request, and replies once straight away
+(the first reply). In a server channel it then opens a thread on your message, named after the
+paper. The review arrives in that thread, with a mention, as a file named `review-<name>.md`.
+A request made inside a thread uses that thread. In a DM, or when the bot may not open a
+thread, the review is a reply to your message. A review takes a few minutes. Reviews run one
+at a time, and you can have one waiting or running at a time.
 
 Only send a paper you wrote or whose author agreed to the review.
+
+### Reactions and progress updates
+
+A message that starts a task carries one reaction of the bot, which shows where the task stands:
+
+| Reaction | Meaning |
+|---|---|
+| 👀 | The bot has seen the request, or is working on it. |
+| ⏳ | The task is waiting behind another one. It turns back to 👀 when the task starts. |
+| ✅ | The result is posted. |
+| ⚠️ | The task failed. |
+
+There is only ever one of these on a message. A message that gets the help text, or starts a
+discussion, gets none. If the request ends in an access request or the paper can't be fetched,
+the 👀 comes off again. When you say "done" after an invitation, the reaction is on that
+"done" message.
+
+While a task runs, the bot posts progress updates in the thread (in a DM, as plain messages):
+"Now reading the paper.", "Now checking 74 references.", "Now writing the review." Each stage
+is announced once. There is none in the first 60 seconds, so a short task gets none, and at
+most four per task. They are sent as silent messages. If no thread could be opened there are
+none.
 
 ### Add a note
 
@@ -184,16 +251,114 @@ bot read the chat, so it can find the earlier paper and review itself. The ways 
 In a server, each of these needs a mention of the bot. For a repository link, "fetched again"
 means the current state of the repository, so push the new version first.
 
-Two things to know:
+Things to know:
 
 - A new paper sent as an ordinary message, not as a reply to a review, is always a normal
   review, even if the note says "re-review".
 - In a server the bot can only read earlier messages that mentioned it, and its own.
+- Results are in threads, so the bot also looks in the thread you are writing in and in the
+  threads on your own messages in the channel. "re-review" said inside a paper's thread finds
+  that paper and its review.
+- Where a result is already posted, a reply is a re-review only when it has no words, or says
+  "re-review", "re-check", "review this" or a short request that ends in "again" ("look at it
+  again"). A reply with other words starts a discussion.
+
+### Discuss a result
+
+Once the bot has posted a result, you can talk to it about it: ask what a finding meant,
+disagree with one, or ask how to fix an issue. Mention the bot in the thread of the result and
+write your question. A reply to one of the bot's messages works too, as long as the reply's
+mention is left on.
+
+A message starts a discussion when it has words, no paper, no link, no task word and no
+re-review word, and the conversation holds a complete result of the bot. The conversation is:
+
+- the thread your message is in;
+- in a DM, the last 50 messages;
+- in a server channel, the thread on the message you reply to, and with no reply the latest
+  thread there that holds a result.
+
+What the bot does:
+
+- It fetches the paper again, as a re-review would, reads it together with the conversation,
+  and replies to your message. A long reply comes as several messages. Its copy of the paper is
+  deleted when the reply is sent.
+- If it can't get the paper again, it answers from the conversation alone and says so. It
+  never sends an access request for a discussion.
+- A discussion is not a task: no reaction, no first reply, no progress updates. It does not
+  wait behind a running review. One discussion reply is written at a time.
+- It starts nothing. If your question needs a task, such as a reference check, the reply names
+  the task and you ask for it. The posted review is not changed.
+- Any allowlisted requester can take part in the same thread.
+- The bot reads only messages addressed to it
+  ([decision record](../adr/0001-bot-reads-only-messages-addressed-to-it.md)), so every turn has to mention it. Of the
+  conversation it sees its own messages and the ones that mentioned it.
+
+Each discussion reply stops at `DISCUSSION_MAX_BUDGET_USD` or `DISCUSSION_MAX_TURNS`.
+
+### Watched papers
+
+Watching is off unless the owner turns it on for a channel.
+
+**For the owner.** Right-click the channel → **Copy Channel ID** (Developer Mode, as in set-up
+step 7), put the ID in `DISCORD_WATCH_CHANNEL_IDS` (several are separated by commas) and
+restart the bot. A thread belongs to its channel. A DM is never watched. The first time the bot
+starts with a channel named, it posts one introduction there that says what it will do and
+which words control it. The bot needs *Send Messages* in the channel for the introduction and
+the digest, and *Send Messages in Threads* for offers and reminders.
+
+**What happens in such a channel.** A complete review or re-review makes its paper a watched
+paper of the thread the result is in. The message with the result ends with the line "This
+paper is now watched; say "stop watching" to me in this thread to end it." A summary or a check
+does not make a paper watched. From then on:
+
+| | What the bot does |
+|---|---|
+| **Offer** | When the paper's GitHub repository has new commits, the bot posts an offer of a re-review in the thread. Reply "re-review" to the bot there to accept. Nothing runs until someone does. There is one offer until a review or re-review has run, however many commits follow. A paper sent as a file gets no offers. |
+| **Deadline** | Say `deadline 15 Jan` to the bot in the thread. It reads the date back in full. A new deadline replaces the old one. |
+| **Reminder** | At 09:00 on the day 7 days and the day 2 days before the deadline, the bot posts a reminder in the thread: the days left, how many major issues its latest review found, whether the repository changed since, and how to ask for a re-review. |
+| **Digest** | On Monday at 09:00 the bot posts one message in the channel, with an entry for each watched paper there that had a review, a new commit, a deadline change or a reminder since the last digest. In a week with none, there is no digest. |
+
+The control words, each said to the bot (with a mention) in the paper's thread:
+
+| Say | What it does |
+|---|---|
+| `re-review` | Starts a re-review of the thread's paper. This is how to accept an offer. |
+| `deadline <date>` | Sets the deadline. The bot understands `15 Jan`, `15 January 2027`, `Jan 15` and `2027-01-15`. Without a year it takes the next occurrence. A date in the past is refused and the old deadline stays. |
+| `stop watching` | Ends the offers, reminders and digest entries for this paper. A new review of it there starts watching again. |
+
+`deadline` and `stop watching` have to open the message: "what does the deadline mean?" is a
+discussion. They also work in the channel as a reply to the request or to the bot's message
+about it. Any allowlisted requester can use them, not only the one who sent the paper. A paper,
+a link or a task word in the same message wins, and the message starts that task.
+
+Limits to know:
+
+- The bot checks the repositories when it starts and every 6 hours, on GitHub, as the bot
+  account. That uses no Claude usage.
+- At most one unprompted message per watched paper per day. On the same day a reminder goes
+  first and the offer follows on a later day.
+- 09:00 and Monday are in the time zone of the PC the bot runs on. The PC has to be on: a
+  reminder or digest that fell due while the bot was off is sent at the next start if it is
+  less than a day late, and dropped otherwise.
+- The bot stops watching a paper 30 days after its latest review or re-review, and when it can
+  no longer read the repository.
+- Where watching is off, the first review result in a server channel ends once with a line
+  saying that watching exists, and `deadline` is answered with a line saying the owner has to
+  turn it on.
+- A channel taken out of `DISCORD_WATCH_CHANNEL_IDS` gets no more unprompted messages.
+- Watched papers are kept in a file on the PC, outside the repository
+  (`watched-papers-discord.json`; `WATCH_STATE_FILE` in the [settings](../settings.md#shared-settings)
+  moves it). It holds where each paper was reviewed, its repository, commits, dates and the
+  count of major issues, and no text of a paper or a review. The Slack bot keeps its own file,
+  so a paper watched on Discord is not known on Slack.
 
 ### What the bot will not do
 
-- Hold a conversation. Each message gets one first reply; a message with no paper gets the
-  help text.
+- Start a task that nobody asked for. A discussion, an offer and a reminder start nothing.
+- Discuss before there is a result. A message with no paper, where the bot has posted no
+  result, gets the help text.
+- Watch a paper in a DM, or in a channel the owner did not name.
 - Answer someone who is not on the allowlist, apart from the refusal that shows their user ID.
 - Read server messages that don't mention it, or answer in channels outside
   `DISCORD_ALLOWED_CHANNEL_IDS` when that is set.
@@ -221,8 +386,14 @@ Limits:
   works if your message with the link is among the last 50 in the chat and has not been
   reviewed since; otherwise the bot asks you to send the link again.
 - The bot looks back 50 messages for an earlier paper or review.
+- Progress updates: none in the first 60 seconds of a task, then at most four.
+- Each discussion reply stops at `DISCUSSION_MAX_BUDGET_USD` or `DISCUSSION_MAX_TURNS`, and one
+  is written at a time.
+- Watched papers: one unprompted message per paper per day, a check every 6 hours, and 30 days
+  of watching after the latest review.
 
-Verified live on Discord on 2026-12-24, by a test bot posting in a server channel:
+Verified live on Discord on 2026-12-24, by a test bot posting in a server channel, before the
+bot put results in threads:
 
 - a plain question with no paper;
 - a `.zip` of LaTeX source with a note;
@@ -233,6 +404,8 @@ Verified live on Discord on 2026-12-24, by a test bot posting in a server channe
 
 Not verified:
 
+- the state reactions, the threads and progress updates, discussion, and watched papers
+  (offers, deadlines, reminders, the digest): unit tests only, not yet run against Discord;
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - DMs with the current code;
 - `.pdf` and `.docx` through Discord in that session (they have unit tests).
@@ -251,6 +424,25 @@ A test bot is a second Discord application that plays a requester.
 
 Bots can't DM each other, so the test bot always mentions the review bot in a channel.
 
+A run prints the first reply, the messages in the thread the review bot opens on the request
+(the progress updates and the result), and then the reactions on the request. More checks:
+
+```powershell
+python scripts/discord_smoke.py --channel ID --file paper.zip --discuss "what did you mean by issue 1?"
+python scripts/discord_smoke.py --channel THREAD_ID --text "deadline 15 Jan" --replies 1
+python scripts/discord_smoke.py --channel THREAD_ID --text "re-review"
+```
+
+`--discuss` sends that text in the thread once the result is there and prints the discussion
+reply. `THREAD_ID` is the "sent message" value an earlier run printed: a thread has the ID of
+the message it hangs off. The test bot needs *Read Message History* to read the reactions and
+*Send Messages in Threads* to post in a thread.
+
+Discord gives a bot the text of a message only when the message mentions it or replies to it.
+The result and a discussion reply do. A progress update does not, so the script reports that
+one arrived without its text. To see the text, turn on the Message Content intent for the
+**test** application only and add `--message-content`. The review bot never needs that intent.
+
 ## 7. Troubleshooting
 
 | What you see | Cause | What to do |
@@ -266,4 +458,10 @@ Bots can't DM each other, so the test bot always mentions the review bot in a ch
 | "Private repos aren't set up on this bot" | The PC has no `GITHUB_TOKEN` and no `gh` login. | Send a zip, or the owner sets up a bot account. |
 | "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
 | "You already have a review in progress. I'll do one paper at a time." | Your earlier review has not finished. | Wait for it. |
+| No reaction on a request | The bot lacks *Add Reactions* in that channel. The console says `could not react in Discord channel ...` once. | The owner adds the permission ([how](#if-the-bot-is-already-in-your-server)). The task runs either way. |
+| The result is a reply in the channel, with no thread and no progress updates | The bot lacks *Create Public Threads* or *Send Messages in Threads* there. | The owner adds the permissions ([how](#if-the-bot-is-already-in-your-server)). |
+| The help text when you asked about a result | The message did not mention the bot in the result's thread, or the bot found no complete result in the conversation. | Mention the bot in the thread of the result. |
+| A re-review started when you only asked a question | The message had a re-review word: "re-review", "re-check", "review this", or it was a short message with no question mark that ended in "again". | Word the question differently. |
+| "Watching is off here, so I did not save a deadline." | The channel is not in `DISCORD_WATCH_CHANNEL_IDS`, or this is a DM. | The owner adds the channel ID and restarts the bot. |
+| "No paper is watched in this thread" | The thread has no watched paper: it was stopped, 30 days have passed, or the review ran before watching was on. | Ask for a review or re-review there. |
 | "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner restores the bundled skills with `git checkout -- skills/default`, then runs `python scripts/sync_skills.py` to confirm. |

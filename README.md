@@ -70,9 +70,18 @@ safety rules.
 | **Summarize** | A faithful one-page summary for a co-author, with numbers and locations and no evaluation | ✅ Available |
 | **Writing check** | AI-sounding prose, unclear claims, abstract and title, each with a concrete rewrite | ✅ Available |
 | **Reference check** | Whether each cited work exists and matches, with how it was checked | ✅ Available |
+| **State reactions** | One reaction of the bot on your request: 👀 when it has seen it, ⏳ while it waits behind another task, then ✅ when the result is posted or ⚠️ when the task failed | 🧪 Unit tests only |
+| **Progress updates** | Short messages in the thread of your request while a task runs, each naming the stage it has reached ("reading the paper", "checking 74 references", "writing the review"). On Discord the bot opens a thread on your request for them and for the result | 🧪 Unit tests only |
+| **Discussion** | Ask the bot what a finding meant, or disagree with one, in the thread of a result. It reads the paper again and answers; this is not a task and does not wait behind one | 🧪 Unit tests only |
+| **Watched papers** | In a channel where the owner turned it on, a reviewed paper is watched: an offer of a re-review when its repository has new commits, a reminder 7 and 2 days before a deadline you give it, and a digest on Monday. Nothing runs until someone asks | 🧪 Unit tests only |
 | **Reference finder**, **correctness check**, **idea check**, **code check**, **rebuttal** | | 🔜 Planned |
 | **Agents that discuss a paper among themselves**, with a person verifying the outcome | | 🔜 Planned |
 | **Other agent engines**: run the same tasks on OpenAI Codex or Cursor instead of Claude | | 🔜 Planned |
+
+The four rows marked 🧪 are what the bot does around a task, on Discord and Slack only. They
+are built and have unit tests, and have not yet been run against the real Discord or Slack.
+All four work with the bot reading only the messages addressed to it
+([decision record](docs/adr/0001-bot-reads-only-messages-addressed-to-it.md)).
 
 It reads a `.pdf`, a `.docx`, a `.tex` file, a `.zip` of LaTeX source, or a GitHub link, public
 or private. A note in the same message, such as *"focus on whether the experiments support the

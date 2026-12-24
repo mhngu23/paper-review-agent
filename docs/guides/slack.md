@@ -6,6 +6,8 @@ first reply, then the review.
 
 > **Status: verified live on 2026-12-24** by a test bot in a public channel, including a
 > re-review asked for inside a thread. Section 6 lists what was run and what is not verified.
+> The state reactions, progress updates, discussion and watched papers were built after that
+> run and have unit tests only.
 
 Other connectors: [Discord](discord.md), [Teams](teams.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
@@ -68,6 +70,7 @@ oauth_config:
       - chat:write
       - files:read
       - files:write
+      - reactions:write
 settings:
   event_subscriptions:
     bot_events:
@@ -166,6 +169,14 @@ If the manifest in this guide gains a scope after you installed the app, add it 
 5. If the **Bot User OAuth Token** on that page changed, paste the new one into `.env`.
 6. Restart the bot.
 
+**If you installed the app before `reactions:write` was in the manifest:** add
+`reactions:write` under **OAuth & Permissions → Scopes → Bot Token Scopes**, then reinstall the
+app to the workspace (**Install App → Reinstall to Workspace**) and restart the bot. Nothing
+else in the manifest changed: no new event, and the bot still receives only messages that
+mention it and direct messages. Until the reinstall Slack refuses the reactions, so a request
+gets none and the bot prints `could not react in Slack channel ...` once per channel.
+Everything else works.
+
 **If you installed the app from the earlier manifest** (without `channels:history` and
 `groups:history`): open the app at https://api.slack.com/apps, add the two scopes under
 **OAuth & Permissions → Scopes → Bot Token Scopes**, then reinstall the app to the workspace
@@ -181,9 +192,10 @@ What each entry is for:
 |---|---|
 | `app_mentions:read` + event `app_mention` | To receive a message that @mentions the bot in a channel it was added to. |
 | `im:history` + event `message.im` | To receive direct messages sent to the bot, and to read a thread in a direct message when you ask for a re-review there. |
-| `channels:history` (no event) | To read the thread of a message that mentions the bot and asks for a re-review, in a public channel the bot was added to. |
+| `channels:history` (no event) | To read the thread of a message that mentions the bot there, in a public channel the bot was added to: for the paper and earlier review of a re-review, and for the conversation of a discussion. |
 | `groups:history` (no event) | The same in a private channel. |
-| `chat:write` | To post first replies in a thread. |
+| `chat:write` | To post first replies, progress updates and discussion replies in a thread. In a channel with watching on, also the offers and reminders in a thread, and the introduction and the digest in the channel. |
+| `reactions:write` | To put the state reaction on a request and take it off again (`reactions.add`, `reactions.remove`). |
 | `files:read` | To download the paper attached to a message, with the bot token. |
 | `files:write` | To upload the review as `review-<name>.md`. |
 | `messages_tab_enabled` | So people can send the bot a direct message at all. |
@@ -193,8 +205,13 @@ What each entry is for:
 that @mention it, and direct messages. The manifest does not subscribe to `message.channels`
 or `message.groups`, so other channel messages are not delivered to it. The `channels:history`
 and `groups:history` scopes do make the bot able to read the messages of a channel it was added
-to through Slack's API. The code does that in one case only: when a message that mentions the
-bot asks for a re-review inside a thread, it reads that thread.
+to through Slack's API. The code does that in one case only: for a message that mentions the
+bot inside a thread, it reads that thread, to find the paper and the earlier review or to
+follow a discussion. This is a decision, not an accident of the setup
+([decision record](../adr/0001-bot-reads-only-messages-addressed-to-it.md)).
+
+The link to a review that the digest shows comes from `chat.getPermalink`, which needs no scope
+of its own. If Slack refuses it, the bot builds the link from the channel and message IDs.
 
 **If a paper attached to a channel mention gets the help reply.** In the live run on 2026-12-24
 a zip attached to a channel mention reached the bot and was reviewed. If the file does not
@@ -214,10 +231,11 @@ All of these go in `.env`. IDs are separated by commas.
 | `SLACK_APP_TOKEN` | App-level token (`xapp-...`) with `connections:write`. Opens the Socket Mode connection. | Same: a message and exit code 2. |
 | `SLACK_ALLOWED_USER_IDS` | Member IDs (`U...`) that may request reviews. | Nobody can. The bot prints a warning at startup. |
 | `SLACK_OWNER_USER_IDS` | Member IDs of the owner. Only they get reviews of private repositories that the bot account itself owns. | Nobody gets those. |
+| `SLACK_WATCH_CHANNEL_IDS` | Channel IDs (`C...`) where watching is on: a paper reviewed there becomes a watched paper, and the bot posts offers, reminders and a digest there unprompted. A direct message is never watched. | Watching is off everywhere. |
 
 Settings shared by every connector (`REVIEW_MAX_BUDGET_USD`, `REVIEW_MAX_TURNS`,
-`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `ACK_STYLE`, `ACK_MODEL`, `ACK_TIMEOUT_SECONDS`,
-`GITHUB_TOKEN`,
+`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `DISCUSSION_MAX_BUDGET_USD`, `DISCUSSION_MAX_TURNS`,
+`ACK_STYLE`, `ACK_MODEL`, `ACK_TIMEOUT_SECONDS`, `WATCH_STATE_FILE`, `GITHUB_TOKEN`,
 `ANTHROPIC_API_KEY`) are listed in the [README](../settings.md#shared-settings).
 
 ## 4. Run it
@@ -227,8 +245,9 @@ Settings shared by every connector (`REVIEW_MAX_BUDGET_USD`, `REVIEW_MAX_TURNS`,
 python bot/slack_bot.py
 ```
 
-At startup it deletes any paper copies left by an earlier run, then connects to Slack. Stop it
-with Ctrl+C.
+At startup it deletes any paper copies left by an earlier run, prints where watching is on
+(`watching is on in 1 channel (SLACK_WATCH_CHANNEL_IDS): C...`, or `watching is off:
+SLACK_WATCH_CHANNEL_IDS names no channel`), then connects to Slack. Stop it with Ctrl+C.
 
 To try it: in Slack, find the app under **Apps**, open its **Messages** tab and send it a
 paper. Then, in a channel the bot was added to, post `@Research Partner` with a paper attached.
@@ -253,13 +272,33 @@ in the same message:
 
 Rules: one paper per message, and a file can be at most 20 MB.
 
-The bot replies once straight away (the first reply) in a thread on your message, or in the
-thread your message is already in. It then says nothing until the review, which it uploads to
-the same thread as `review-<name>.md`, with a mention. If the upload fails, it posts the
-review as text in the thread instead. A review takes a few minutes. Reviews run one at a
-time, and you can have one waiting or running at a time.
+The bot puts 👀 on your message when it has seen the request, and replies once straight away
+(the first reply) in a thread on your message, or in the thread your message is already in.
+The review is uploaded to the same thread as `review-<name>.md`, with a mention. If the upload
+fails, it posts the review as text in the thread instead. A review takes a few minutes.
+Reviews run one at a time, and you can have one waiting or running at a time.
 
 Only send a paper you wrote or whose author agreed to the review.
+
+### Reactions and progress updates
+
+A message that starts a task carries one reaction of the bot, which shows where the task stands:
+
+| Reaction | Meaning |
+|---|---|
+| 👀 `eyes` | The bot has seen the request, or is working on it. |
+| ⏳ `hourglass_flowing_sand` | The task is waiting behind another one. It turns back to 👀 when the task starts. |
+| ✅ `white_check_mark` | The result is posted. |
+| ⚠️ `warning` | The task failed. |
+
+There is only ever one of these on a message. A message that gets the help text, or starts a
+discussion, gets none. If the request ends in an access request or the paper can't be fetched,
+the 👀 comes off again. When you say "done" after an invitation, the reaction is on that
+"done" message.
+
+While a task runs, the bot posts progress updates in the thread: "Now reading the paper.",
+"Now checking 74 references.", "Now writing the review." Each stage is announced once. There
+is none in the first 60 seconds, so a short task gets none, and at most four per task.
 
 ### Add a note
 
@@ -363,14 +402,98 @@ In memory the bot keeps only the text of its last successful review for each req
 the paper, and it forgets that when it restarts. A review it finds in a thread survives a
 restart, because Slack holds it.
 
+### Discuss a result
+
+Once the bot has posted a result, you can talk to it about it: ask what a finding meant,
+disagree with one, or ask how to fix an issue. Reply inside the thread of the result and, in a
+channel, mention the bot.
+
+A message starts a discussion when it is a reply in a thread that holds a complete result of
+the bot, and it has words, no paper, no link, no task word and no "re-review". What the bot
+does:
+
+- It gets the thread's paper again, as a re-review would, reads it together with the thread,
+  and posts the reply in the thread. A long reply comes as several messages. Its copy of the
+  paper is deleted when the reply is sent.
+- If it can't get the paper again, it answers from the thread alone and says so. It never
+  sends an access request for a discussion.
+- A discussion is not a task: no reaction, no first reply, no progress updates. It does not
+  wait behind a running review. One discussion reply is written at a time.
+- It starts nothing. If your question needs a task, such as a reference check, the reply names
+  the task and you ask for it. The posted review is not changed.
+- Any allowlisted requester can take part in the same thread. Of the thread, the bot is given
+  its own messages and those of people on the allowlist.
+- The bot reads only messages addressed to it
+  ([decision record](../adr/0001-bot-reads-only-messages-addressed-to-it.md)), so in a channel every turn has to mention it.
+
+Each discussion reply stops at `DISCUSSION_MAX_BUDGET_USD` or `DISCUSSION_MAX_TURNS`.
+
+### Watched papers
+
+Watching is off unless the owner turns it on for a channel.
+
+**For the owner.** Put the channel's ID in `SLACK_WATCH_CHANNEL_IDS` (several are separated by
+commas) and restart the bot. To find the ID, click the channel's name at the top of the
+channel; it is at the bottom of the window that opens, and starts with `C`. The bot has to be
+a member of the channel (`/invite @Research Partner`). A direct message is never watched. The
+first time the bot starts with a channel named, it posts one introduction there that says what
+it will do and which words control it. No scope beyond the manifest is needed.
+
+**What happens in such a channel.** A complete review or re-review makes its paper a watched
+paper of the thread it was posted in. The message with the result ends with the line "This
+paper is now watched; say "stop watching" to me in this thread to end it." A summary or a check
+does not make a paper watched. From then on:
+
+| | What the bot does |
+|---|---|
+| **Offer** | When the paper's GitHub repository has new commits, the bot posts an offer of a re-review in the thread. Reply "re-review" to the bot there to accept. Nothing runs until someone does. There is one offer until a review or re-review has run, however many commits follow. A paper sent as a file gets no offers. |
+| **Deadline** | Say `deadline 15 Jan` to the bot in the thread. It reads the date back in full. A new deadline replaces the old one. |
+| **Reminder** | At 09:00 on the day 7 days and the day 2 days before the deadline, the bot posts a reminder in the thread: the days left, how many major issues its latest review found, whether the repository changed since, and how to ask for a re-review. |
+| **Digest** | On Monday at 09:00 the bot posts one message in the channel, with an entry for each watched paper there that had a review, a new commit, a deadline change or a reminder since the last digest, and a link to its thread. In a week with none, there is no digest. |
+
+The control words, each said to the bot (with a mention) in the paper's thread:
+
+| Say | What it does |
+|---|---|
+| `re-review` | Starts a re-review of the thread's paper. This is how to accept an offer. |
+| `deadline <date>` | Sets the deadline. The bot understands `15 Jan`, `15 January 2027`, `Jan 15` and `2027-01-15`. Without a year it takes the next occurrence. A date in the past is refused and the old deadline stays. |
+| `stop watching` | Ends the offers, reminders and digest entries for this paper. A new review of it there starts watching again. |
+
+`deadline` and `stop watching` have to open the message: "what does the deadline mean?" is a
+discussion. Any allowlisted requester can use them, not only the one who sent the paper. A
+paper, a link or a task word in the same message wins, and the message starts that task.
+
+Limits to know:
+
+- The bot checks the repositories when it starts and every 6 hours, on GitHub, as the bot
+  account. That uses no Claude usage.
+- At most one unprompted message per watched paper per day. On the same day a reminder goes
+  first and the offer follows on a later day.
+- 09:00 and Monday are in the time zone of the PC the bot runs on. The PC has to be on: a
+  reminder or digest that fell due while the bot was off is sent at the next start if it is
+  less than a day late, and dropped otherwise.
+- The bot stops watching a paper 30 days after its latest review or re-review, and when it can
+  no longer read the repository.
+- Where watching is off, the first review result in a channel ends once with a line saying
+  that watching exists, and `deadline` is answered with a line saying the owner has to turn it
+  on.
+- A channel taken out of `SLACK_WATCH_CHANNEL_IDS` gets no more unprompted messages.
+- Watched papers are kept in a file on the PC, outside the repository
+  (`watched-papers-slack.json`; `WATCH_STATE_FILE` in the [settings](../settings.md#shared-settings)
+  moves it). It holds where each paper was reviewed, its repository, commits, dates and the
+  count of major issues, and no text of a paper or a review. The Discord bot keeps its own
+  file, so a paper watched on Slack is not known on Discord.
+
 ### What the bot will not do
 
-- Hold a conversation. Each message gets one first reply; a message with no paper gets the
+- Start a task that nobody asked for. A discussion, an offer and a reminder start nothing.
+- Discuss outside the thread of a result. A message with no paper, anywhere else, gets the
   help text.
+- Watch a paper in a direct message, or in a channel the owner did not name.
 - Answer someone who is not on the allowlist, apart from the refusal that shows their member
   ID. Their file is not downloaded.
-- React to channel messages that don't mention it. It reads other messages only in the thread
-  where you mention it and ask for a re-review, or name another task without a paper.
+- Answer channel messages that don't mention it. It reads other messages only in the thread
+  where you mention it.
 - Look up an earlier paper or review anywhere but that thread.
 - Open Overleaf links.
 - Review two papers from one message, or two papers for one requester at the same time.
@@ -396,6 +519,11 @@ Limits:
 - The link waiting on an invitation and the last review are held per requester, in memory
   only. Both are lost when the bot restarts.
 - A thread is read up to its first 1000 messages.
+- Progress updates: none in the first 60 seconds of a task, then at most four.
+- Each discussion reply stops at `DISCUSSION_MAX_BUDGET_USD` or `DISCUSSION_MAX_TURNS`, and one
+  is written at a time.
+- Watched papers: one unprompted message per paper per day, a check every 6 hours, and 30 days
+  of watching after the latest review.
 
 Verified live on Slack on 2026-12-24, by a test bot posting in a public channel:
 
@@ -413,6 +541,8 @@ event means and what the bot answers, are tested without Slack's SDK.
 
 Not verified live:
 
+- the state reactions, progress updates, discussion, and watched papers (offers, deadlines,
+  reminders, the digest): unit tests only, not yet run against Slack;
 - the summarize, writing check and reference check tasks (unit tests only; not run against a
   model);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
@@ -445,6 +575,7 @@ oauth_config:
       - files:write
       - channels:history
       - channels:read
+      - reactions:read
 settings:
   org_deploy_enabled: false
   socket_mode_enabled: false
@@ -474,6 +605,20 @@ python scripts/slack_smoke.py --channel C0123 --thread 1700000000.000100 --text 
 value an earlier run printed and posts inside that thread, which is how to check re-review
 inside a thread.
 
+A run prints the first reply, the progress updates and the result from the thread, and then
+the reactions on the request. More checks:
+
+```powershell
+python scripts/slack_smoke.py --channel C0123 --file paper.zip --discuss "what did you mean by issue 1?"
+python scripts/slack_smoke.py --channel C0123 --thread 1700000000.000100 --text "deadline 15 Jan" --replies 1
+```
+
+`--discuss` sends that text in the thread once the result is there and prints the discussion
+reply. To report the reactions the test app uses the `reactions:read` scope, which is in the
+manifest above. A test app made from the earlier manifest needs it added and a reinstall
+([how](#changing-the-apps-permissions-later)); without it the run still works and says that it
+could not read the reactions.
+
 Don't post an unpublished paper in a channel other people can read.
 
 ## 7. Troubleshooting
@@ -485,6 +630,11 @@ Don't post an unpublished paper in a channel other people can read.
 | The help reply to a channel mention that had a paper attached | Slack may not have sent the file with the mention. | The owner adds the events described under the [app manifest](#step-2-create-the-slack-app). Until then, send the paper in a direct message. |
 | "I couldn't find an earlier paper of yours to review again." after "re-review" in a thread | The thread has no paper from you, or the bot could not read it: the app lacks `channels:history` (or `groups:history` in a private channel). | Send the new version with the word "re-review". The owner adds the scopes and reinstalls the app (see the [app manifest](#step-2-create-the-slack-app)). |
 | "I couldn't download `name` from Slack." | The download with the bot token failed, for example because the `files:read` scope is missing, or the file is not stored on Slack (a Google Drive or other linked file). | Send it again or in a direct message. The owner checks the app's scopes. |
+| No reaction on a request; `could not react in Slack channel ...` on the console | The app lacks the `reactions:write` scope. | The owner adds it and reinstalls the app ([how](#changing-the-apps-permissions-later)). The task runs either way. |
+| The help text when you asked about a result | The message was not a reply inside the thread of a result, or the bot could not read the thread. | Reply in the result's thread and mention the bot. |
+| "Watching is off here, so I did not save a deadline." | The channel is not in `SLACK_WATCH_CHANNEL_IDS`, or this is a direct message. | The owner adds the channel ID and restarts the bot. |
+| "No paper is watched in this thread" | The message was not in a watched paper's thread, or the paper is no longer watched: it was stopped, 30 days have passed, or the review ran before watching was on. | Say it in the paper's thread, or ask for a review or re-review there. |
+| No introduction, offer or digest in a channel named in `SLACK_WATCH_CHANNEL_IDS` | The bot is not a member of the channel. The console says `could not post the ... in Slack channel ...`. | `/invite` the bot to the channel. An introduction that failed is not sent again. |
 | "I can review .docx, .pdf, .tex, .zip files; `name` isn't one." | Wrong file type. | Convert it, or zip the LaTeX source. |
 | "`name` is over 20 MB." | File too large. | Send a zip of just the paper, or a repository link. |
 | "Please send one paper per message (zip several files together)." | Two or more acceptable files in one message. | Zip them into one file. |

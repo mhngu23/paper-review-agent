@@ -18,6 +18,46 @@ flowchart LR
 The reviewer is the Claude Agent SDK, which runs your local Claude Code, with a locked set of
 skills. Each run gets a fresh temporary folder that is deleted afterwards.
 
+## Around a task, on Discord and Slack
+
+These parts are built and have unit tests. They have not yet been run against the real Discord
+or Slack, and none of them exists on Teams or the command line. The bot still reads only
+messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-addressed-to-it.md)).
+
+- **First reply.** A small model writes the bot's immediate answer. If that call takes longer
+  than `ACK_TIMEOUT_SECONDS` (5 seconds unless set), fixed text is sent instead. Each first
+  reply prints one line on the console with the time from message to reply and the part spent
+  in the model call. The cutoff also applies on Teams.
+- **State reactions.** The queue reports a job's states (waiting, started, finished, failed)
+  and the front end shows them as one reaction on the request: 👀 as soon as the message is
+  seen to be a task request, before any model call, ⏳ only while it waits behind another task,
+  then ✅ or ⚠️. A refused reaction is logged once per channel and costs nothing else.
+- **Progress updates.** The run reports each stage it reaches, told from its tool calls and the
+  text it starts to write: reading the paper, checking references, writing the result. The bot
+  posts each as a short message in the thread of the request. The limits are in one place
+  (`bot/progress.py`): nothing in the first 60 seconds, then at most four per task. On Discord
+  the bot opens a thread on the request for the progress updates and the result; in a DM, or
+  when it may not open a thread, the result is a reply as before.
+- **Discussion.** A message to the bot with no paper, link or task word, in a conversation that
+  holds an earlier result, gets a discussion reply. Fixed rules decide this, with no model
+  call. The reply comes from a second entry point (`backend/discuss.py`): the main model with
+  read-only access to a fresh copy of the paper, no web, no skills, no fixed format, under the
+  same tool policy as a review, capped by `DISCUSSION_MAX_BUDGET_USD` and
+  `DISCUSSION_MAX_TURNS`. It does not go through the queue: a lock allows one discussion reply
+  at a time, so at most one task and one discussion reply run together. The copy of the paper
+  is deleted when the reply is sent. If the paper can't be fetched again, the reply is written
+  from the conversation alone and says so.
+- **Watched papers.** In a channel the owner named (`DISCORD_WATCH_CHANNEL_IDS`,
+  `SLACK_WATCH_CHANNEL_IDS`), a complete review or re-review makes its paper a watched paper.
+  One module (`bot/watching.py`) owns what follows. A timer calls it at start and every 6
+  hours; it asks GitHub for each repository's latest commit and returns the messages that are
+  due: an offer of a re-review after new commits, a reminder at 09:00 7 and 2 days before a
+  deadline, a digest on Monday at 09:00, and one introduction per channel. At most one
+  unprompted message per watched paper per day, and watching ends 30 days after the latest
+  review. An offer starts nothing: a requester has to reply "re-review". "deadline <date>" and
+  "stop watching" are fixed rules answered with fixed text. The state is one JSON file per
+  connector outside the repository (`WATCH_STATE_FILE`), with no text of a paper or a review.
+
 ## Tasks and their skills
 
 A task is one kind of help with one paper. The requester's words select it
@@ -53,7 +93,10 @@ the workspace's `scratch/` folder.
   `TEAMS_ALLOWED_USER_IDS`.
 - **No retention.** The bot deletes its copy of the paper when the review ends, including on
   errors, and wipes leftovers at startup. No Claude transcript of the paper is saved. The copy
-  you uploaded to Discord, Slack or Teams stays until you delete your message.
+  you uploaded to Discord, Slack or Teams stays until you delete your message. The copy fetched
+  for a discussion reply is deleted when the reply is sent. The file of watched papers holds
+  where a paper was reviewed, its repository, commits, dates and the count of major issues,
+  and no text of a paper or a review.
 - **Untrusted input.** A paper may contain text that tries to steer the reviewer. A policy is
   enforced on every tool call: file access stays inside the temporary workspace, the shell can
   only run the bundled skill scripts, and web fetching is off, so the paper can't be sent
@@ -70,13 +113,18 @@ the workspace's `scratch/` folder.
 |---|---|
 | `docs/guides/` | One guide per connector: [cli](guides/cli.md), [discord](guides/discord.md), [slack](guides/slack.md), [teams](guides/teams.md) |
 | `backend/review.py`, `backend/policy.py` | Reviewer and tool policy |
+| `backend/stages.py` | Which stage a run has reached, told from its tool calls and text |
+| `backend/discuss.py` | The entry point for a discussion reply, beside the reviewer |
 | `backend/tasks.py` | The tasks: the words that select each, its instructions, output and skills |
 | `backend/sources.py` | GitHub links and Word conversion |
 | `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py`, `bot/slack_bot.py` | Shared queue and file checks, and the three adapters ([bot/README.md](../bot/README.md)) |
 | `bot/chat_logic.py`, `bot/teams_logic.py`, `bot/slack_logic.py` | What the Teams and Slack bots do with a message: the shared decisions, and each platform's settings and wording |
-| `bot/replies.py` | First replies: model-written, with fixed text as the fallback |
+| `bot/replies.py` | First replies: model-written, with fixed text as the fallback and after the cutoff; the timing line |
+| `bot/reactions.py`, `bot/progress.py` | The state reaction on a request, and the progress updates with their limits |
+| `bot/discussion.py` | Discussion replies: the conversation handed to the model, one reply at a time |
+| `bot/watching.py` | Watched papers: offers, deadlines, reminders, the digest, and the state file |
 | `skills/` | Default skill set (locked: list and pinned hashes, changes need code-owner approval), this repo's own skills in `skills/own/` (committed), and optional local extras; third-party skill files are synced, not committed ([details](../skills/README.md)) |
-| `scripts/` | `sync_skills.py`; `discord_smoke.py` and `slack_smoke.py` send one message as the test bot |
+| `scripts/` | `sync_skills.py`; `check_docs.py`; `discord_smoke.py` and `slack_smoke.py` send one message as the test bot and print the replies, the thread's messages and the reactions |
 | `infra/` | Pointers to the guides, and the Teams manifest template ([infra/teams/manifest.json](../infra/teams/manifest.json)) |
 
 Run the tests with `python -m pytest backend/tests bot/tests`.

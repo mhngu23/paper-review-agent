@@ -7,6 +7,12 @@ an @mention in a channel or group chat, with one first reply and then the review
 > tenant, and the setup steps below have not been checked end to end. Section 6 lists what is
 > not verified.
 
+**Not on Teams yet.** The state reactions, progress updates, discussion and watched papers
+(offers, deadlines, reminders, the digest) that the [Discord](discord.md) and [Slack](slack.md)
+guides describe are not available on Teams. Here the bot works as this guide says: one first
+reply, then the result. One shared setting does apply: `ACK_TIMEOUT_SECONDS`, the longest the
+small model may take over a first reply before fixed text is sent.
+
 Other connectors: [Discord](discord.md), [Slack](slack.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
 
