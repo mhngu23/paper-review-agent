@@ -70,9 +70,13 @@ messages that didn't mention the bot can't be read without the Message Content i
 
 `Handler` does not decide what a message asks for: it reports what the message shows to the
 shared rules (bot/discord_logic.py, which is bot/chat_logic.py's `decide` set up for Discord),
-looks up in history what they ask for, asks again, and carries the answer out. It only touches
-the few message attributes the tests' fakes provide. `ReviewBot` is the thin discord.py client
-around it.
+looks up in history what they ask for and asks again. Nor does it carry the answer out: the
+shared `chat_logic.Handler.carry_out` fetches the repository, queues the job and writes the first
+reply with the consent note, as it does for Slack and Teams. What is left here is Discord's own:
+reading messages, history and threads, which message is the access request of a waiting link,
+replies, reactions, typing, the thread a result goes in and the line it ends with. It only
+touches the few message attributes the tests' fakes provide. `ReviewBot` is the thin discord.py
+client around it.
 """
 
 from __future__ import annotations
@@ -100,7 +104,7 @@ import reactions  # noqa: E402
 import replies  # noqa: E402
 import watching  # noqa: E402
 from chat_logic import ACCESS_REQUEST, EARLIER_RESULT, MESSAGE, REVIEW, WAITING_LINK  # noqa: E402
-from discord_logic import CONSENT_NOTE, HISTORY_LIMIT, PLATFORM  # noqa: E402
+from discord_logic import HISTORY_LIMIT, PLATFORM, Action  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 THREAD_NAME_LIMIT = 100          # Discord's limit on a thread's name
@@ -121,17 +125,18 @@ class Handler:
     def __init__(self, queue: core.ReviewQueue, *, fetch=core.fetch_github,
                  discussions: discussion.Discussions | None = None, watching: watching.Watching | None = None,
                  clock: Callable[[], datetime] | None = None) -> None:
-        self.queue, self.fetch, self.me = queue, fetch, None
+        # Carries out what is decided here, as it does for Slack and Teams: the fetch, the queue, the
+        # first reply, the consent note. It holds the queue, the fetch and the allowlist.
+        self.shared = chat_logic.Handler(PLATFORM, queue, fetch=fetch)
+        self.me = None
         # Watched papers: none unless the client gives a Watching. The time is the owner's local time.
         self.watching = watching
         self.clock = clock or (lambda: datetime.now().astimezone())
         self.watch_channels = core.id_set(WATCH_SETTING)
         self.discussions = discussions or discussion.Discussions()   # a fake discussion function in tests
-        self.allowed_users = core.id_set("DISCORD_ALLOWED_USER_IDS")
+        self.allowed_users, self.owners = self.shared.allowed_users, self.shared.owners
         self.allowed_channels = core.id_set("DISCORD_ALLOWED_CHANNEL_IDS")
-        self.owners = core.id_set("DISCORD_OWNER_USER_IDS")
         self.test_bots = core.id_set("DISCORD_TEST_BOT_IDS")
-        self.greeted: set[int] = set()   # users who have seen the consent note
         # (channel, requester) -> (the access request's message ID, the message with the link).
         # In memory only: after a restart, "done" falls back to the recent history.
         self.pending: dict[tuple[int, int], tuple[int, object]] = {}
@@ -140,6 +145,10 @@ class Handler:
         self._send_refused: set[int] = set()     # for a result that could not be sent in its thread
         self._progress_refused: set[int] = set()  # and for a refused progress update
         self._due_refused: set[tuple[str, str]] = set()   # (kind, channel) of due messages that failed
+
+    # The queue and the fetch are the shared handler's; tests swap them here.
+    queue = property(lambda self: self.shared.queue, lambda self, queue: setattr(self.shared, "queue", queue))
+    fetch = property(lambda self: self.shared.fetch, lambda self, fetch: setattr(self.shared, "fetch", fetch))
 
     # ---------- what is this message about? ----------
 
@@ -474,8 +483,8 @@ class Handler:
             core.log(f"could not record the review in Discord channel {msg.channel.id} as a watched paper: "
                      f"{type(e).__name__}: {e}")
 
-    async def _control(self, msg, referenced, word: tuple[str, str]) -> None:
-        """Carry out "deadline <date>" or "stop watching" and reply with the fixed answer. The
+    async def _control(self, msg, referenced, word: tuple[str, str]) -> str:
+        """Carry out "deadline <date>" or "stop watching" and return the fixed answer. The
         paper is that of the thread msg is in; for a message in a server channel, that of the
         thread on the message it replies to (or on the request the bot's message there answered),
         else that of the channel."""
@@ -488,10 +497,8 @@ class Handler:
                     break
         keys = [self._watch_key(place) for place in places]
         channel, thread = next((key for key in keys if self.watching.is_watched(WATCH_PLATFORM, *key)), keys[0])
-        answer = await asyncio.to_thread(self.watching.control, WATCH_PLATFORM, channel, thread, word,
-                                         self.clock(), on=self._watching_on(msg))
-        await msg.reply(answer)                    # fixed text: no model call
-        replies.reply_sent()
+        return await asyncio.to_thread(self.watching.control, WATCH_PLATFORM, channel, thread, word,
+                                       self.clock(), on=self._watching_on(msg))
 
     async def tick(self, send: Callable[[int, str], Awaitable[object]]) -> None:
         """Send what is due for the watched papers now: the introduction of each channel that
@@ -516,14 +523,6 @@ class Handler:
                                                          f"{message.channel}: {type(e).__name__}: {e}")
 
     # ---------- handling ----------
-
-    async def _say(self, msg, fixed: str):
-        """Send a first reply: fixed, reworded as an answer to what the requester wrote."""
-        async with msg.channel.typing():
-            text = await replies.natural(fixed, self._note(msg))
-        sent = await msg.reply(text)
-        replies.reply_sent()
-        return sent
 
     def _state_reaction(self, msg) -> core.StateFn:
         """The state callback for the request in msg: it keeps the bot's one state reaction on
@@ -598,14 +597,15 @@ class Handler:
         if not self._addressed(msg):
             return
         replies.start_timing("discord")
-        me = str(self.me.id)
-        if str(msg.author.id) not in self.allowed_users:
+        me, uid = str(self.me.id), str(msg.author.id)
+        if uid not in self.allowed_users:
             # The owner may always say "deadline <date>" and "stop watching", and nothing else.
             word = None
-            if self.watching is not None and str(msg.author.id) in self.owners:
+            if self.watching is not None and uid in self.owners:
                 word = chat_logic.owner_word(PLATFORM, msg.content, attached=bool(msg.attachments), bot_name=me)
             if word:
-                await self._control(msg, await self._referenced(msg), word)
+                await msg.reply(await self._control(msg, await self._referenced(msg), word))   # fixed text
+                replies.reply_sent()
                 return
             await msg.reply(PLATFORM.not_allowed.format(id=msg.author.id))   # fixed text: strangers get no model call
             replies.reply_sent()
@@ -619,7 +619,7 @@ class Handler:
         known = {"bot_name": me, "pending": waiting is not None, "watching": self.watching is not None}
         looked_up: set[str] = set()
 
-        on_state, begun, job = self._state_reaction(msg), False, None
+        on_state, begun, handed_over = self._state_reaction(msg), False, False
 
         async def begin() -> None:
             """msg is a task request: the eyes go on and the bot shows as typing, before the paper
@@ -662,79 +662,70 @@ class Handler:
                             known["remembered"] = previous is not None
                     action = discord_logic.decide(msg.content, files, looked_up=looked_up, **known)
 
-                if action.kind == "control":
-                    await self._control(msg, referenced, action.word)
-                    return
-                if action.kind == "discuss":
-                    await self._discuss(msg, action.note, *talk)
-                    return
-                if action.kind == "say":
-                    await self._say(msg, action.text)
-                    return
-                note = action.note
-                if action.kind == "retry":                 # the invitation is done: a normal review of that link
-                    source_msg = link_msg or waiting[1]
-                    found, note = self._paper_and_note(source_msg)
-                elif found is None:                        # the paper is in this message
-                    found = ("att", msg.attachments[action.file]) if action.kind == "review" else ("gh", action.link)
-                    if action.rereview:                    # a new version, sent as a reply to its review
-                        previous = await self._review_text(referenced)
-                await begin()
-                job = await self._job(msg, key, source_msg, found, note, previous if action.rereview else None,
-                                      on_state)
+                paper = None
+                if action.kind in ("review", "fetch", "retry"):
+                    note = action.note
+                    if action.kind == "retry":             # the invitation is done: a normal review of that link
+                        source_msg = link_msg or waiting[1]
+                        found, note = self._paper_and_note(source_msg)
+                    elif found is None:                    # the paper is in this message
+                        found = (("att", msg.attachments[action.file]) if action.kind == "review"
+                                 else ("gh", action.link))
+                        if action.rereview:                # a new version, sent as a reply to its review
+                            previous = await self._review_text(referenced)
+                    await begin()
+                    # The task is the one the paper's whole note names, a link in it included; only a
+                    # review is compared with an earlier review.
+                    task = core.tasks.choose(note)
+                    rereview = action.rereview and task == core.tasks.DEFAULT
+                    kind, paper = found
+                    action = (Action("review", note, file=0, task=task, rereview=rereview) if kind == "att"
+                              else Action("fetch", note, link=paper, task=task, rereview=rereview))
+                    self.pending.pop(key, None)            # this paper replaces a link that was waiting here
+                elif action.kind == "say":
+                    await typing.enter_async_context(msg.channel.typing())     # while it is reworded
+                handed_over = True
+                await self._carry_out(msg, action, paper, source_msg, previous, on_state, typing,
+                                      referenced=referenced, talk=talk)
             finally:
-                if job is None and begun:
+                if begun and not handed_over:
                     on_state(core.DROPPED)
-            if job is None:
-                return
-            label, ahead, previous, task = job
-            text = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
-        if msg.author.id not in self.greeted:
-            self.greeted.add(msg.author.id)
-            text += f"\n-# {CONSENT_NOTE}"
-        await msg.reply(text)
-        replies.reply_sent()
 
-    async def _job(self, msg, key, source_msg, found, note: str | None, previous: str | None,
-                   on_state: core.StateFn):
-        """Get the paper found for msg's request and give the job to the review queue. Returns
-        (label, jobs ahead, the review to compare with, task), or None when the requester was
-        told why there is no job."""
-        self.pending.pop(key, None)
-        inbox = core.new_inbox()
-        kind, item = found
-        task = core.tasks.choose(note)
-        commit = None                              # of a repository whose review will be watched
-        if kind == "att":
-            path, label = inbox / Path(item.filename).name, item.filename
-            try:
-                await item.save(path)
-            except Exception:                      # e.g. the message was deleted: keep no partial copy
-                core._rmtree(inbox)
-                raise
-        else:
-            try:
-                if task == core.tasks.DEFAULT and self._watching_on(msg):
-                    # Asked just before the fetch, so a commit pushed while the review runs is new.
-                    commit = await asyncio.to_thread(self.watching.latest_commit,
-                                                     f"{item.owner}/{item.repo}", item.ref)
-                path = await asyncio.to_thread(self.fetch, item, inbox,
-                                               requester_is_owner=str(msg.author.id) in self.owners)
-                commit = core.fetched_commit(path) or commit     # the fetch knows best, when it says
-            except core.SourceError as e:
-                core._rmtree(inbox)
-                sent = await self._say(msg, str(e))
-                if isinstance(e, core.AccessNeeded):
-                    self.pending[key] = (sent.id, source_msg)
-                return None
-            except Exception:                      # anything unexpected: still keep no copy
-                core._rmtree(inbox)
-                raise
-            label = item.label
-        if task != core.tasks.DEFAULT:
-            previous = None                        # only a review is compared with an earlier review
-
+    async def _carry_out(self, msg, action: Action, paper, source_msg, previous: str | None, on_state: core.StateFn,
+                         typing: contextlib.AsyncExitStack, *, referenced, talk) -> None:
+        """Hand the decision for msg to the shared handler, with what is Discord's own: every
+        first reply is a reply to msg, sent once the typing has ended; the progress updates and
+        the result go where `_place` says. paper: the attachment or the link of a task
+        (action.file, action.link), found in source_msg. referenced and talk are what was looked
+        up for a control word and for a discussion."""
+        key, access_needed = (msg.channel.id, msg.author.id), False
+        files = [paper] if action.kind == "review" else []
+        fetched = {"link": None, "commit": None}   # the repository of the task's paper and its commit
         place: asyncio.Task | None = None          # set as soon as the job is accepted
+
+        async def send(text: str) -> None:         # only ever a first reply
+            await typing.aclose()
+            sent = await msg.reply(text)
+            replies.reply_sent()
+            if access_needed:                      # that was the access request for the link in source_msg
+                self.pending[key] = (sent.id, source_msg)
+
+        def on_access_needed() -> None:
+            nonlocal access_needed
+            access_needed = True
+
+        async def before_fetch(link, task: str) -> None:
+            # Asked just before the fetch, so a commit pushed while the review runs is new.
+            if task == core.tasks.DEFAULT and self._watching_on(msg):
+                fetched["commit"] = await asyncio.to_thread(self.watching.latest_commit,
+                                                            f"{link.owner}/{link.repo}", link.ref)
+
+        def on_link(link, commit: str | None) -> None:
+            # Only an accepted job gets a thread. It is opened while the first reply is written; the
+            # progress updates and the result wait for it.
+            nonlocal place
+            fetched["link"], fetched["commit"] = link, commit or fetched["commit"]    # the fetch knows best
+            place = asyncio.ensure_future(self._place(msg, paper.filename if link is None else link.label))
 
         async def post(text: str) -> None:
             where = await place
@@ -744,26 +735,23 @@ class Handler:
         on_progress, progress_posted = progress.serial_poster(post, lambda e: self._log_once(
             self._progress_refused, msg.channel.id, "could not post a progress update", e))
 
-        async def reply(result: core.ReviewResult) -> None:
+        async def deliver(label: str, result: core.ReviewResult) -> None:
             await progress_posted()                # the result is the last message of the task
             closing, watch = await self._closing(msg, result)
             sent = await self._send_review(msg, await place, label, result, closing)
             if watch:
-                await self._record(msg, sent, label, result, item if kind == "gh" else None, commit)
+                await self._record(msg, sent, label, result, fetched["link"], fetched["commit"])
 
-        try:
-            ahead = self.queue.submit(core.Job(str(msg.author.id), path, reply, note=note,
-                                               previous_review=previous, task=task), on_state, on_progress)
-        except core.AlreadyQueued:
-            await self._say(msg, "You already have a review in progress. I'll do one paper at a time.")
-            return None
-        except core.QueueFull:
-            await self._say(msg, "The queue is full right now. Please try again later.")
-            return None
-        # Only an accepted job gets a thread. It is opened while the first reply is written; the
-        # progress updates and the result wait for it.
-        place = asyncio.ensure_future(self._place(msg, label))
-        return label, ahead, previous, task
+        async def discuss() -> None:
+            await self._discuss(msg, action.note, *talk)
+
+        async def control(word: tuple[str, str]) -> str:
+            return await self._control(msg, referenced, word)
+
+        await self.shared.carry_out(str(msg.author.id), action, files, send, deliver, said=self._note(msg),
+                                    previous=previous, on_state=on_state, on_progress=on_progress,
+                                    discuss=discuss, control=control, on_link=on_link,
+                                    before_fetch=before_fetch, on_access_needed=on_access_needed)
 
     async def _send_review(self, msg, place, label: str, result: core.ReviewResult, closing: str = ""):
         """Post the result of the request in msg and return the message that holds it. place is

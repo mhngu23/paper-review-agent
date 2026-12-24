@@ -1,13 +1,18 @@
 """What a chat front end does with a message, free of any chat SDK so it runs in tests.
 
-Shared by the front ends that can't read chat history (Teams, Slack). `decide` turns plain
-values (the text, the files, what is remembered) into an `Action`. `Handler` carries it out:
-it fetches repositories, queues reviews, writes the first reply and keeps the per-requester
-memory. A `Platform` holds what differs between front ends: the settings that name the
-allowlist and the owners, the wording that mentions the chat app, and how the bot's own
-mention is taken out of a note. bot/teams_logic.py and bot/slack_logic.py each define one.
+Shared by every front end. `decide` turns plain values (the text, the files, what is
+remembered) into an `Action`. `Handler` carries it out: it fetches repositories, queues reviews
+and writes the first reply. A `Platform` holds what differs between front ends: the settings
+that name the allowlist and the owners, the wording that mentions the chat app, and how the
+bot's own mention is taken out of a note. bot/teams_logic.py, bot/slack_logic.py and
+bot/discord_logic.py each define one.
 
-Two things are remembered per requester, in memory only and lost on restart:
+`Handler` has two ways in. `handle` is for the front ends that can't read chat history at will
+(Teams, Slack): it decides with what it remembers and carries the answer out. `carry_out` is the
+second half alone, for a front end that has decided already (Discord, below); it remembers
+nothing but who has seen the consent note.
+
+`handle` remembers two things per requester, in memory only and lost on restart:
 - the repository link that is waiting on an invitation, retried (as a normal review) when
   the requester says the invitation is done ("done", "invited", "try again": core.DONE_WORDS)
   in the conversation where they sent the link, when the front end names it (Slack does).
@@ -36,9 +41,11 @@ what it found there: an earlier paper to work on again and the earlier review to
 and Slack as they are: what the message replies to (the access request, one of the bot's reviews,
 another message) and that the earlier paper is a file. Discord reads history, which costs calls,
 so its `Platform` says `looks_up` (bot/discord_logic.py): `decide` answers "look up" with what it
-needs, and the front end looks that up and asks again (`Handler.handle` in bot/discord_bot.py,
-which still carries the answer out itself). `owner_word` is the one rule for an owner who is not
-on the allowlist.
+needs, and the front end looks that up and asks again (`Handler.handle` in bot/discord_bot.py),
+then hands the final `Action` to `Handler.carry_out` here. What Discord remembers it keeps
+itself: the waiting link per channel and requester, with the message that asked for the
+invitation; the earlier review it reads from history. `owner_word` is the one rule for an owner
+who is not on the allowlist.
 """
 
 from __future__ import annotations
@@ -101,6 +108,8 @@ class Platform:
     task_needs_paper: str | None = None       # looks_up: a task other than a review was named, no paper found
     # False where the earlier review comes from history: a re-review without one is a plain review.
     says_no_earlier_review: bool = True
+    # What the first reply to a requester's first task ends with: the consent note, as the chat app shows it.
+    consent: str = f"\n\n{CONSENT_NOTE}"
 
 
 @dataclass
@@ -256,7 +265,8 @@ def safe_name(filename: str) -> str:
 
 
 class Handler:
-    """Carries out `decide` for each message and holds what is remembered per requester."""
+    """Carries out `decide` for each message. `handle` also decides, and holds what is remembered
+    per requester for that; `carry_out` takes a decision made elsewhere."""
 
     def __init__(self, platform: Platform, queue: core.ReviewQueue, *, fetch=core.fetch_github) -> None:
         self.platform, self.queue, self.fetch = platform, queue, fetch
@@ -284,9 +294,12 @@ class Handler:
                      control: ControlFn | None = None,
                      on_link: Callable[[object, str | None], None] | None = None,
                      before_fetch: Callable[[object, str], Awaitable[None]] | None = None) -> None:
-        """files have .filename and .content (bytes); one that was refused before its download has
-        .declared_size instead of its bytes. send posts a first reply now; deliver(label, result)
-        posts the review later and must work after this call has returned.
+        """Decide what one message asks for, with what is remembered for its requester, and
+        carry that out (`carry_out`, which describes send, deliver, on_state, on_progress,
+        on_link and before_fetch).
+
+        files have .filename and .content (bytes); one that was refused before its download has
+        .declared_size instead of its bytes.
 
         What the front end found in earlier messages, if it can read them: previous is the text
         of an earlier review for this requester, used for a re-review before the remembered one;
@@ -297,30 +310,16 @@ class Handler:
         waiting on an invitation is retried only where it was sent, so "done" said in a channel
         never brings the review of a link from a direct message into that channel.
 
-        on_state, if the front end gives one, is called with each state of the request: with
-        core.RECEIVED as soon as the message is seen to ask for a task, before a repository is
-        fetched and before any model call, then by the review queue for the job (core.QUEUED, ...),
-        or with core.DROPPED if the request ends without a job. A front end that can tell earlier
-        that a message asks for a task (Slack, before it downloads the file) may report
-        core.RECEIVED itself first; a message that then only gets a fixed reply is reported as
-        core.DROPPED.
-
-        on_progress, if the front end gives one, is called by the review queue with the text of
-        each progress update while the task runs (bot/progress.py); the front end posts it.
+        A front end that can tell before this call that a message asks for a task (Slack, before
+        it downloads the file) may report core.RECEIVED to on_state itself first; a message that
+        then only gets a fixed reply is reported as core.DROPPED.
 
         discuss is given when the conversation holds an earlier result of the bot. A message that
         `decide` then takes for a discussion is answered by awaiting it and by nothing else: no
         first reply, no state, no job.
 
         control is given by a front end with watched papers. A message that `decide` then takes
-        for "deadline <date>" or "stop watching" is answered with what it returns, as it is.
-
-        on_link, if given, is called once the paper of a task request is known: with its GitHub
-        link and the commit the fetch named (core.fetched_commit; None when it named none), or
-        with None and None for a paper sent as a file.
-
-        before_fetch, if given, is awaited with the link and the task just before a repository
-        is fetched, so a front end with watched papers can note the commit it is at."""
+        for "deadline <date>" or "stop watching" is answered with what it returns, as it is."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
@@ -333,6 +332,75 @@ class Handler:
                         earlier_link=earlier_link, earlier_result=discuss is not None,
                         watching=control is not None)
         said = action.note
+        if action.kind == "retry":                    # the link asked about earlier, with the task asked then
+            link, note = waiting[0], waiting[1]
+            action = Action("fetch", note, link=link, task=core.tasks.choose(note))
+        if action.kind in ("review", "fetch"):
+            # A paper sent now replaces a link that was waiting. A paper looked up from earlier
+            # messages leaves it waiting, unless it is that very link.
+            if not earlier or (uid in self.pending and self.pending[uid][0] == action.link):
+                self.pending.pop(uid, None)
+
+        def wait_for_invitation() -> None:
+            self.pending[uid] = (action.link, action.note, place)
+
+        async def remember(label: str, result: core.ReviewResult) -> None:
+            # Only a complete review is remembered: a failed or partial one never replaces a good
+            # one, and a summary or a check is never used as a previous review.
+            if not result.is_error and action.task == core.tasks.DEFAULT:
+                self.last_review[uid] = result.text
+            await deliver(label, result)
+
+        await self.carry_out(uid, action, files, send, remember, said=said,
+                             previous=lambda: previous or self.last_review.get(uid),
+                             on_state=on_state, on_progress=on_progress, discuss=discuss, control=control,
+                             on_link=on_link, before_fetch=before_fetch, on_access_needed=wait_for_invitation)
+
+    async def carry_out(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
+                        said: str | None, previous: str | Callable[[], str | None] | None = None,
+                        on_state: core.StateFn | None = None, on_progress: core.ProgressFn | None = None,
+                        discuss: DiscussFn | None = None, control: ControlFn | None = None,
+                        on_link: Callable[[object, str | None], None] | None = None,
+                        before_fetch: Callable[[object, str], Awaitable[None]] | None = None,
+                        on_access_needed: Callable[[], None] | None = None) -> None:
+        """Carry out what a message from uid was decided to ask for. `handle` ends here; a front
+        end that decides itself, because it looks things up between two asks of `decide`
+        (Discord), starts here. Nothing remembered per requester is read or written, except who
+        has seen the consent note: the waiting link and the last review belong to whoever
+        decided. So action.kind is never "retry" or "look up": the one who remembers the waiting
+        link hands it over as a "fetch".
+
+        files: the file a "review" names (action.file) has .filename and either .content (bytes)
+        or, when the front end has not downloaded it, an awaitable .save(path) (a Discord
+        attachment). said: what the requester wrote, which a fixed reply is reworded as an answer
+        to. previous: the review a task with action.rereview is compared with (or a callable that
+        gives it once the paper is there).
+
+        send posts a first reply now; deliver(label, result) posts the result later and must work
+        after this call has returned.
+
+        on_state, if the front end gives one, is called with each state of the request: with
+        core.RECEIVED as soon as the action is seen to be a task, before a repository is fetched
+        and before any model call, then by the review queue for the job (core.QUEUED, ...), or
+        with core.DROPPED if the request ends without a job. A front end may have reported
+        core.RECEIVED itself already.
+
+        on_progress, if the front end gives one, is called by the review queue with the text of
+        each progress update while the task runs (bot/progress.py); the front end posts it.
+
+        discuss writes and posts the reply to a "discuss" and control carries out a "control"
+        and returns the fixed answer; the front end that can get such an action gives them.
+
+        before_fetch, if given, is awaited with the link and the task just before a repository
+        is fetched, so a front end with watched papers can note the commit it is at.
+
+        on_link, if given, is called once the review queue has taken the job, before the first
+        reply is written: with the paper's GitHub link and the commit the fetch named
+        (core.fetched_commit; None when it named none), or with None and None for a paper sent
+        as a file. It is not called for a request that ends without a job.
+
+        on_access_needed, if given, is called when the bot account cannot see the repository,
+        just before the access request is sent (the next thing `send` gets)."""
         if action.kind == "control":
             core.report(on_state, core.DROPPED)
             await send(await control(action.word))    # fixed text: no model call
@@ -350,45 +418,40 @@ class Handler:
             await asyncio.sleep(0)    # what the front end started on RECEIVED goes out before anything slow
         job = None
         try:
-            job = await self._job(uid, action, waiting, files, send, deliver, previous=previous,
-                                  earlier=earlier, place=place, on_state=on_state, on_progress=on_progress,
-                                  on_link=on_link, before_fetch=before_fetch)
+            job = await self._job(uid, action, files, send, deliver, said=said, previous=previous,
+                                  on_state=on_state, on_progress=on_progress, on_link=on_link,
+                                  before_fetch=before_fetch, on_access_needed=on_access_needed)
         finally:
             if job is None:
                 core.report(on_state, core.DROPPED)
         if job is None:
             return
-        label, ahead, previous, note, task = job
-        first = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
+        label, ahead, previous = job
+        first = await replies.ack(label, ahead, followup=previous is not None, note=action.note, task=action.task)
         if action.no_previous:
             first += f" {NO_EARLIER_REVIEW}"
         if uid not in self.greeted:
             self.greeted.add(uid)
-            first += f"\n\n{CONSENT_NOTE}"
+            first += self.platform.consent
         await send(first)
 
-    async def _job(self, uid: str, action: Action, waiting, files: Sequence, send: SendFn, deliver: DeliverFn, *,
-                   previous: str | None, earlier: bool, place: str | None, on_state: core.StateFn | None,
-                   on_progress: core.ProgressFn | None = None, on_link=None, before_fetch=None):
-        """Get the paper of a task request and give the job to the review queue. Returns
-        (label, jobs ahead, the review to compare with, note, task), or None when the requester
-        was told why there is no job."""
-        said = action.note
+    async def _job(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
+                   said: str | None, previous, on_state: core.StateFn | None,
+                   on_progress: core.ProgressFn | None, on_link, before_fetch, on_access_needed):
+        """Get the paper of a task and give the job to the review queue. Returns (label, jobs
+        ahead, the review to compare with), or None when the requester was told why there is no
+        job."""
         note, link, task = action.note, action.link, action.task
-        if action.kind == "retry":                    # the link asked about earlier, with the task asked then
-            link, note = waiting[0], waiting[1]
-            task = core.tasks.choose(note)
-        # A paper sent now replaces a link that was waiting. A paper looked up from earlier
-        # messages leaves it waiting, unless it is that very link.
-        if not earlier or (uid in self.pending and self.pending[uid][0] == link):
-            self.pending.pop(uid, None)
         inbox = core.new_inbox()
         if action.kind == "review":
             paper = files[action.file]
             path, label = inbox / safe_name(paper.filename), paper.filename
             try:
-                path.write_bytes(paper.content)
-            except OSError:
+                if hasattr(paper, "save"):            # not downloaded yet: it saves itself
+                    await paper.save(path)
+                else:
+                    path.write_bytes(paper.content)
+            except Exception:                         # e.g. the message was deleted: keep no partial copy
                 core._rmtree(inbox)
                 raise
         else:
@@ -398,26 +461,20 @@ class Handler:
                 path = await asyncio.to_thread(self.fetch, link, inbox, requester_is_owner=uid in self.owners)
             except core.SourceError as e:
                 core._rmtree(inbox)
-                if isinstance(e, core.AccessNeeded):
-                    self.pending[uid] = (link, note, place)
+                if isinstance(e, core.AccessNeeded) and on_access_needed is not None:
+                    on_access_needed()
                 await send(await replies.natural(str(e), said))
                 return None
             except Exception:                         # anything unexpected: still keep no copy
                 core._rmtree(inbox)
                 raise
             label = link.label
-        previous = (previous or self.last_review.get(uid)) if action.rereview else None
-        if on_link is not None:
-            if action.kind == "review":
-                on_link(None, None)
-            else:
-                on_link(link, core.fetched_commit(path))
+        if callable(previous):
+            previous = previous()
+        previous = previous if action.rereview else None
+        commit = None if action.kind == "review" else core.fetched_commit(path)
 
         async def reply(result: core.ReviewResult) -> None:
-            # Only a complete review is remembered: a failed or partial one never replaces a good
-            # one, and a summary or a check is never used as a previous review.
-            if not result.is_error and task == core.tasks.DEFAULT:
-                self.last_review[uid] = result.text
             await deliver(label, result)
 
         try:
@@ -430,4 +487,6 @@ class Handler:
         except core.QueueFull:
             await send(await replies.natural("The queue is full right now. Please try again later.", said))
             return None
-        return label, ahead, previous, note, task
+        if on_link is not None:
+            on_link(None if action.kind == "review" else link, commit)
+        return label, ahead, previous

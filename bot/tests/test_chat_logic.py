@@ -1,0 +1,213 @@
+"""Carrying out a decision that a front end made itself: `chat_logic.Handler.carry_out`.
+
+Discord decides with `decide` in several asks (it looks things up in between) and then hands the
+final `Action` over. Driven here with plain values, a fake repository fetch, a fake reviewer and
+callables that collect what was said. What `Handler.handle` does for Slack and Teams is covered
+by their own tests.
+"""
+
+import asyncio
+import dataclasses
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import chat_logic  # noqa: E402
+import core  # noqa: E402
+import replies  # noqa: E402
+import teams_logic  # noqa: E402
+from chat_logic import Action  # noqa: E402
+
+LINK = core.find_github_link("https://github.com/alice/paper")
+PLATFORM = dataclasses.replace(teams_logic.PLATFORM, consent="\n-# Only your own papers.")
+
+
+class Upload:
+    """A file the front end has not downloaded: it saves itself where it is told."""
+
+    def __init__(self, filename, data=b"%PDF-1.4 test", error=None):
+        self.filename, self.data, self.error = filename, data, error
+
+    async def save(self, path):
+        if self.error:
+            Path(path).write_bytes(self.data[:3])     # a partial copy
+            raise self.error
+        Path(path).write_bytes(self.data)
+
+
+class World:
+    """A handler with a fake GitHub (repositories are invisible until `visible` is set) and a
+    fake reviewer. `said` are the first replies, `reviews` what was reviewed, `delivered` the
+    (label, text) of each result, `events` what happened in order."""
+
+    def __init__(self, platform=PLATFORM, **queue):
+        self.visible, self.said, self.reviews, self.delivered, self.events = False, [], [], [], []
+        self.handler = chat_logic.Handler(platform, core.ReviewQueue(review_fn=self._review, **queue),
+                                          fetch=self._fetch)
+
+    def _fetch(self, link, dest, *, requester_is_owner=False):
+        self.events.append("fetch")
+        if not self.visible:
+            raise core.AccessNeeded(link, "review-bot")
+        path = Path(dest) / "repo.zip"
+        path.write_bytes(b"PK")
+        return path
+
+    async def _review(self, paper, *, task="review", note=None, previous_review=None):
+        self.reviews.append({"paper": paper.name, "bytes": paper.read_bytes(), "task": task, "note": note,
+                             "previous": previous_review})
+        return core.ReviewResult(f"# Review {len(self.reviews)}", 0.1, 3, False, "success")
+
+    async def carry_out(self, action, files=(), *, uid="alice", said=None, finish=True, **given):
+        async def send(text):
+            self.events.append("send")
+            self.said.append(text)
+
+        async def deliver(label, result):
+            self.delivered.append((label, result.text))
+
+        await self.handler.carry_out(uid, action, list(files), send, deliver, said=said, **given)
+        if finish:
+            worker = asyncio.create_task(self.handler.queue.worker())
+            await self.handler.queue._queue.join()
+            worker.cancel()
+
+
+@pytest.fixture
+def env(monkeypatch):
+    monkeypatch.setenv("ACK_STYLE", "template")
+    return monkeypatch
+
+
+def inboxes():
+    return set(core.WORK_ROOT.glob("inbox-*"))
+
+
+def play(scene, **queue):
+    return asyncio.run(scene(World(**queue)))
+
+
+def test_a_decided_task_is_queued_and_gets_its_first_reply_and_its_result(env):
+    async def scene(world):
+        world.visible = True
+        await world.carry_out(Action("fetch", "check the proofs", link=LINK, task="summarize"))
+        assert world.reviews == [{"paper": "repo.zip", "bytes": b"PK", "task": "summarize",
+                                  "note": "check the proofs", "previous": None}]
+        assert len(world.said) == 1 and "alice/paper" in world.said[0]
+        assert world.delivered == [("alice/paper", "# Review 1")]
+    play(scene)
+
+
+def test_the_review_compared_with_is_the_one_handed_over_and_never_a_remembered_one(env):
+    async def scene(world):
+        world.handler.last_review["alice"] = "# Remembered"
+        paper = Upload("p.pdf")
+        await world.carry_out(Action("review", file=0, rereview=True), [paper], previous="# From history")
+        await world.carry_out(Action("review", file=0, rereview=True), [paper], previous=None)
+        await world.carry_out(Action("review", file=0, rereview=True), [paper], previous="")
+        await world.carry_out(Action("review", file=0), [paper], previous="# From history")
+        assert [r["previous"] for r in world.reviews] == ["# From history", None, "", None]
+        assert world.handler.last_review == {"alice": "# Remembered"}     # and nothing is remembered either
+    play(scene)
+
+
+def test_a_file_that_was_not_downloaded_saves_itself_into_the_copy_that_is_reviewed(env):
+    async def scene(world):
+        await world.carry_out(Action("review", file=1), [Upload("logo.png"), Upload("p.pdf", b"%PDF the paper")])
+        assert [(r["paper"], r["bytes"]) for r in world.reviews] == [("p.pdf", b"%PDF the paper")]
+        assert world.delivered == [("p.pdf", "# Review 1")]
+    play(scene)
+
+
+def test_no_copy_is_left_when_a_file_cannot_save_itself(env):
+    async def scene(world):
+        before, states = inboxes(), []
+        with pytest.raises(RuntimeError):
+            await world.carry_out(Action("review", file=0), [Upload("p.pdf", error=RuntimeError("gone"))],
+                                  on_state=states.append)
+        assert inboxes() == before and world.said == [] and world.reviews == []
+        assert states == [core.RECEIVED, core.DROPPED]
+    play(scene)
+
+
+def test_the_front_end_is_told_of_an_access_request_before_it_is_sent_and_nothing_is_remembered(env):
+    async def scene(world):
+        await world.carry_out(Action("fetch", link=LINK), on_access_needed=lambda: world.events.append("needed"))
+        assert world.events == ["fetch", "needed", "send"]
+        assert "review-bot" in world.said[0] and world.handler.pending == {} and world.reviews == []
+    play(scene)
+
+
+def test_a_fetch_that_fails_for_another_reason_is_no_access_request(env):
+    async def scene(world):
+        def broken(link, dest, *, requester_is_owner=False):
+            raise core.SourceError("GitHub didn't answer.")
+        world.handler.fetch = broken
+        await world.carry_out(Action("fetch", link=LINK), on_access_needed=lambda: world.events.append("needed"))
+        assert world.events == ["send"] and world.said == ["GitHub didn't answer."]
+    play(scene)
+
+
+def test_a_fixed_reply_is_reworded_from_what_the_front_end_says_the_requester_said(env):
+    prompts = []
+
+    async def ask(system, prompt):
+        prompts.append(prompt)
+        return ""
+
+    env.setattr(replies, "_ask", ask)
+    env.delenv("ACK_STYLE")
+
+    async def scene(world):
+        await world.carry_out(Action("fetch", "please look", link=LINK), said="please look at github.com/alice/paper")
+        await world.carry_out(Action("say", "hello", text="Send me a paper."), said="hello there")
+        assert "please look at github.com/alice/paper" in prompts[0] and "hello there" in prompts[1]
+    play(scene)
+
+
+def test_the_first_reply_to_a_requesters_first_task_ends_with_the_platforms_consent_note(env):
+    async def scene(world):
+        for _ in range(2):
+            await world.carry_out(Action("review", file=0), [Upload("p.pdf")])
+        await world.carry_out(Action("review", file=0), [Upload("p.pdf")], uid="bob")
+        assert [text.endswith("\n-# Only your own papers.") for text in world.said] == [True, False, True]
+    play(scene)
+
+
+def test_the_consent_note_of_teams_and_slack_is_the_shared_one_after_an_empty_line():
+    assert teams_logic.PLATFORM.consent == "\n\n" + chat_logic.CONSENT_NOTE
+
+
+def test_on_link_is_called_once_the_queue_has_taken_the_job_and_not_for_one_it_refuses(env):
+    async def scene(world):
+        world.visible, links = True, []
+
+        def on_link(link, commit):
+            links.append((link and link.label, world.handler.queue._queue.qsize()))
+
+        await world.carry_out(Action("fetch", link=LINK), on_link=on_link, finish=False)
+        await world.carry_out(Action("review", file=0), [Upload("p.pdf")], uid="bob", on_link=on_link, finish=False)
+        assert links == [("alice/paper", 1)] and "queue is full" in world.said[-1]
+        await world.carry_out(Action("fetch", link=LINK), on_link=on_link, finish=False)    # alice again
+        assert links == [("alice/paper", 1)] and "already have a review in progress" in world.said[-1]
+    play(scene, maxsize=1)
+
+
+def test_a_control_word_a_discussion_and_a_fixed_text_are_carried_out_without_a_job(env):
+    async def scene(world):
+        states, talked = [], []
+
+        async def control(word):
+            return f"deadline is {word[1]}"
+
+        async def discuss():
+            talked.append(True)
+
+        await world.carry_out(Action("control", word=("deadline", "5 May")), control=control, on_state=states.append)
+        await world.carry_out(Action("discuss", "what did issue 2 mean?"), discuss=discuss, on_state=states.append)
+        await world.carry_out(Action("say", "hi", text="Send me a paper."), on_state=states.append)
+        assert world.said == ["deadline is 5 May", "Send me a paper."] and talked == [True]
+        assert states == [core.DROPPED, core.DROPPED] and world.reviews == []
+    play(scene)

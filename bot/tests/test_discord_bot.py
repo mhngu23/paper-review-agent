@@ -564,8 +564,8 @@ def test_got_your_paper_reply_names_the_paper_and_shows_the_consent_note_once(en
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         second = await world.send(ch.post(ALICE, attachments=[Attachment("q.pdf")]))
-        assert "`p.pdf`" in first.said[0] and discord_bot.CONSENT_NOTE in first.said[0]
-        assert "`q.pdf`" in second.said[0] and discord_bot.CONSENT_NOTE not in second.said[0]
+        assert "`p.pdf`" in first.said[0] and discord_logic.CONSENT_NOTE in first.said[0]
+        assert "`q.pdf`" in second.said[0] and discord_logic.CONSENT_NOTE not in second.said[0]
     play(scene)
 
 
@@ -725,6 +725,20 @@ def test_replying_to_a_review_with_a_task_runs_that_task_without_the_review(env)
         await world.send(first.thread.post(ALICE, "check the references", reply_to=first.result))
         assert world.tasks == ["review", "references"]
         assert [(r["paper"], r["previous"]) for r in world.reviews] == [("p.pdf", None), ("p.pdf", None)]
+    play(scene)
+
+
+def test_a_task_named_by_a_link_in_the_note_of_an_attached_paper_is_the_task_that_runs(env):
+    # The file is the paper and the link is part of its note. The task is chosen from the whole
+    # note, the link's own words included, so this link asks for a summary: as before the shared handler.
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        note = "the code is at https://github.com/alice/summarize-me"
+        msg = await world.send(first.thread.post(ALICE, note, reply_to=first.result,
+                                                 attachments=[Attachment("p2.pdf")]))
+        assert world.tasks == ["review", "summarize"] and world.github.calls == []
+        assert world.reviews[1] == {"paper": "p2.pdf", "note": note, "previous": None}
+        assert "summary" in msg.said[0] and first.thread.messages[-1].attachments[0].filename == "summary-p2.md"
     play(scene)
 
 
