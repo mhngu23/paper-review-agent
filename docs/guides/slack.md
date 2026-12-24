@@ -208,7 +208,12 @@ or `message.groups`, so other channel messages are not delivered to it. The `cha
 and `groups:history` scopes do make the bot able to read the messages of a channel it was added
 to through Slack's API. The code does that in one case only: for a message that mentions the
 bot inside a thread, it reads that thread, to find the paper and the earlier review or to
-follow a discussion. This is a decision, not an accident of the setup.
+follow a discussion. Since 2026-12-25 it also reads, for a message that mentions the bot and
+starts no task (and for a first reply the model writes): the thread, or outside a thread the
+last 50 messages of the channel, of which only those that mention the bot and the bot's own are
+used unless the owner switched on `SLACK_READ_UNADDRESSED`
+([what the bot knows of the conversation](#what-the-bot-knows-of-the-conversation)). This is a
+decision, not an accident of the setup.
 
 The link to a review that the digest shows comes from `chat.getPermalink`, which needs no scope
 of its own. If Slack refuses it, the bot builds the link from the channel and message IDs.
@@ -353,6 +358,11 @@ before and what it answered. In a thread that is the thread. Outside a thread it
   it is written again when first needed. A reply waits 4 seconds for it at most: if the summary
   is not there yet, or its call failed, the reply goes out with the newest messages alone.
 - When: the messages are read when a reply is written and are not stored. With `ACK_STYLE=template` a task request reads nothing for its first reply.
+- Reading along is off. If the owner sets `SLACK_READ_UNADDRESSED=on`, what allowlisted members wrote in
+  the place without mentioning the bot counts as conversation too when a reply is written. Messages
+  of people who are not on the allowlist never count, the bot still answers only messages
+  addressed to it, and nothing is stored. It uses the history scopes the app already has and no new event: the messages are read through Slack's API when a reply is written, not delivered as they are posted. The owner should tell the members that the bot
+  now reads along ([decision record](../adr/0001-bot-reads-only-messages-addressed-to-it.md)).
 - A task itself (the review, the summary) is not given the conversation. It gets your note, as
   before: in a channel the recent messages may be about other papers, and they must not steer a
   review.
@@ -661,7 +671,9 @@ Not verified live:
 - conversation replies (the answer to "are you still there?", "cancel that", a question about
   the bot), the help text only when asked, and the reply to a second request while a task is
   under way (unit tests only: no conversation reply has been seen from the real model);
-- the conversation given to a reply, its cap and the read of the place it costs (unit tests only);
+- the conversation given to a reply, its cap, the summary of its older part and the read of the
+  channel it costs (unit tests only);
+- `SLACK_READ_UNADDRESSED` (unit tests only);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
 - the re-review words other than "re-review" and "look at this once more" ("check it again",

@@ -32,8 +32,14 @@ FACTS = f"""\
 - For a task I open a thread on the request and post the progress updates and the result there, the result as a file.
 - A new version: reply to the paper or to my review and mention me, or say "re-review". I look for the paper in the last {HISTORY_LIMIT} messages of the place.
 - Discussion: once a result is posted, a message to me in its thread, or a reply to the result, is answered from the paper and that result.
-- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed.
-- To follow a conversation I read the recent messages addressed to me in the place when I write a reply. I store none of them."""
+- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed."""
+READS = ("To follow a conversation I read the recent messages addressed to me in the place when I write a reply. "
+         "I store none of them, and I do not see what people write without mentioning me.")
+READS_ALL = ("The owner has switched on reading along: when I write a reply I also read what allowlisted members "
+             "wrote in the place without mentioning me, and nobody else's messages. I store none of them.")
+# The opt-in to count what allowlisted members say without addressing the bot (docs/adr/0001). It
+# needs the Message Content intent, which the adapter asks Discord for only when this is on.
+READS_ALL_SETTING = "DISCORD_READ_UNADDRESSED"
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")
@@ -58,7 +64,8 @@ PLATFORM = chat_logic.Platform(
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=NO_PAPER_HERE,
     note_of=note_of, nothing_waiting=NOTHING_WAITING, looks_up=True, waiting_link_first=True,
     reply_needs_paper=NO_PAPER_IN_REPLY, says_no_earlier_review=False, consent=f"\n-# {CONSENT_NOTE}",
-    how=HOW, facts=FACTS, help_watching=watching.HELP_LINES)
+    how=HOW, facts=FACTS, help_watching=watching.HELP_LINES, reads=READS, reads_all=READS_ALL,
+    reads_all_env=READS_ALL_SETTING)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

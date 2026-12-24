@@ -106,6 +106,11 @@ def id_set(env_name: str) -> set[str]:
     return {x.strip() for x in os.environ.get(env_name, "").split(",") if x.strip()}
 
 
+def is_on(env_name: str | None) -> bool:
+    """True if the setting is switched on: 1, true, yes or on. Unset, empty or anything else is off."""
+    return bool(env_name) and os.environ.get(env_name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def check_file(filename: str, size: int) -> str | None:
     """Return a reason to refuse the file, or None if it is acceptable."""
     if Path(filename).suffix.lower() not in ACCEPTED:

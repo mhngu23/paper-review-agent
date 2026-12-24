@@ -33,7 +33,9 @@ Setup takes about 10 minutes. The PC has to stay on while people want reviews.
    `DISCORD_TOKEN`. Never commit it or paste it in chat. If it leaks, reset it.
 4. **Leave privileged intents off.** Under **Bot → Privileged Gateway Intents**, keep
    everything off. Discord delivers the text and attachments of DMs and of messages that
-   mention the bot without the Message Content intent, and that is all the bot reads.
+   mention the bot without the Message Content intent, and that is all the bot reads. (Only the
+   opt-in `DISCORD_READ_UNADDRESSED` needs that intent: see
+   [what the bot knows of the conversation](#what-the-bot-knows-of-the-conversation).)
 5. **Optional: make it private.** Under **Bot**, turn off **Public Bot** so only you can add it
    to servers.
 6. **Invite it.** Under **OAuth2 → URL Generator**, pick the scope `bot` and these permissions:
@@ -227,6 +229,11 @@ before and what it answered. On Discord it reads the last 50 messages of the pla
   it is written again when first needed. A reply waits 4 seconds for it at most: if the summary
   is not there yet, or its call failed, the reply goes out with the newest messages alone.
 - When: the messages are read when a reply is written and are not stored. A message that brings its own paper gets its 👀 before anything is read; a first reply written by the model then costs one read of the place, and with `ACK_STYLE=template` none.
+- Reading along is off. If the owner sets `DISCORD_READ_UNADDRESSED=on`, what allowlisted members wrote in
+  the place without mentioning the bot counts as conversation too when a reply is written. Messages
+  of people who are not on the allowlist never count, the bot still answers only messages
+  addressed to it, and nothing is stored. It needs **Message Content Intent** switched on under **Bot → Privileged Gateway Intents** in the Developer Portal first: the bot asks Discord for it only when the setting is on, and Discord refuses the connection if the switch is off. The owner should tell the members that the bot
+  now reads along ([decision record](../adr/0001-bot-reads-only-messages-addressed-to-it.md)).
 - A task itself (the review, the summary) is not given the conversation. It gets your note, as
   before: in a channel the recent messages may be about other papers, and they must not steer a
   review.
@@ -521,7 +528,9 @@ Not verified:
 - conversation replies (the answer to "are you still there?", "cancel that", a question about
   the bot), the help text only when asked, and the reply to a second request while a task is
   under way (unit tests only: no conversation reply has been seen from the real model);
-- the conversation given to a reply, its cap and the read of the place it costs (unit tests only);
+- the conversation given to a reply, its cap, the summary of its older part and the read of the
+  place it costs (unit tests only);
+- `DISCORD_READ_UNADDRESSED` and a connection with the Message Content intent (unit tests only);
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - DMs with the current code;
 - `.pdf` and `.docx` through Discord in that session (they have unit tests).
@@ -557,7 +566,8 @@ the message it hangs off. The test bot needs *Read Message History* to read the 
 Discord gives a bot the text of a message only when the message mentions it or replies to it.
 The result and a discussion reply do. A progress update does not, so the script reports that
 one arrived without its text. To see the text, turn on the Message Content intent for the
-**test** application only and add `--message-content`. The review bot never needs that intent.
+**test** application only and add `--message-content`. The review bot needs that intent only
+with `DISCORD_READ_UNADDRESSED` on.
 
 ## 7. Troubleshooting
 

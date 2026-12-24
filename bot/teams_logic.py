@@ -37,8 +37,9 @@ FACTS = """\
 - A requester reaches me in a 1:1 chat, or with an @mention in a channel or group chat. A file shared in a channel I can't download: it has to come in a 1:1 chat.
 - The result is posted in the same conversation as a message.
 - I can't read earlier messages in Teams. A new version has to come in the same message as the word "re-review"; I compare it with my last review of yours, which I remember until I am restarted.
-- There is no discussion of a result on Teams, no progress updates and no watching of papers.
-- To follow a conversation I keep what was said to me in it and what I answered in memory until I am restarted. Nothing of it is written to disk, and of a result only that it was posted."""
+- There is no discussion of a result on Teams, no progress updates and no watching of papers."""
+READS = ("To follow a conversation I keep what was said to me in it and what I answered in memory until I am "
+         "restarted. Nothing of it is written to disk, and of a result only that it was posted.")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. Ask its owner to add you."
 REREVIEW_NEEDS_PAPER = ("I can't look up earlier papers in Teams. Send the new version (the file or the "
                         "repository link) in the same message as the word \"re-review\", and I'll compare it "
@@ -76,7 +77,8 @@ def result_line(label: str, result: core.ReviewResult, when: datetime) -> str:
 PLATFORM = chat_logic.Platform(
     allowed_env="TEAMS_ALLOWED_USER_IDS", owners_env="TEAMS_OWNER_USER_IDS", empty_allows_anyone=True,
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=REREVIEW_NEEDS_PAPER, cant_download=CANT_DOWNLOAD,
-    note_of=note_of, first_reply_seconds=FIRST_REPLY_SECONDS, how=HOW, facts=FACTS)
+    note_of=note_of, first_reply_seconds=FIRST_REPLY_SECONDS, how=HOW, facts=FACTS,
+    reads=READS)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

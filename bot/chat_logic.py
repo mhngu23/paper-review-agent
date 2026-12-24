@@ -195,6 +195,12 @@ class Platform:
     facts: str = ""
     # What the help text ends with where the front end has watched papers.
     help_watching: str = ""
+    # The fact about which chat messages the bot reads, and the same once the owner has opted in
+    # to counting what allowlisted members say without addressing the bot (the setting named by
+    # reads_all_env, off unless set; docs/adr/0001).
+    reads: str = ""
+    reads_all: str = ""
+    reads_all_env: str | None = None
 
 
 @dataclass
@@ -406,6 +412,9 @@ def fact_sheet(platform: Platform, watching: bool = False) -> str:
     """What a conversation reply may be written from: what the bot can and cannot do and what
     happens to a paper, with the platform's own facts. watching: the front end has watched papers."""
     lines = platform.facts.strip()
+    reads = platform.reads_all if core.is_on(platform.reads_all_env) else platform.reads
+    if reads:
+        lines += f"\n- {reads}"
     if watching and platform.help_watching:
         lines += f"\n- {platform.help_watching}"
     return FACTS.format(platform=f"On this chat app:\n{lines}" if lines else "").strip()

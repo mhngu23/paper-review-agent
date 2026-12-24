@@ -44,7 +44,9 @@ messages of a channel, add a reaction, remove a reaction, get the link to a mess
 A conversation reply and a model-written first reply are given the conversation before the
 message (bot/context.py): the thread, or outside a thread the recent messages of the channel or
 direct message, and of those only the ones addressed to the bot and the bot's own. A result there
-is named, not read. If Slack refuses the read, the reply is written without it.
+is named, not read. If Slack refuses the read, the reply is written without it. With
+SLACK_READ_UNADDRESSED switched on (off unless set), what allowlisted members wrote there without
+mentioning the bot counts too; a message of anyone else never does.
 """
 
 from __future__ import annotations
@@ -83,8 +85,13 @@ FACTS = """\
 - I answer in a thread on the request and post the progress updates and the result there, the result as a file.
 - A new version: send it with the word "re-review", or say "re-review" in the paper's thread and I take the latest paper sent there.
 - Discussion: once a result is posted, a message to me in its thread is answered from the paper and that result.
-- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed.
-- To follow a conversation I read the messages addressed to me in the thread, or the recent ones in the channel or direct message, when I write a reply. I store none of them."""
+- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed."""
+READS = ("To follow a conversation I read the messages addressed to me in the thread, or the recent ones in the "
+         "channel or direct message, when I write a reply. I store none of them, and other messages do not count.")
+READS_ALL = ("The owner has switched on reading along: when I write a reply I also read what allowlisted members "
+             "wrote in the thread or channel without mentioning me, and nobody else's messages. I store none of them.")
+# The opt-in to count what allowlisted members say without addressing the bot (docs/adr/0001).
+READS_ALL_SETTING = "SLACK_READ_UNADDRESSED"
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID: `{id}`"
 REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper here to work on again. Send the new version (the "
                         "file or the repository link) in the same message as the word \"re-review\", and I'll "
@@ -180,7 +187,8 @@ def missing_settings(env: Mapping[str, str]) -> list[str]:
 PLATFORM = chat_logic.Platform(
     allowed_env="SLACK_ALLOWED_USER_IDS", owners_env="SLACK_OWNER_USER_IDS", empty_allows_anyone=False,
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=REREVIEW_NEEDS_PAPER, cant_download=CANT_DOWNLOAD,
-    note_of=note_of, how=HOW, facts=FACTS, help_watching=watching.HELP_LINES)
+    note_of=note_of, how=HOW, facts=FACTS, help_watching=watching.HELP_LINES, reads=READS, reads_all=READS_ALL,
+    reads_all_env=READS_ALL_SETTING)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:
@@ -417,8 +425,9 @@ class Front:
                           f"{channel} for a reply: {type(e).__name__}: {e}")
             return []
         before = sorted((m for m in messages if float(m["ts"]) < now), key=lambda m: float(m["ts"]))
-        direct = event.get("channel_type") == "im"
-        return await self._turns(before, bot_id, (), only=lambda m: direct or f"<@{bot_id}" in (m.get("text") or ""))
+        if event.get("channel_type") == "im" or core.is_on(READS_ALL_SETTING):
+            return await self._turns(before, bot_id, ())     # every allowlisted member's messages, no one else's
+        return await self._turns(before, bot_id, (), only=lambda m: f"<@{bot_id}" in (m.get("text") or ""))
 
     async def _turns(self, messages: Sequence[Mapping], bot_id: str, read: Sequence[Mapping],
                      only: Callable[[Mapping], bool] | None = None) -> list[discussion.Turn]:

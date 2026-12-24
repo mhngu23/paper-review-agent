@@ -451,8 +451,12 @@ class Handler:
 
     def _said_to_me(self, m) -> bool:
         """True for a message that counts as conversation for a reply of the small model: the
-        bot's own, one in a DM, and one that mentions the bot (a reply to it does)."""
-        return self._mine(m) or m.guild is None or any(u.id == self.me.id for u in m.mentions)
+        bot's own, one in a DM, and one that mentions the bot (a reply to it does). With
+        DISCORD_READ_UNADDRESSED on, also what an allowlisted member wrote without a mention;
+        a message of anyone else never counts."""
+        if self._mine(m) or m.guild is None or any(u.id == self.me.id for u in m.mentions):
+            return True
+        return core.is_on(discord_logic.READS_ALL_SETTING) and self._may_speak(m)
 
     async def _discuss(self, msg, note: str, earlier, anchor) -> None:
         """Write the discussion reply to msg and post it as a reply, in parts when it is long.
@@ -836,11 +840,22 @@ def _thread_name(label: str) -> str:
     return name if len(name) <= THREAD_NAME_LIMIT else name[:THREAD_NAME_LIMIT - 1].rstrip() + "\N{HORIZONTAL ELLIPSIS}"
 
 
+def intents() -> discord.Intents:
+    """What the bot asks Discord for: no privileged intent, so Discord sends the text only of
+    messages addressed to the bot (docs/adr/0001). Only with DISCORD_READ_UNADDRESSED on does it
+    ask for the Message Content intent, which the owner must first switch on for the application
+    in the Developer Portal: asked for without that, Discord refuses the connection."""
+    wanted = discord.Intents.default()
+    if core.is_on(discord_logic.READS_ALL_SETTING):
+        wanted.message_content = True
+    return wanted
+
+
 class ReviewBot(discord.Client):
     def __init__(self) -> None:
         # First replies are partly written by a model from the requester's words: never ping
         # @everyone, @here or a role. The requester's own mention in a review still works.
-        super().__init__(intents=discord.Intents.default(),
+        super().__init__(intents=intents(),
                          allowed_mentions=discord.AllowedMentions(everyone=False, roles=False))
         self.handler = Handler(core.ReviewQueue(),
                                watching=watching.Watching(watching.state_path(WATCH_PLATFORM), log=core.log))
@@ -850,6 +865,9 @@ class ReviewBot(discord.Client):
         if swept:
             print(f"deleted {swept} paper copies left by an earlier run")
         print(watching.opt_in_line(WATCH_SETTING, self.handler.watch_channels))
+        if core.is_on(discord_logic.READS_ALL_SETTING):
+            print(f"{discord_logic.READS_ALL_SETTING} is on: for a reply the bot also reads what allowlisted "
+                  "members wrote without mentioning it. This needs the Message Content intent in the Developer Portal.")
         self.loop.create_task(self.handler.queue.worker())
         self.loop.create_task(self._watch())
 

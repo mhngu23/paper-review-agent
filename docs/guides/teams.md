@@ -363,7 +363,7 @@ message means and what the bot answers. They run without the Teams SDK.
 
 Not verified:
 
-- the conversation kept in memory for a reply (unit tests only);
+- the conversation kept in memory for a reply and the summary of its older part (unit tests only);
 - the adapter in `bot/teams_bot.py` against a real tenant, including file downloads, mentions
   and posting the review later in the same conversation;
 - the setup steps in section 2, end to end;

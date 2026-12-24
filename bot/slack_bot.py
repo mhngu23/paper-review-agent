@@ -154,6 +154,9 @@ async def run(bot_token: str, app_token: str) -> None:
     if not handler.allowed_users:
         print("WARNING: SLACK_ALLOWED_USER_IDS is empty, so nobody can request reviews.")
     print(watching.opt_in_line(slack_logic.WATCH_SETTING, front.watch_channels))
+    if core.is_on(slack_logic.READS_ALL_SETTING):
+        print(f"{slack_logic.READS_ALL_SETTING} is on: for a reply the bot also reads what allowlisted members "
+              "wrote without mentioning it.")
     worker = asyncio.create_task(handler.queue.worker())
     timer = asyncio.create_task(watching.run_timer(front.tick, log=core.log))
     socket = AsyncSocketModeHandler(app, app_token)

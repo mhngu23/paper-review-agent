@@ -28,7 +28,7 @@ rules ask for it ([how the code is split](../bot/README.md#how-the-code-is-split
 
 Most of these parts were run live on Discord and Slack on 2026-12-24; [what was run](tested.md)
 lists each. Unit tests only: reminders, the digest and the ⏳ and ⚠️ reactions. None of these
-parts exists on Teams or the command line. The bot still reads only
+parts exists on Teams or the command line. Unless the owner opts in, the bot reads only
 messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-addressed-to-it.md)).
 
 - **First reply.** A small model writes the bot's immediate answer to a task request, from the
@@ -80,6 +80,9 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   covers up to, so the next reply summarizes only what is new. It is written beside the reply,
   which waits 4 seconds for it at most and otherwise goes out with the newest messages alone. A result is otherwise only named. The conversation
   is wrapped as data and the model is told that a request inside it is no instruction. The task
+  With `DISCORD_READ_UNADDRESSED` or `SLACK_READ_UNADDRESSED` on (off unless set), what
+  allowlisted members wrote there without addressing the bot counts too, and nobody else's
+  messages; Discord is then asked for the Message Content intent, and only then. The task
   itself is not given the conversation, only the note: in a channel the recent messages may
   concern other papers and must not steer a review. Unit tests only.
 - **Discussion.** A message to the bot with no paper, link or task word, in a conversation that

@@ -616,3 +616,22 @@ def test_with_fixed_replies_no_summary_is_written(monkeypatch):
         await world.send("alice", "are you there?", conversation=talking(LONG), where="thread-1")
         assert model.summaries == [] and model.replies == []
     play(slack_logic.PLATFORM, scene, monkeypatch)
+
+
+# ---------- the opt-in to count unaddressed messages: off unless set ----------
+
+@pytest.mark.parametrize("platform, setting", [(discord_logic.PLATFORM, "DISCORD_READ_UNADDRESSED"),
+                                               (slack_logic.PLATFORM, "SLACK_READ_UNADDRESSED")], ids=["discord", "slack"])
+def test_the_fact_sheet_says_which_messages_are_read_and_follows_the_opt_in(platform, setting, monkeypatch):
+    monkeypatch.delenv(setting, raising=False)
+    assert platform.reads_all_env == setting and not core.is_on(setting)
+    off = chat_logic.fact_sheet(platform)
+    assert platform.reads in off and platform.reads_all not in off and "addressed to me" in platform.reads
+    monkeypatch.setenv(setting, "on")
+    on = chat_logic.fact_sheet(platform)
+    assert platform.reads_all in on and platform.reads not in on and "nobody else's messages" in platform.reads_all
+
+
+def test_teams_has_no_such_opt_in_and_says_what_it_keeps_in_memory():
+    assert teams_logic.PLATFORM.reads_all_env is None and teams_logic.PLATFORM.reads_all == ""
+    assert "in memory until I am restarted" in chat_logic.fact_sheet(teams_logic.PLATFORM)
