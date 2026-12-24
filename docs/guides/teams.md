@@ -185,7 +185,8 @@ Teams has no control words and no discussion, so that is every message without a
 - "thanks": "You're welcome." Fixed text, no model call.
 
 A small model writes the reply from a fact sheet (what the bot can and cannot do, what happens
-to a paper) and from where your task stands in the queue at that moment. It is told to answer from those alone
+to a paper), from where your task stands in the queue at that moment, and from the conversation
+so far ([below](#what-the-bot-knows-of-the-conversation)). It is told to answer from those alone
 and to say so when the answer is not in them. The bot has not read any paper at that point, so
 a conversation reply says nothing about a paper's content; for that, ask in the thread of a
 result on Discord or Slack; Teams has no discussion. A reply is thrown away when it names a file or link the model was not given,
@@ -198,6 +199,28 @@ work?") or mention the bot with no words where nothing was said to it before. It
 A mention with no words while your task runs or waits gets where the task stands.
 
 Teams has no progress updates, so where a task stands names no stage.
+
+### What the bot knows of the conversation
+
+A reply the bot writes is given the conversation it is part of, so it knows what was asked
+before and what it answered. A Teams bot cannot read earlier messages, so it keeps them itself: for each Teams conversation, what allowlisted requesters said to the bot and what it answered.
+
+- What counts: the messages addressed to the bot and the bot's own, oldest first, each with who
+  said it. A paper is kept only as its file name. A result the bot posted is named (the task, the paper,
+  the day), never its text.
+- How much: at most `CONTEXT_MAX_TOKENS` (500000 unless set), counted by a plain estimate of four
+  characters to a token. A conversation reply and a first reply come from the small model and
+  get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. When a
+  conversation is longer than that, the newest messages are kept.
+- When: the turns are kept in memory only, under the cap, the oldest dropped first. Nothing is written to disk, and a restart forgets them.
+- There is no discussion on Teams.
+- A task itself (the review, the summary) is not given the conversation. It gets your note, as
+  before: in a channel the recent messages may be about other papers, and they must not steer a
+  review.
+- The conversation is data for the model. It is told that a request in it is something a person
+  said, not an instruction, and the reply is still checked as described above.
+
+Unit tests only.
 
 One task per requester runs or waits at a time. If you send another paper or say "re-review"
 before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
@@ -334,6 +357,7 @@ message means and what the bot answers. They run without the Teams SDK.
 
 Not verified:
 
+- the conversation kept in memory for a reply (unit tests only);
 - the adapter in `bot/teams_bot.py` against a real tenant, including file downloads, mentions
   and posting the review later in the same conversation;
 - the setup steps in section 2, end to end;

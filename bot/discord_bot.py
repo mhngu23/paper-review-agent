@@ -380,7 +380,7 @@ class Handler:
         starter = await self._starter(place)
         return ([starter] if starter is not None else []) + found
 
-    async def _earlier_conversation(self, msg, referenced):
+    async def _earlier_conversation(self, msg, referenced, read: list | None = None):
         """(the conversation msg belongs to as its earlier messages, oldest first; the message to
         look for its paper from), when msg can be part of a discussion. That is: msg is in a
         thread or a DM that holds a result of the bot, or msg is a reply to one of the bot's
@@ -388,7 +388,9 @@ class Handler:
         opened), or msg is a reply in a server channel to a message whose thread holds a result:
         the paper pointed at has a result already, and the conversation is that thread. None
         otherwise, and when the conversation cannot be read. A plain message in a server channel
-        is never one, whatever threads hang there: it gets the help text."""
+        is never one, whatever threads hang there. read, if given, gets the messages that were
+        read on the way, whether or not they hold a result, so a reply that wants the
+        conversation does not read it twice."""
         in_channel = msg.guild is not None and getattr(msg.channel, "parent_id", None) is None
         if in_channel and referenced is None:
             return None
@@ -401,17 +403,20 @@ class Handler:
                 talk, anchor = [referenced] + (await self._messages_of(thread, starter=False)), referenced
             else:
                 talk, anchor = await self._messages_of(msg.channel, msg), msg
+            if read is not None:
+                read[:] = [talk]
             return (talk, anchor) if any(self._is_result(m) for m in talk) else None
         except Exception as e:                     # then the message is handled as before discussion
             core.log(f"could not read the Discord conversation for a discussion: {type(e).__name__}: {e}")
             return None
 
-    async def _turns(self, messages) -> list[discussion.Turn]:
+    async def _turns(self, messages, results: int = RESULTS_READ) -> list[discussion.Turn]:
         """Messages (oldest first) as the turns of a conversation: the bot's own and those of
         allowlisted members, nobody else's. One of the bot's latest results carries the text of
-        its file; an older one only names the file. A message that did not mention the bot
-        arrives without its text (ADR 0001) and is left out."""
-        read = [m.id for m in messages if self._is_result(m)][-RESULTS_READ:]
+        its file; an older one only names the file and the day it was posted, and with results=0
+        every one does. A message that did not mention the bot arrives without its text
+        (ADR 0001) and is left out."""
+        read = [m.id for m in messages if self._is_result(m)][-results:] if results else []
         turns = []
         for m in messages:
             mine = self._mine(m)
@@ -428,12 +433,26 @@ class Handler:
                             data = await a.read()
                         except Exception:          # the file is gone: the conversation goes on without it
                             data = None
-                    said.append(discussion.result_text(a.filename, data))
+                    posted = getattr(m, "created_at", None)
+                    said.append(discussion.result_text(a.filename, data, f"{posted:%Y-%m-%d}" if posted else ""))
             body = "\n".join(part for part in said if part)
             if body:
                 speaker = discussion.BOT if mine else getattr(m.author, "display_name", None) or str(m.author.id)
-                turns.append(discussion.Turn(speaker, body, result=self._is_result(m)))
+                turns.append(discussion.Turn(speaker, body, result=self._is_result(m), at=float(m.id)))
         return turns
+
+    async def _conversation(self, msg, read: list) -> list[discussion.Turn]:
+        """The conversation before msg for a reply of the small model: the messages of msg's
+        place addressed to the bot and the bot's own, oldest first, results named and not read.
+        read: the messages when they were read for this message already; else they are read now,
+        with the one history call a discussion uses."""
+        messages = read[0] if read else await self._messages_of(msg.channel, msg)
+        return await self._turns([m for m in messages if self._said_to_me(m)], results=0)
+
+    def _said_to_me(self, m) -> bool:
+        """True for a message that counts as conversation for a reply of the small model: the
+        bot's own, one in a DM, and one that mentions the bot (a reply to it does)."""
+        return self._mine(m) or m.guild is None or any(u.id == self.me.id for u in m.mentions)
 
     async def _discuss(self, msg, note: str, earlier, anchor) -> None:
         """Write the discussion reply to msg and post it as a reply, in parts when it is long.
@@ -676,13 +695,14 @@ class Handler:
                     action = discord_logic.decide(msg.content, files, **known)
                 # papers: what `files` names, as Discord gives it. An `Action` names its file by its place there.
                 papers, source_msg, own, previous, link_msg, talk = list(msg.attachments), msg, True, None, None, None
+                read: list = []                            # the messages of the place, once they were read
                 while action.kind == "look up":
                     looked_up.add(action.needs)
                     if action.needs == WAITING_LINK:       # "done", but the access request was before a restart
                         link_msg = await self._unreviewed_link_msg(msg)
                         known["pending"] = link_msg is not None
                     elif action.needs == EARLIER_RESULT:
-                        talk = await self._earlier_conversation(msg, referenced)
+                        talk = await self._earlier_conversation(msg, referenced, read)
                         known["earlier_result"] = talk is not None
                     else:                                  # the earlier paper, and the earlier review of it
                         paper_msg, found, previous = await self._earlier_paper(msg, referenced)
@@ -709,18 +729,19 @@ class Handler:
                     await typing.enter_async_context(msg.channel.typing())     # while it is reworded
                 handed_over = True
                 await self._carry_out(msg, action, papers, source_msg, previous, on_state, typing,
-                                      referenced=referenced, talk=talk)
+                                      referenced=referenced, talk=talk, read=read)
             finally:
                 if begun and not handed_over:
                     on_state(core.DROPPED)
 
     async def _carry_out(self, msg, action: Action, papers, source_msg, previous: str | None, on_state: core.StateFn,
-                         typing: contextlib.AsyncExitStack, *, referenced, talk) -> None:
+                         typing: contextlib.AsyncExitStack, *, referenced, talk, read: list) -> None:
         """Hand the decision for msg to the shared handler as it is, with what is Discord's own:
         every first reply is a reply to msg, sent once the typing has ended; the progress updates
         and the result go where `_place` says. papers: the attachments a "review" names its file
         among (action.file); source_msg: the message that holds the paper of a task. referenced
-        and talk are what was looked up for a control word and for a discussion."""
+        and talk are what was looked up for a control word and for a discussion; read holds the
+        messages of the place when they were read on the way."""
         key, access_needed = (msg.channel.id, msg.author.id), False
         fetched = {"link": None, "commit": None}   # the repository of the task's paper and its commit
         place: asyncio.Task | None = None          # set as soon as the job is accepted
@@ -771,11 +792,15 @@ class Handler:
         async def control(word: tuple[str, str]) -> str:
             return await self._control(msg, referenced, word)
 
+        async def conversation() -> list[discussion.Turn]:
+            return await self._conversation(msg, read)
+
         await self.shared.carry_out(str(msg.author.id), action, papers, send, deliver, said=self._note(msg),
                                     previous=previous, on_state=on_state, on_progress=on_progress,
                                     discuss=discuss, control=control if self.watching is not None else None,
                                     on_link=on_link,
-                                    before_fetch=before_fetch, on_access_needed=on_access_needed)
+                                    before_fetch=before_fetch, on_access_needed=on_access_needed,
+                                    conversation=conversation)
 
     async def _send_review(self, msg, place, label: str, result: core.ReviewResult, closing: str = ""):
         """Post the result of the request in msg and return the message that holds it. place is

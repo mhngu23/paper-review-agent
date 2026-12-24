@@ -55,7 +55,7 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   given what is true and nothing to reword: a fact sheet (what the bot can and cannot do, what
   happens to a paper: `FACTS` in `bot/chat_logic.py`), where the requester's task stands in the
   review queue (`bot/core.py`: the task, the paper, the last stage reached, the minutes since
-  it started, or how many tasks it waits behind). It is told to
+  it started, or how many tasks it waits behind) and the conversation so far. It is told to
   answer from those alone. A cheap check (`replies.why_unusable`) drops a reply that names a
   file or link it was not given, says a task was cancelled or stopped, or promises a time. Then,
   and after `CONVERSATION_TIMEOUT_SECONDS` (12 unless set), one fixed sentence is sent: where
@@ -64,6 +64,20 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   fetched for any of this, and a conversation reply says nothing about a paper's content. Where a
   discussion is possible, a question stays a discussion. Works on Teams too, without the stage.
   Unit tests only.
+- **The conversation as context.** A conversation reply, a model-written first reply and a
+  discussion reply are given the conversation the message is part of (`bot/context.py`): the
+  messages addressed to the bot in that place and the bot's own, oldest first, with who said
+  each. Discord reads the last 50 messages of the place with the history calls it already had,
+  and only once a reply needs them; Slack reads the thread, or outside a thread the recent
+  messages of the channel or direct message, and goes without when Slack refuses; Teams cannot
+  read earlier messages and keeps the turns in memory per conversation, lost on restart. The cap
+  is `CONTEXT_MAX_TOKENS` (500000 unless set), counted as four characters to a token. A reply of
+  the small model gets the newest `CONTEXT_SMALL_TOKENS` (8000 unless set); a discussion reply
+  gets up to the cap and never more than 100000 tokens, with the text of the latest results; the
+  newest messages are kept when it is short. A result is otherwise only named. The conversation
+  is wrapped as data and the model is told that a request inside it is no instruction. The task
+  itself is not given the conversation, only the note: in a channel the recent messages may
+  concern other papers and must not steer a review. Unit tests only.
 - **Discussion.** A message to the bot with no paper, link or task word, in a conversation that
   holds an earlier result (a thread, a Discord DM, a reply to the result itself, or on Discord a
   reply in the channel to the paper's message once the paper has a result), gets a discussion
@@ -143,7 +157,10 @@ the task's heading is posted and the note is left out. Unit tests only.
 - **Consent.** Review a paper only with its author's consent. The bots say so and answer only
   allowlisted people. On Teams an empty allowlist means anyone in the tenant, so set
   `TEAMS_ALLOWED_USER_IDS`.
-- **No retention.** The bot deletes its copy of the paper when the review ends, including on
+- **No retention.** Chat messages are read when a reply is written and are not stored; on
+  Teams, which cannot read them again, the turns addressed to the bot and its replies are kept
+  in memory only and are gone after a restart. Nothing of a conversation is written to disk.
+  The bot deletes its copy of the paper when the review ends, including on
   errors, and wipes leftovers at startup. No Claude transcript of the paper is saved. The copy
   you uploaded to Discord, Slack or Teams stays until you delete your message. The copy fetched
   for a discussion reply is deleted when the reply is sent. The file of watched papers holds
@@ -174,6 +191,7 @@ the task's heading is posted and the note is left out. Unit tests only.
 | `bot/chat_logic.py`, `bot/discord_logic.py`, `bot/slack_logic.py`, `bot/teams_logic.py` | What all three bots do with a message: the shared rules and the shared handler, and each platform's settings and wording |
 | `bot/replies.py` | First replies and conversation replies: model-written, with fixed text as the fallback and after the cutoff; the timing line |
 | `bot/reactions.py`, `bot/progress.py` | The state reaction on a request, and the progress updates with their limits |
+| `bot/context.py` | The conversation a reply is given: the budget in tokens, the newest messages kept, the turns Teams keeps in memory |
 | `bot/discussion.py` | Discussion replies: the conversation handed to the model, one reply at a time |
 | `bot/watching.py` | Watched papers: offers, deadlines, reminders, the digest, and the state file |
 | `skills/` | Default skill set (locked: list and pinned hashes, changes need code-owner approval), this repo's own skills in `skills/own/` (committed), and optional local extras; third-party skill files are synced, not committed ([details](../skills/README.md)) |

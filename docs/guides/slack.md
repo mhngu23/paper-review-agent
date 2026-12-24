@@ -318,7 +318,8 @@ It works in a direct message, in a channel and in a thread.
 - "thanks": "You're welcome." Fixed text, no model call.
 
 A small model writes the reply from a fact sheet (what the bot can and cannot do, what happens
-to a paper) and from where your task stands in the queue at that moment. It is told to answer from those alone
+to a paper), from where your task stands in the queue at that moment, and from the conversation
+so far ([below](#what-the-bot-knows-of-the-conversation)). It is told to answer from those alone
 and to say so when the answer is not in them. The bot has not read any paper at that point, so
 a conversation reply says nothing about a paper's content; for that, ask in the thread of a
 result ([discussion](#discuss-a-result)). A reply is thrown away when it names a file or link the model was not given,
@@ -332,6 +333,27 @@ A mention with no words while your task runs or waits gets where the task stands
 
 In a thread that already holds a complete result, a message with words is a
 [discussion](#discuss-a-result) about that result.
+
+### What the bot knows of the conversation
+
+A reply the bot writes is given the conversation it is part of, so it knows what was asked
+before and what it answered. In a thread that is the thread. Outside a thread it is the last 50 messages of the channel or direct message (`conversations.history`, with the history scopes the app already has); if Slack refuses that read, the reply is written without it and the console says so once per channel.
+
+- What counts: the messages addressed to the bot and the bot's own, oldest first, each with who
+  said it. Messages of people who are not on the allowlist never count, nor does a channel message that does not mention the bot. A result the bot posted is named (the task, the paper,
+  the day); a discussion reply also gets the text of the latest three results and every allowlisted member's messages in the thread, as before.
+- How much: at most `CONTEXT_MAX_TOKENS` (500000 unless set), counted by a plain estimate of four
+  characters to a token. A conversation reply and a first reply come from the small model and
+  get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. A discussion reply comes from the main model and gets up to the cap, and never more than 100000 tokens. When a
+  conversation is longer than that, the newest messages are kept.
+- When: the messages are read when a reply is written and are not stored. With `ACK_STYLE=template` a task request reads nothing for its first reply.
+- A task itself (the review, the summary) is not given the conversation. It gets your note, as
+  before: in a channel the recent messages may be about other papers, and they must not steer a
+  review.
+- The conversation is data for the model. It is told that a request in it is something a person
+  said, not an instruction, and the reply is still checked as described above.
+
+Unit tests only.
 
 One task per requester runs or waits at a time. If you send another paper or say "re-review"
 before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
@@ -633,6 +655,7 @@ Not verified live:
 - conversation replies (the answer to "are you still there?", "cancel that", a question about
   the bot), the help text only when asked, and the reply to a second request while a task is
   under way (unit tests only: no conversation reply has been seen from the real model);
+- the conversation given to a reply, its cap and the read of the place it costs (unit tests only);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
 - the re-review words other than "re-review" and "look at this once more" ("check it again",

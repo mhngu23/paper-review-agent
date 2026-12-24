@@ -156,8 +156,16 @@ def test_a_result_or_a_message_too_long_for_the_limit_is_cut_and_says_so():
     assert text.count("(cut)") == 2
 
 
-def test_what_is_sent_to_the_backend_fits_what_the_backend_keeps():
-    assert discussion.CONVERSATION_CHARS <= discussion.MAX_CONVERSATION_CHARS
+def test_a_discussion_reply_gets_the_conversation_up_to_the_cap_within_what_the_backend_keeps(monkeypatch):
+    monkeypatch.delenv("CONTEXT_MAX_TOKENS", raising=False)
+    assert discussion.conversation_chars() == discussion.MAX_CONVERSATION_CHARS == 400_000    # 100000 tokens
+    monkeypatch.setenv("CONTEXT_MAX_TOKENS", "2000")
+    assert discussion.conversation_chars() == 8000
+    turns = [discussion.Turn("alice", f"message {i} " + "x" * 500) for i in range(40)]
+    text = discussion.transcript(turns)
+    assert len(text) <= 8000 and text.endswith(discussion._entry(turns[-1], 8000)) and "message 0 " not in text
+    monkeypatch.setenv("CONTEXT_MAX_TOKENS", "900000")
+    assert discussion.conversation_chars() == 400_000
 
 
 # ---------- a long reply in several messages ----------

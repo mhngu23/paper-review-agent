@@ -47,6 +47,7 @@ import watching  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 THREAD_PAGE = 200          # messages per conversations.replies call
 THREAD_PAGES = 5           # so at most the first 1000 messages of a thread are read
+HISTORY_LIMIT = 50         # the recent messages of a channel or direct message read for a reply
 
 
 async def download(url: str, token: str) -> bytes | None:
@@ -108,6 +109,12 @@ async def run(bot_token: str, app_token: str) -> None:
                 break
         return messages
 
+    async def history(channel: str) -> list[dict]:
+        """The recent messages of a channel or direct message. Raises SlackApiError if Slack
+        refuses, e.g. missing_scope without the history scope for that kind of channel."""
+        page = await client.conversations_history(channel=channel, limit=HISTORY_LIMIT)
+        return page.get("messages") or []
+
     async def reaction(call, channel: str, ts: str, name: str) -> None:
         """Add or remove the bot's reaction on a message. Raises SlackApiError if Slack refuses,
         e.g. missing_scope without reactions:write; a reaction that is already there, or already
@@ -129,7 +136,7 @@ async def run(bot_token: str, app_token: str) -> None:
         return (await client.chat_getPermalink(channel=channel, message_ts=ts))["permalink"]
 
     front = slack_logic.Front(handler, download=fetch, post=post, upload=upload, thread=thread,
-                              react=react, unreact=unreact, permalink=permalink,
+                              react=react, unreact=unreact, permalink=permalink, history=history,
                               watching=watching.Watching(watching.state_path(slack_logic.WATCH_PLATFORM),
                                                          log=core.log))
 

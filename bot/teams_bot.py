@@ -11,8 +11,9 @@ conversation. Channel files live in SharePoint; without Graph permissions the bo
 can't open them and asks for the file in a 1:1 chat instead.
 
 This file is only the adapter. What a message means, the first replies, and what is
-remembered per requester (a link waiting on an invitation, the last review for a
-re-review) live in bot/teams_logic.py, which has no SDK import and is what the tests run.
+remembered (per requester a link waiting on an invitation and the last review for a
+re-review; per conversation the turns addressed to the bot and its replies, in memory
+only) live in bot/teams_logic.py, which has no SDK import and is what the tests run.
 """
 
 from __future__ import annotations
@@ -80,8 +81,11 @@ async def on_message(context: TurnContext, state: TurnState) -> None:
             await ctx.send_activity(msg)
         await ADAPTER.continue_conversation(APP_ID, reference.get_continuation_activity(), send)
 
+    conversation = getattr(context.activity, "conversation", None)
     await HANDLER.handle(_user_id(context), context.activity.text, files, names,
-                         context.send_activity, deliver, bot_name=getattr(bot, "name", None))
+                         context.send_activity, deliver, bot_name=getattr(bot, "name", None),
+                         conversation_id=getattr(conversation, "id", None),
+                         speaker=getattr(requester, "name", None))
 
 
 async def messages(request: web.Request) -> web.Response:

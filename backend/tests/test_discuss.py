@@ -97,9 +97,10 @@ def test_text_in_the_conversation_cannot_close_its_own_block(agent, folder):
 
 
 def test_a_long_conversation_keeps_its_latest_messages(agent, folder):
-    asyncio.run(discuss.run_discussion("old " * 20000 + "alice: the latest question?", folder))
+    asyncio.run(discuss.run_discussion("old " * 150_000 + "alice: the latest question?", folder))
     prompt = agent.calls[0][0]
-    assert "alice: the latest question?\n</conversation>" in prompt and len(prompt) < 45000
+    assert "alice: the latest question?\n</conversation>" in prompt
+    assert discuss.MAX_CONVERSATION_CHARS == 400_000 < len(prompt) < 401_000
 
 
 def test_no_skills_no_web_and_no_tool_that_writes(agent, folder):

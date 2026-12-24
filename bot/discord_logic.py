@@ -32,7 +32,8 @@ FACTS = f"""\
 - For a task I open a thread on the request and post the progress updates and the result there, the result as a file.
 - A new version: reply to the paper or to my review and mention me, or say "re-review". I look for the paper in the last {HISTORY_LIMIT} messages of the place.
 - Discussion: once a result is posted, a message to me in its thread, or a reply to the result, is answered from the paper and that result.
-- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed."""
+- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed.
+- To follow a conversation I read the recent messages addressed to me in the place when I write a reply. I store none of them."""
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")

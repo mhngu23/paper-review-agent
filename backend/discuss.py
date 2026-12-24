@@ -34,7 +34,9 @@ import tasks  # noqa: E402
 from review import REPO, WORK_ROOT, _rmtree, prepare_paper  # noqa: E402
 
 TOOLS = ["Read", "Glob", "Grep"]      # reading only: no web, no skills, nothing that writes
-MAX_CONVERSATION_CHARS = 40_000       # the latest part of a longer conversation is kept
+# The latest part of a longer conversation is kept. 100000 tokens at four characters each: what the
+# front ends hand over at most (bot/context.py), under their cap CONTEXT_MAX_TOKENS.
+MAX_CONVERSATION_CHARS = 400_000
 
 
 @dataclass

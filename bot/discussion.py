@@ -23,15 +23,16 @@ from __future__ import annotations
 import asyncio
 import re
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable, Sequence
+
+import context
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 import core  # noqa: E402
 from discuss import MAX_CONVERSATION_CHARS, DiscussionReply, run_discussion  # noqa: E402
 
-__all__ = ["BOT", "CONVERSATION_CHARS", "MAX_CONVERSATION_CHARS", "SORRY", "DiscussFn", "DiscussionReply",
+__all__ = ["BOT", "conversation_chars", "MAX_CONVERSATION_CHARS", "SORRY", "DiscussFn", "DiscussionReply",
            "Discussions", "PaperFn", "Turn", "attached", "chat_text", "chunks", "result_text", "run_discussion",
            "transcript"]
 
@@ -41,20 +42,18 @@ DiscussFn = Callable[..., Awaitable[DiscussionReply]]
 PaperFn = Callable[[Path], Awaitable[Path | None]]
 
 SORRY = "Sorry, I couldn't write a reply just now. Please ask me again in a moment."
-CONVERSATION_CHARS = 36_000     # of a conversation handed to the backend, which keeps MAX_CONVERSATION_CHARS
 LEFT_OUT = "(earlier messages are left out)"
 CUT = " (cut)"
 
 
-@dataclass(frozen=True)
-class Turn:
-    """One message of a conversation. result: it is a result the bot posted, with its text."""
-    speaker: str
-    text: str
-    result: bool = False
+Turn = context.Turn             # one message of a conversation; result: a result the bot posted
+BOT = context.BOT               # the speaker of the bot's own turns
 
 
-BOT = "bot"                     # the speaker of the bot's own turns
+def conversation_chars() -> int:
+    """How much of a conversation a discussion reply is given, in characters: the cap
+    (CONTEXT_MAX_TOKENS) within what the main model takes, and never more than the backend keeps."""
+    return min(context.main_tokens() * context.CHARS_PER_TOKEN, MAX_CONVERSATION_CHARS)
 
 
 def attached(name: str) -> str:
@@ -62,10 +61,12 @@ def attached(name: str) -> str:
     return f"[attached: {name}]"
 
 
-def result_text(name: str, data: bytes | None) -> str:
+def result_text(name: str, data: bytes | None, when: str = "") -> str:
     """What a result file of the bot adds to its turn: the file's text when the front end read
-    it (data), else only its name."""
-    return "\n" + data.decode("utf-8", errors="replace").strip() if data else f"[result file {name}]"
+    it (data), else only its name and, when the front end knows it, the day it was posted."""
+    if data:
+        return "\n" + data.decode("utf-8", errors="replace").strip()
+    return f"[result file {name}, posted {when}]" if when else f"[result file {name}]"
 
 
 def _entry(turn: Turn, room: int) -> str:
@@ -73,10 +74,12 @@ def _entry(turn: Turn, room: int) -> str:
     return entry if len(entry) <= room else entry[:max(0, room - len(CUT))].rstrip() + CUT
 
 
-def transcript(turns: Sequence[Turn], limit: int = CONVERSATION_CHARS) -> str:
+def transcript(turns: Sequence[Turn], limit: int | None = None) -> str:
     """The conversation as the backend takes it: who said what, oldest first, the message to
-    answer last. One longer than limit keeps the message to answer, the latest result and as
-    many of the most recent other messages as fit, each cut when it is very long."""
+    answer last. One longer than limit (`conversation_chars` when none is given) keeps the message
+    to answer, the latest result and as many of the most recent other messages as fit, each cut
+    when it is very long."""
+    limit = conversation_chars() if limit is None else limit
     whole = "\n\n".join(_entry(t, limit) for t in turns)
     if len(whole) <= limit or not turns:
         return whole[:limit]

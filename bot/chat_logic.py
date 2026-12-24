@@ -75,6 +75,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable, Collection, Sequence
 
+import context
 import core
 import replies
 import watching
@@ -147,6 +148,11 @@ HELP = ("Send me a paper and I'll review it.\n"
         "{more}"
         "{consent}")
 HOW = "Send me a paper as a file or a GitHub link and I'll review it. Say \"help\" for the rest."
+
+# () -> the conversation before the message, oldest first: the messages addressed to the bot in
+# that place and the bot's own. Read when a reply is written; it may raise.
+ConversationFn = Callable[[], Awaitable[Sequence[context.Turn]]]
+TALK_SECONDS = 4.0          # the longest a reply waits for the conversation to be read
 
 SendFn = Callable[[str], Awaitable[object]]
 DiscussFn = Callable[[], Awaitable[None]]      # writes and posts one discussion reply; never raises
@@ -499,10 +505,11 @@ class Handler:
                      on_progress: core.ProgressFn | None = None, discuss: DiscussFn | None = None,
                      control: ControlFn | None = None,
                      on_link: Callable[[object, str | None], None] | None = None,
-                     before_fetch: Callable[[object, str], Awaitable[None]] | None = None) -> None:
+                     before_fetch: Callable[[object, str], Awaitable[None]] | None = None,
+                     conversation: ConversationFn | None = None) -> None:
         """Decide what one message asks for, with what is remembered for its requester, and
         carry that out (`carry_out`, which describes send, deliver, on_state, on_progress,
-        on_link and before_fetch).
+        on_link, before_fetch and conversation).
 
         files have .filename and .content (bytes); one that was refused before its download has
         .declared_size instead of its bytes.
@@ -560,7 +567,8 @@ class Handler:
         await self.carry_out(uid, action, files, send, remember, said=said,
                              previous=lambda: previous or self.last_review.get(uid),
                              on_state=on_state, on_progress=on_progress, discuss=discuss, control=control,
-                             on_link=on_link, before_fetch=before_fetch, on_access_needed=wait_for_invitation)
+                             on_link=on_link, before_fetch=before_fetch, on_access_needed=wait_for_invitation,
+                             conversation=conversation)
 
     async def carry_out(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                         said: str | None, previous: str | Callable[[], str | None] | None = None,
@@ -568,7 +576,8 @@ class Handler:
                         discuss: DiscussFn | None = None, control: ControlFn | None = None,
                         on_link: Callable[[object, str | None], None] | None = None,
                         before_fetch: Callable[[object, str], Awaitable[None]] | None = None,
-                        on_access_needed: Callable[[], None] | None = None) -> None:
+                        on_access_needed: Callable[[], None] | None = None,
+                        conversation: ConversationFn | None = None) -> None:
         """Carry out what a message from uid was decided to ask for. `handle` ends here; a front
         end that decides itself, because it looks things up between two asks of `decide`
         (Discord), starts here. Nothing remembered per requester is read or written, except who
@@ -609,7 +618,12 @@ class Handler:
         as a file. It is not called for a request that ends without a job.
 
         on_access_needed, if given, is called when the bot account cannot see the repository,
-        just before the access request is sent (the next thing `send` gets)."""
+        just before the access request is sent (the next thing `send` gets).
+
+        conversation, if the front end gives one, reads the conversation before the message. It
+        is awaited only when the small model writes a reply that uses it (a conversation reply,
+        the first reply to a task request), never before the request is marked as seen, and for
+        at most TALK_SECONDS: a conversation that cannot be read, or not in time, is left out."""
         if action.kind == "control":
             core.report(on_state, core.DROPPED)
             await send(await control(action.word))    # fixed text: no model call
@@ -629,12 +643,14 @@ class Handler:
             elif action.kind == "help":
                 await send(help_text(self.platform, control is not None))
             else:
-                await send(await self._conversation_reply(uid, action, control is not None))
+                await send(await self._conversation_reply(uid, action, control is not None, conversation))
             return
 
         core.report(on_state, core.RECEIVED)
         if on_state is not None:
             await asyncio.sleep(0)    # what the front end started on RECEIVED goes out before anything slow
+        # Read beside the fetch, so the first reply does not wait for it.
+        talk = asyncio.ensure_future(self._talk(conversation if replies.model_written() else None))
         if action.task == core.tasks.DEFAULT:
             # The review may only be a guess: the note's words named no task ("sumarize this pls",
             # another language). The small model is then asked once which task was meant.
@@ -648,11 +664,14 @@ class Handler:
                                   before_fetch=before_fetch, on_access_needed=on_access_needed)
         finally:
             if job is None:
+                talk.cancel()
                 core.report(on_state, core.DROPPED)
         if job is None:
             return
         label, ahead, previous = job
-        first = await replies.ack(label, ahead, followup=previous is not None, note=action.note, task=action.task)
+        said_before, _ = context.newest(await talk, context.small_tokens())
+        first = await replies.ack(label, ahead, followup=previous is not None, note=action.note, task=action.task,
+                                  context=said_before)
         if action.no_previous:
             first += f" {NO_EARLIER_REVIEW}"
         if uid not in self.greeted:
@@ -660,21 +679,38 @@ class Handler:
             first += self.platform.consent
         await send(first)
 
-    async def _conversation_reply(self, uid: str, action: Action, watching: bool) -> str:
+    async def _talk(self, conversation: ConversationFn | None) -> list[context.Turn]:
+        """The conversation before the message, as the front end reads it; nothing when it gives
+        none, cannot read it, or takes longer than TALK_SECONDS. A reply never fails for it."""
+        if conversation is None:
+            return []
+        try:
+            return list(await asyncio.wait_for(conversation(), TALK_SECONDS))
+        except Exception as e:
+            core.log(f"the conversation could not be read for a reply: {type(e).__name__}: {e}")
+            return []
+
+    async def _conversation_reply(self, uid: str, action: Action, watching: bool,
+                                  conversation: ConversationFn | None = None) -> str:
         """The conversation reply to a message of uid that starts no task. A bare mention gets
-        fixed text: where uid's task stands, or the help text. Anything said is answered by the
-        small model from the fact sheet and where uid's task stands in the review queue at this
-        moment; the fallback is one sentence: where the task stands (after `CANT_STOP` when the
-        message asks to stop it), or how to send a paper."""
+        fixed text where it can: where uid's task stands, or the help text when nothing was said
+        in the place before. Anything else is answered by the small model from the fact sheet,
+        where uid's task stands in the review queue at this moment, and the newest part of the
+        conversation; the fallback is one sentence: where the task stands (after `CANT_STOP`
+        when the message asks to stop it), or how to send a paper."""
         standing = self.queue.standing(uid)
         stands = where_it_stands(standing) if standing else JUST_ENDED if action.own_task else None
-        if not action.note:
-            return stands or help_text(self.platform, watching)
+        if not action.note and stands:
+            return stands
+        turns = await self._talk(conversation)
+        if not action.note and not turns:
+            return help_text(self.platform, watching)
         fallback = stands or self.platform.how
-        if standing and STOP_ASKED.search(action.note):
+        if standing and action.note and STOP_ASKED.search(action.note):
             fallback = f"{CANT_STOP} {stands}"
+        said_before, _ = context.newest(turns, context.small_tokens())
         return await replies.conversation(action.note, facts=fact_sheet(self.platform, watching),
-                                          standing=stands, fallback=fallback)
+                                          standing=stands, fallback=fallback, context=said_before)
 
     async def _job(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                    said: str | None, previous, on_state: core.StateFn | None,

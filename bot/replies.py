@@ -234,9 +234,9 @@ Rules:
   asked, say so plainly and that its result will still be posted.
 - Use the numbers in <task> as they are given. "Started about 6 minutes ago" does not mean "ready in 6
   minutes": never say when a task will be done.
-- Say nothing about what a paper contains or how good it is unless a result of it is in <conversation>,
-  and then only what that result says. Otherwise say what is needed: send the paper for a task, or ask
-  in the thread of its result.
+- Say nothing about what a paper contains or how good it is: you have not read any paper, and a result
+  is only named in <conversation>, never shown. If asked about a paper, say what is needed: send it
+  for a task, or ask in the thread of its result.
 - Thanks or a goodbye gets one short line. A greeting gets one line and at most how to send a paper.
 - No list of everything the bot can do unless that is what was asked; at most one line on a next step.
   Do not paste the facts.
@@ -297,6 +297,12 @@ _MUST_KEEP = re.compile(r"`[^`\n]+`|https?://[^\s)>\]]+")
 
 def _template_mode() -> bool:
     return (os.environ.get("ACK_STYLE") or "model").lower() == "template"
+
+
+def model_written() -> bool:
+    """True unless ACK_STYLE=template: the small model writes the replies, so what they are
+    written from (the conversation) is worth reading."""
+    return not _template_mode()
 
 
 async def _ask(system: str, prompt: str) -> str:
@@ -416,7 +422,7 @@ def why_unusable(reply: str, given: str) -> str | None:
     if not reply or len(reply) > REPLY_CHARS:
         return "empty or too long"
     for item in _MUST_KEEP.findall(reply):
-        if (item if item.startswith("`") else item.rstrip(".,;:!?'\"*")) not in given:
+        if (item.strip("`") if item.startswith("`") else item.rstrip(".,;:!?'\"*")) not in given:
             return "a name or link that was not given"
     for sentence in re.split(r"(?<=[.!?])\s+|\n+", reply):
         if _CANCELLED.search(sentence) and not _DENIES.search(sentence):

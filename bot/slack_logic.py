@@ -38,8 +38,13 @@ the paper's thread, the digest and the one introduction in the channel, and conf
 it posted. A post that fails is logged, the others still go out, and a later round posts it
 again (bot/watching.py says for how long). All of these are the bot's own messages: they start nothing.
 bot/slack_bot.py is the thin adapter that connects to Slack and gives `Front` its
-callables: download a file, post a message, upload a file, read a thread, add a reaction,
-remove a reaction, get the link to a message.
+callables: download a file, post a message, upload a file, read a thread, read the recent
+messages of a channel, add a reaction, remove a reaction, get the link to a message.
+
+A conversation reply and a model-written first reply are given the conversation before the
+message (bot/context.py): the thread, or outside a thread the recent messages of the channel or
+direct message, and of those only the ones addressed to the bot and the bot's own. A result there
+is named, not read. If Slack refuses the read, the reply is written without it.
 """
 
 from __future__ import annotations
@@ -50,7 +55,7 @@ import re
 import urllib.parse
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Mapping, Sequence
 
@@ -78,7 +83,8 @@ FACTS = """\
 - I answer in a thread on the request and post the progress updates and the result there, the result as a file.
 - A new version: send it with the word "re-review", or say "re-review" in the paper's thread and I take the latest paper sent there.
 - Discussion: once a result is posted, a message to me in its thread is answered from the paper and that result.
-- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed."""
+- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed.
+- To follow a conversation I read the messages addressed to me in the thread, or the recent ones in the channel or direct message, when I write a reply. I store none of them."""
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID: `{id}`"
 REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper here to work on again. Send the new version (the "
                         "file or the repository link) in the same message as the word \"re-review\", and I'll "
@@ -100,6 +106,9 @@ PermalinkFn = Callable[[str, str], Awaitable[str]]
 UploadFn = Callable[[str, str, str, str, str], Awaitable[object]]   # (channel, thread_ts, filename, content, comment)
 # (channel, the thread's root ts) -> the thread's messages as Slack's dicts; raises if Slack refuses.
 ThreadFn = Callable[[str, str], Awaitable[Sequence[Mapping]]]
+# (channel) -> the recent messages of a channel or direct message as Slack's dicts, in any order;
+# raises if Slack refuses (the app lacks the history scope for that kind of channel).
+HistoryFn = Callable[[str], Awaitable[Sequence[Mapping]]]
 # (channel, the message's ts, emoji name) -> adds or removes the bot's reaction; raises if Slack refuses.
 ReactFn = Callable[[str, str, str], Awaitable[object]]
 
@@ -230,9 +239,10 @@ class Front:
                  upload: UploadFn, thread: ThreadFn | None = None, react: ReactFn | None = None,
                  unreact: ReactFn | None = None, discussions: discussion.Discussions | None = None,
                  watching: watching.Watching | None = None, clock: Callable[[], datetime] | None = None,
-                 permalink: PermalinkFn | None = None) -> None:
+                 permalink: PermalinkFn | None = None, history: HistoryFn | None = None) -> None:
         self.handler, self.download, self.post, self.upload = handler, download, post, upload
-        self.thread, self.react, self.unreact = thread, react, unreact
+        self.thread, self.react, self.unreact, self.history = thread, react, unreact, history
+        self._history_refused: set[str] = set()      # channels whose recent messages could not be read
         self.discussions = discussions or discussion.Discussions()   # a fake discussion function in tests
         # Watched papers: none unless the adapter gives a Watching. The time is the owner's local time.
         self.watching, self.permalink = watching, permalink
@@ -387,14 +397,38 @@ class Front:
 
         return discuss
 
-    async def _turns(self, messages: Sequence[Mapping], bot_id: str, read: Sequence[Mapping]) -> list[discussion.Turn]:
+    async def _conversation(self, event: Mapping, bot_id: str | None) -> list[discussion.Turn]:
+        """The conversation before event for a reply of the small model: the messages addressed
+        to the bot and the bot's own, oldest first, results named and not read. Inside a thread
+        that is the thread; outside one, the recent messages of the channel or direct message,
+        when the adapter can read them. Nothing when Slack refuses (a missing history scope):
+        that is logged once per channel and is no error for the requester."""
+        channel, root, now = event["channel"], event.get("thread_ts"), float(event["ts"])
+        if not bot_id:
+            return []
+        try:
+            if root and root != event["ts"]:
+                messages = await self.thread(channel, root) if self.thread else []
+            else:
+                messages = await self.history(channel) if self.history else []
+        except Exception as e:
+            core.log_once(self._history_refused, channel, "could not read the conversation in Slack channel "
+                          f"{channel} for a reply: {type(e).__name__}: {e}")
+            return []
+        before = sorted((m for m in messages if float(m["ts"]) < now), key=lambda m: float(m["ts"]))
+        direct = event.get("channel_type") == "im"
+        return await self._turns(before, bot_id, (), only=lambda m: direct or f"<@{bot_id}" in (m.get("text") or ""))
+
+    async def _turns(self, messages: Sequence[Mapping], bot_id: str, read: Sequence[Mapping],
+                     only: Callable[[Mapping], bool] | None = None) -> list[discussion.Turn]:
         """A thread's messages (oldest first) as the turns of a conversation: the bot's own and
         those of allowlisted members, nobody else's. A result of the bot carries the text of its
-        file when it is one of `read`; an older one only names the file."""
+        file when it is one of `read`; an older one only names the file and the day it was
+        posted. only, if given, says which messages of members count (those addressed to the bot)."""
         turns = []
         for m in messages:
             mine = m.get("user") == bot_id
-            if not mine and not self._may_share(m, bot_id):
+            if not mine and not (self._may_share(m, bot_id) and (only is None or only(m))):
                 continue
             said = [plain(m.get("text")).strip() if mine else note_of(m.get("text"), bot_id) or ""]
             for shared in m.get("files") or []:
@@ -406,11 +440,13 @@ class Front:
                     continue
                 url = shared.get("url_private_download") or shared.get("url_private")
                 data = await self.download(url) if url and any(m is r for r in read) else None
-                said.append(discussion.result_text(name, data if data and len(data) <= core.MAX_FILE_BYTES else None))
+                said.append(discussion.result_text(name, data if data and len(data) <= core.MAX_FILE_BYTES else None,
+                                                   f"{datetime.fromtimestamp(float(m['ts']), timezone.utc):%Y-%m-%d}"))
             body = "\n".join(part for part in said if part)
             if body:
                 turns.append(discussion.Turn(discussion.BOT if mine else m["user"], body,
-                                             result=mine and bool(_RESULT_READY.match(m.get("text") or ""))))
+                                             result=mine and bool(_RESULT_READY.match(m.get("text") or "")),
+                                             at=float(m["ts"])))
         return turns
 
     async def _reaction(self, call: ReactFn | None, channel: str, ts: str, name: str) -> None:
@@ -496,6 +532,9 @@ class Front:
             return await asyncio.to_thread(self.watching.control, WATCH_PLATFORM, channel, thread, word,
                                            self.clock(), on=self._watching_on(channel, private))
 
+        async def conversation() -> list[discussion.Turn]:
+            return await self._conversation(event, bot_id)
+
         if not self.handler.permits(uid):            # before any download
             # The owner may always say "deadline <date>" and "stop watching", and nothing else.
             if self.watching is not None and uid in self.handler.owners:
@@ -527,7 +566,7 @@ class Front:
                                   earlier=from_thread, place=channel, on_state=on_state,
                                   on_progress=on_progress, discuss=discuss,
                                   control=control if self.watching is not None else None,
-                                  on_link=on_link, before_fetch=before_fetch)
+                                  on_link=on_link, before_fetch=before_fetch, conversation=conversation)
 
     def _watching_on(self, channel: str, private: bool = False) -> bool:
         """True where the owner turned watching on. Never in a direct message, whatever the setting says."""

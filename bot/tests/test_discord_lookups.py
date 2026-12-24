@@ -110,12 +110,44 @@ def test_a_plain_message_in_a_server_channel_reads_nothing(seen):
     play(scene)
 
 
-def test_a_bare_mention_reads_nothing_even_where_a_result_is(seen):
+def test_a_bare_mention_reads_its_place_once_and_no_result_file(seen):
+    """It used to read nothing. Since the help text is only for a bare mention with nothing said
+    before it, the place is read once to see whether anything was; a result there is not opened."""
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         del seen[:]
         await world.send(first.thread.post(ALICE, ""))
-        assert reads(seen) == {}
+        assert reads(seen) == {"history": 1}
+    play(scene)
+
+
+def test_a_conversation_reply_reads_the_place_once_also_when_the_model_writes_it(seen, env):
+    """In a DM the one read that looks for an earlier result is used again for the conversation;
+    in a server channel, where no result is looked for, the conversation is the one read."""
+    async def scene(world, ch):
+        async def answer(system, prompt):
+            return "Still here."
+
+        env.setattr(fakes.replies, "_ask", answer)
+        env.delenv("ACK_STYLE")
+        for place in (Channel(dm=True), ch):
+            del seen[:]
+            ask = await world.send(place.post(ALICE, "are you there?"))
+            assert ask.said == ["Still here."] and reads(seen) == {"history": 1}
+    play(scene)
+
+
+def test_a_first_reply_written_by_the_model_reads_the_place_once_after_the_eyes(seen, env):
+    """With fixed first replies (the other tests here) a paper reads nothing. A model-written
+    first reply is given the conversation: one history read, after the eyes are on."""
+    async def scene(world, ch):
+        async def answer(system, prompt):
+            return "Got p.pdf, starting the review now."
+
+        env.setattr(fakes.replies, "_ask", answer)
+        env.delenv("ACK_STYLE")
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert seen[0] == ("reaction", EYES) and reads(seen) == {"history": 1}
     play(scene)
 
 
