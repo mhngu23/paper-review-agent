@@ -276,6 +276,9 @@ means the current state of the repository, so push the new version first.
 
 Things to know:
 
+- "Your latest paper" is looked for where you write: in a thread, among the thread's messages
+  and from the request the thread was opened for. A thread about something else has no paper,
+  and the bot says so instead of taking your latest paper from the channel (unit tests only).
 - A new paper sent as an ordinary message, not as a reply to a review, is always a normal
   review, even if the note says "re-review".
 - In a server the bot can only read earlier messages that mentioned it, and its own.
@@ -427,8 +430,9 @@ Limits:
   It asks about `REVIEW_CITATION_PARALLEL` references at a time (4 unless set). The references
   it did not get to are reported as "could not be checked" (unit tests only).
 - The link that is waiting on an invitation is held in memory. After a restart, "done" still
-  works if your message with the link is among the last 50 in the chat and has not been
-  reviewed since; otherwise the bot asks you to send the link again.
+  works if your message with the link is among the last 50 in the chat and has had no result
+  since (a review, a summary or a check); otherwise the bot asks you to send the link again
+  (unit tests only).
 - The bot looks back 50 messages for an earlier paper or review.
 - Progress updates: none in the first 60 seconds of a task, then at most four.
 - Each discussion reply stops at `DISCUSSION_MAX_BUDGET_USD` or `DISCUSSION_MAX_TURNS`, and one

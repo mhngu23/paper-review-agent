@@ -295,7 +295,11 @@ class Handler:
         """Find the paper a request was about: in the request itself, in what it replied to
         (following reviews back to their request), or the author's latest paper before it.
         Inside a thread with none of these, the search goes on from the message the thread
-        hangs off: that is where the paper of a bot-made thread is."""
+        hangs off: that is where the paper of a bot-made thread is. From that message the search
+        goes into the channel only when the message was itself a request to the bot, which got
+        its paper that way. A thread about something else has no paper: the requester's latest
+        paper in the channel is not what a message in such a thread is about."""
+        in_thread = None                 # the message a thread hangs off, once the search has got there
         while req is not None and hops > 0:
             found = self._paper_in(req)
             if found:
@@ -304,10 +308,11 @@ class Handler:
             if nxt is not None and self._is_review(nxt):
                 nxt = await self._request_of(nxt)
             if nxt is None:
-                paper_msg = await self._latest_paper_msg(req)
-                if paper_msg:
-                    return paper_msg, self._paper_in(paper_msg)
-                nxt = await self._starter(req.channel)
+                if req is not in_thread or self._addressed(req):
+                    paper_msg = await self._latest_paper_msg(req)
+                    if paper_msg:
+                        return paper_msg, self._paper_in(paper_msg)
+                nxt = in_thread = await self._starter(req.channel)
                 if nxt is None:
                     return None, None
             req, hops = nxt, hops - 1
@@ -321,14 +326,24 @@ class Handler:
                     return h
         return None
 
+    async def _result_in_thread_of(self, message, requester) -> bool:
+        """True if the thread hanging off message holds a result of any task for requester."""
+        thread = await self._thread_of(message)
+        if thread is not None:
+            async for h in thread.history(limit=HISTORY_LIMIT):
+                if self._is_result_for(h, requester):
+                    return True
+        return False
+
     async def _unreviewed_link_msg(self, msg):
-        """The author's latest paper before msg, if it is a repo link the bot hasn't reviewed since."""
+        """The author's latest paper before msg, if it is a repo link that has had no result
+        since: a link with a result of any task (a summary, a check) is not waiting on an invitation."""
         async for h in msg.channel.history(before=msg, limit=HISTORY_LIMIT):
-            if self._is_review_for(h, msg.author):
+            if self._is_result_for(h, msg.author):
                 return None
             if h.author.id == msg.author.id:
-                if await self._review_in_thread_of(h, msg.author):
-                    return None                    # reviewed since: the review is in the thread on h
+                if await self._result_in_thread_of(h, msg.author):
+                    return None                    # it has its result, in the thread on h
                 found = self._paper_in(h)
                 if found:
                     return h if found[0] == "gh" else None
@@ -344,6 +359,9 @@ class Handler:
     def _is_result(self, msg) -> bool:
         """True for a message of the bot that carries a complete result of any task as its file."""
         return self._mine(msg) and any(core.tasks.is_result_file(a.filename) for a in msg.attachments)
+
+    def _is_result_for(self, msg, requester) -> bool:
+        return self._is_result(msg) and any(u.id == requester.id for u in msg.mentions)
 
     def _may_speak(self, msg) -> bool:
         """True if msg is from an allowlisted member, so it is part of a conversation handed to a

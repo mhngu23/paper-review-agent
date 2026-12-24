@@ -2139,3 +2139,54 @@ def test_a_note_whose_words_name_no_task_is_sorted_by_the_small_model_with_the_e
         assert world.tasks == ["summarize"] and msg.result.attachments[0].filename == "summary-p.md"
         assert seen[0] == (True, [EYES])                              # asked first, and after the eyes
     play(scene)
+
+
+# ---------- the right paper from history ----------
+
+@pytest.mark.parametrize("words, task", [("summarize", "summarize"), ("check the references", "references"),
+                                         ("", "review")])
+def test_done_after_a_link_got_its_result_finds_nothing_waiting_whatever_the_task_was(env, words, task):
+    """Live: "done" after a delivered summary of a repository link ran the summary again. A link
+    that has a result of any task is not waiting on an invitation."""
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, f"{words} {LINK}"))
+        world.handler.pending.clear()                       # also after a restart, when history is read
+        done = await world.send(ch.post(ALICE, "done"))
+        assert world.tasks == [task] and done.said == [discord_logic.NOTHING_WAITING]
+    play(scene)
+
+
+def test_done_after_a_result_that_was_posted_in_the_channel_finds_nothing_waiting(env):
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        ch.thread_error = Refused("403 Forbidden: Missing Permissions")       # the result is a reply in the channel
+        await world.send(ch.post(ALICE, f"summarize {LINK}"))
+        done = await world.send(ch.post(ALICE, "done"))
+        assert world.tasks == ["summarize"] and done.said == [discord_logic.NOTHING_WAITING]
+    play(scene)
+
+
+@pytest.mark.parametrize("words", ["re-review", "check it again", "summarize it"])
+def test_in_a_thread_about_something_else_no_paper_is_taken_from_the_channel(env, words):
+    """Live: "re-review" in an unrelated thread reviewed the requester's latest paper of the
+    channel. A thread that holds no paper, on a message that was no request, has none."""
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        other = ch.post(ALICE, "notes for the group meeting", mention=False)
+        thread = await other.create_thread("meeting")
+        ask = await world.send(thread.post(ALICE, words))
+        assert len(world.reviews) == 1 and ask.said == [discord_logic.NO_PAPER_HERE]
+    play(scene)
+
+
+def test_in_the_thread_of_a_request_its_paper_is_found_also_when_the_request_took_it_from_the_channel(env):
+    """The thread the bot opened for a request is about that request's paper, wherever the
+    request found it."""
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        again = await world.send(ch.post(ALICE, "re-review"))                 # the channel's latest paper
+        assert len(world.reviews) == 2 and again.thread is not None
+        await world.send(again.thread.post(ALICE, "check it again"))
+        assert [r["paper"] for r in world.reviews] == ["p.pdf"] * 3
+    play(scene)
