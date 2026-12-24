@@ -31,7 +31,8 @@ in SLACK_WATCH_CHANNEL_IDS a complete review or re-review makes its paper a watc
 thread it was posted in, and the message with the result ends with the line that says so. In
 any other channel the first review result ends, once, with the line that watching exists. A
 direct message is never watched. "deadline <date>" and "stop watching" in a thread are answered
-with fixed text, before discussion, with no model call and no reaction. `Front.tick`, which the
+with fixed text, before discussion, with no model call and no reaction, for any allowlisted
+requester and for the owner (who needs no place on the allowlist for these two). `Front.tick`, which the
 adapter's timer calls at start and every 6 hours, posts what is due: an offer or a reminder in
 the paper's thread, the digest and the one introduction in the channel. A post that fails is
 logged and the others still go out. All of these are the bot's own messages: they start nothing.
@@ -488,6 +489,12 @@ class Front:
                                            self.clock(), on=self._watching_on(channel, private))
 
         if not self.handler.permits(uid):            # before any download
+            # The owner may always say "deadline <date>" and "stop watching", and nothing else.
+            if self.watching is not None and uid in self.handler.owners and not event.get("files"):
+                action = decide(event.get("text"), [], bot_name=bot_id, watching=True)
+                if action.kind == "control":
+                    await send(await control(action.word))    # fixed text: no model call
+                    return
             await send(self.handler.refusal(uid))
             print(f"refused Slack user {uid}: not on the allowlist")
             return

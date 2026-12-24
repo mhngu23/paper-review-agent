@@ -258,25 +258,30 @@ Things to know:
 - In a server the bot can only read earlier messages that mentioned it, and its own.
 - Results are in threads, so the bot also looks in the thread you are writing in and in the
   threads on your own messages in the channel. "re-review" said inside a paper's thread finds
-  that paper and its review.
-- Where a result is already posted, a reply is a re-review only when it has no words, or says
-  "re-review", "re-check", "review this" or a short request that ends in "again" ("look at it
-  again"). A reply with other words starts a discussion.
+  that paper and the latest review there, whichever allowlisted requester asked for it, so a
+  co-author can ask for the re-review.
+- Where a result is already posted, a message is a re-review only when it has no words, says
+  "re-review" or "re-check", or is as a whole a short command such as "review this", "check it
+  again", "look at this once more" or "try again" ("please" and a full stop are fine). A longer
+  sentence or any question starts a discussion.
 
 ### Discuss a result
 
 Once the bot has posted a result, you can talk to it about it: ask what a finding meant,
 disagree with one, or ask how to fix an issue. Mention the bot in the thread of the result and
-write your question. A reply to one of the bot's messages works too, as long as the reply's
-mention is left on.
+write your question. A reply to the bot's message with the result works too, as long as the
+reply's mention is left on.
 
 A message starts a discussion when it has words, no paper, no link, no task word and no
-re-review word, and the conversation holds a complete result of the bot. The conversation is:
+re-review word, and it is in one of these places:
 
-- the thread your message is in;
-- in a DM, the last 50 messages;
-- in a server channel, the thread on the message you reply to, and with no reply the latest
-  thread there that holds a result.
+- a thread that holds a complete result of the bot;
+- a DM whose last 50 messages hold one;
+- anywhere, as a reply to the bot's message with a result (in a server channel that is a result
+  posted there because the bot could not open a thread).
+
+Any other message in a server channel is not a discussion: with no paper and no task it gets
+the help text.
 
 What the bot does:
 
@@ -329,8 +334,9 @@ The control words, each said to the bot (with a mention) in the paper's thread:
 
 `deadline` and `stop watching` have to open the message: "what does the deadline mean?" is a
 discussion. They also work in the channel as a reply to the request or to the bot's message
-about it. Any allowlisted requester can use them, not only the one who sent the paper. A paper,
-a link or a task word in the same message wins, and the message starts that task.
+about it. Any allowlisted requester can use them, not only the one who sent the paper, and so
+can the owner, on the allowlist or not. A paper, a link or a task word in the same message wins,
+and the message starts that task.
 
 Limits to know:
 
@@ -461,7 +467,7 @@ one arrived without its text. To see the text, turn on the Message Content inten
 | No reaction on a request | The bot lacks *Add Reactions* in that channel. The console says `could not react in Discord channel ...` once. | The owner adds the permission ([how](#if-the-bot-is-already-in-your-server)). The task runs either way. |
 | The result is a reply in the channel, with no thread and no progress updates | The bot lacks *Create Public Threads* or *Send Messages in Threads* there. | The owner adds the permissions ([how](#if-the-bot-is-already-in-your-server)). |
 | The help text when you asked about a result | The message did not mention the bot in the result's thread, or the bot found no complete result in the conversation. | Mention the bot in the thread of the result. |
-| A re-review started when you only asked a question | The message had a re-review word: "re-review", "re-check", "review this", or it was a short message with no question mark that ended in "again". | Word the question differently. |
+| A re-review started when you only asked a question | The message said "re-review" or "re-check", or was as a whole a short command such as "review this" or "check it again". | Word the question differently. |
 | "Watching is off here, so I did not save a deadline." | The channel is not in `DISCORD_WATCH_CHANNEL_IDS`, or this is a DM. | The owner adds the channel ID and restarts the bot. |
 | "No paper is watched in this thread" | The thread has no watched paper: it was stopped, 30 days have passed, or the review ran before watching was on. | Ask for a review or re-review there. |
 | "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner restores the bundled skills with `git checkout -- skills/default`, then runs `python scripts/sync_skills.py` to confirm. |

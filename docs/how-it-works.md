@@ -39,7 +39,8 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   the bot opens a thread on the request for the progress updates and the result; in a DM, or
   when it may not open a thread, the result is a reply as before.
 - **Discussion.** A message to the bot with no paper, link or task word, in a conversation that
-  holds an earlier result, gets a discussion reply. Fixed rules decide this, with no model
+  holds an earlier result (a thread, a Discord DM, or a reply to the result itself), gets a
+  discussion reply. Fixed rules decide this, with no model
   call. The reply comes from a second entry point (`backend/discuss.py`): the main model with
   read-only access to a fresh copy of the paper, no web, no skills, no fixed format, under the
   same tool policy as a review, capped by `DISCUSSION_MAX_BUDGET_USD` and

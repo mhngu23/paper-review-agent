@@ -460,8 +460,9 @@ The control words, each said to the bot (with a mention) in the paper's thread:
 | `stop watching` | Ends the offers, reminders and digest entries for this paper. A new review of it there starts watching again. |
 
 `deadline` and `stop watching` have to open the message: "what does the deadline mean?" is a
-discussion. Any allowlisted requester can use them, not only the one who sent the paper. A
-paper, a link or a task word in the same message wins, and the message starts that task.
+discussion. Any allowlisted requester can use them, not only the one who sent the paper, and
+so can the owner, on the allowlist or not. A paper, a link or a task word in the same message
+wins, and the message starts that task.
 
 Limits to know:
 

@@ -412,8 +412,8 @@ def test_done_after_the_link_was_already_reviewed_does_not_review_it_again(env):
     async def scene(world, ch):
         world.github.visible.add("alice/paper")
         await world.send(ch.post(ALICE, LINK))
-        done = await world.send(ch.post(ALICE, "done"))      # nothing is waiting: part of the discussion
-        assert len(world.reviews) == 1 and done.said == ["Section 4 has it."] and done.reacted == []
+        done = await world.send(ch.post(ALICE, "done"))
+        assert len(world.reviews) == 1 and "link" in done.said[0] and done.reacted == [] and world.discussed == []
     play(scene)
 
 
@@ -423,8 +423,8 @@ def test_sending_the_link_again_after_the_invitation_starts_the_review(env):
         world.github.visible.add("alice/paper")
         await world.send(ch.post(ALICE, LINK))
         assert len(world.reviews) == 1
-        late = await world.send(ch.post(ALICE, "done"))     # nothing is waiting any more: part of the discussion
-        assert len(world.reviews) == 1 and late.said == ["Section 4 has it."]
+        late = await world.send(ch.post(ALICE, "done"))     # nothing is waiting any more
+        assert len(world.reviews) == 1 and "link" in late.said[0] and world.discussed == []
     play(scene)
 
 
@@ -939,7 +939,7 @@ def test_each_first_reply_logs_its_time_and_the_part_spent_in_the_model_call(mod
         model.answer = "Got p.pdf, starting now."
         paper = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))   # the "got your paper" reply
         model.answer = ""
-        hello = await world.send(Channel(id=501).post(ALICE, "hi, what can you do?"))   # the help text, not reworded
+        hello = await world.send(ch.post(ALICE, "hi, what can you do?"))      # the help text, the rewording unusable
         link = await world.send(ch.post(ALICE, LINK))                         # an access request
         assert [len(m.said) for m in (paper, hello, link)] == [1, 1, 1]
         await world.send(ch.post(ALICE, "hello", mention=False))              # not for the bot: no reply, no line
@@ -1280,28 +1280,33 @@ def test_a_question_in_a_dm_after_a_review_is_a_discussion_about_the_last_messag
     play(scene)
 
 
-def test_a_question_in_the_channel_is_about_the_latest_result_in_a_thread_there(env):
+def test_a_plain_message_in_a_server_channel_gets_the_help_text_whatever_threads_are_there(env):
     async def scene(world, ch):
-        await world.send(ch.post(ALICE, attachments=[Attachment("old.pdf")]))
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
-        first.archive()                                              # not in the bot's cache any more
-        ask = await world.send(ch.post(ALICE, "what did issue 1 mean?"))
-        assert ask.said == ["Section 4 has it."] and ask.replies[0].channel is ch
-        assert "# Review 2" in world.discussed[0]["conversation"] and "# Review 1" not in world.discussed[0]["conversation"]
-        assert world.discussed[0]["paper"][0] == "p.pdf" and ask.thread is None
+        for archived in (False, True):
+            ask = await world.send(ch.post(ALICE, "hi, what can you do?"))
+            assert ask.said == [discord_bot.HELP] and ask.thread is None
+            first.archive()
+        assert world.discussed == [] and len(world.reviews) == 1
     play(scene)
 
 
-def test_a_question_that_replies_to_a_request_or_to_the_bot_is_about_the_result_in_that_thread(env):
+def test_a_reply_to_a_result_of_the_bot_inside_its_thread_is_about_that_thread(env):
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("old.pdf")]))
         await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
-        await world.send(ch.post(ALICE, "is issue 1 about table 2?", reply_to=first))
-        await world.send(ch.post(ALICE, "and issue 2?", reply_to=first.replies[0]))      # the bot's first reply
         await world.send(first.thread.post(ALICE, "why is that major?", reply_to=first.result))
-        assert [t["paper"][0] for t in world.discussed] == ["old.pdf"] * 3 and len(world.reviews) == 2
-        assert all("# Review 1" in t["conversation"] and "# Review 2" not in t["conversation"]
-                   for t in world.discussed)
+        assert [t["paper"][0] for t in world.discussed] == ["old.pdf"] and len(world.reviews) == 2
+        assert "# Review 1" in world.discussed[0]["conversation"]
+        assert "# Review 2" not in world.discussed[0]["conversation"]
+    play(scene)
+
+
+def test_a_reply_in_the_channel_to_the_request_is_no_discussion(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(ch.post(ALICE, "focus on the proofs", reply_to=first))     # "review this", as before
+        assert world.discussed == [] and [r["previous"] for r in world.reviews] == [None, "# Review 1"]
     play(scene)
 
 
@@ -1451,7 +1456,11 @@ def test_only_the_latest_results_of_a_conversation_are_read(env):
 
 @pytest.mark.parametrize("said, asks", [
     ("re-review", True), ("review this", True), ("look at this once more", True), ("and again", True),
-    ("try again", True),
+    ("try again", True), ("re-review please", True), ("review it again", True), ("Check it again, please.", True),
+    ("please review this", True), ("could you re-check the proof in section 3?", True),
+    ("In your review it says the baseline is missing, but it is in Table 2", False),
+    ("please explain issue 2 again", False), ("Did you check this against section 3?", False),
+    ("review this?", False),
     ("what did you mean in your review?", False), ("can you explain issue 2 again?", False),
     ("please look at issue 3, I think it is wrong", False),
     ("I looked at section 4 and the review seems wrong about the baseline", False),
@@ -1495,7 +1504,7 @@ def watch(env, tmp_path):
         w.github.visible.add("alice/paper")
         return w
 
-    world.commits = commits
+    world.commits, world.env = commits, env
     return world
 
 
@@ -1615,6 +1624,19 @@ def test_a_stranger_cannot_use_the_control_words(watch):
         first = await world.send(ch.post(ALICE, LINK))
         said = (await world.send(first.thread.post(STRANGER, "stop watching"))).said
         assert "allowlist" in said[0] and is_watched(world, ch, first.thread)
+    run(scene)
+
+
+def test_an_owner_who_is_not_on_the_allowlist_can_use_the_control_words_and_nothing_else(watch):
+    async def scene():
+        watch.env.setenv("DISCORD_ALLOWED_USER_IDS", str(ALICE.id))
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, LINK))
+        assert "Friday 15 January 2027" in (await world.send(first.thread.post(OWNER, "deadline 15 Jan"))).said[0]
+        assert "allowlist" in (await world.send(first.thread.post(OWNER, "re-review"))).said[0]
+        assert "allowlist" in (await world.send(first.thread.post(OWNER, f"stop watching {LINK}"))).said[0]
+        assert (await world.send(first.thread.post(OWNER, "stop watching"))).said == [watching.STOPPED]
+        assert len(world.reviews) == 1 and world.discussed == []
     run(scene)
 
 
@@ -1754,6 +1776,25 @@ def test_an_offer_is_accepted_by_saying_re_review_to_the_bot_in_its_thread(watch
     run(scene)
 
 
+def test_a_co_author_who_accepts_the_offer_in_the_thread_gets_a_re_review_against_the_review_there(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first, offer = await offered(watch, world, ch)
+        await world.send(first.thread.post(OWNER, "re-review", reply_to=offer))
+        await world.send(first.thread.post(ALICE, "re-review"))
+        assert [r["previous"] for r in world.reviews] == [None, "# Review 1", "# Review 2"]
+    run(scene)
+
+
+def test_in_a_channel_a_review_for_another_requester_is_still_not_compared_with(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(ch.post(OWNER, attachments=[Attachment("q.pdf")]))
+        await world.send(ch.post(OWNER, "re-review"))
+        assert [(r["paper"], r["previous"]) for r in world.reviews][-1] == ("q.pdf", "# Review 2")
+    play(scene)
+
+
 def test_a_reminder_as_the_latest_message_does_not_stand_in_for_the_paper_or_the_review(watch):
     async def scene():
         world, ch = watch(), Channel()
@@ -1786,3 +1827,14 @@ def test_the_bots_own_unprompted_messages_never_start_anything_and_are_the_bots_
 def test_help_mentions_watched_papers_deadlines_stop_watching_and_the_digest():
     for words in ("watched paper", '"deadline <date>"', '"stop watching"', "Monday", "digest"):
         assert words in discord_bot.HELP
+
+
+def test_a_sentence_that_only_mentions_reviewing_or_checking_is_a_discussion_not_a_re_review(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        for said in ("In your review it says the baseline is missing, but it is in Table 2",
+                     "please explain issue 2 again", "Did you check this against section 3?"):
+            ask = await world.send(first.thread.post(ALICE, said))
+            assert ask.said == ["Section 4 has it."], said
+        assert len(world.reviews) == 1 and len(world.discussed) == 3
+    play(scene)

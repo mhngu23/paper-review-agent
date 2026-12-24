@@ -1544,7 +1544,7 @@ def watch(env, tmp_path):
         w.github.visible.add("alice/paper")
         return w
 
-    world.commits, world.logged, world.path = commits, logged, tmp_path / "watched.json"
+    world.commits, world.logged, world.path, world.env = commits, logged, tmp_path / "watched.json", env
     return world
 
 
@@ -1688,6 +1688,20 @@ def test_a_stranger_cannot_use_the_control_words(watch):
         await reviewed(world)
         said = await world.get(in_thread("stop watching", user="U9"))
         assert "allowlist" in said[0] and world.front.watching.is_watched("slack", "C1", "200.1")
+    run(scene)
+
+
+def test_an_owner_who_is_not_on_the_allowlist_can_use_the_control_words_and_nothing_else(watch):
+    async def scene():
+        watch.env.setenv("SLACK_ALLOWED_USER_IDS", "U1, U2")
+        world = watch()
+        await reviewed(world)
+        said = await world.get(in_thread("deadline 15 Jan", user="UOWN"))
+        assert "Friday 15 January 2027" in said[0]
+        assert "allowlist" in (await world.get(in_thread("re-review", user="UOWN", ts="200.95")))[0]
+        assert "allowlist" in (await world.get(in_thread(f"stop watching {LINK}", user="UOWN", ts="200.96")))[0]
+        assert await world.get(in_thread("stop watching", user="UOWN", ts="200.97")) == [watching.STOPPED]
+        assert len(world.reviews) == 1 and world.discussed == []
     run(scene)
 
 

@@ -35,10 +35,11 @@ looks in the threads hanging off the requester's messages and, from inside a thr
 message the thread hangs off.
 
 Discussion (bot/discussion.py): a message that says something, with no paper, no task word and
-none of the re-review words, where the conversation holds an earlier complete result of the bot,
-gets a discussion reply instead of the help text. The conversation is the thread the message is
-in, the last messages of a DM, or for a message in a server channel the thread on the message it
-replies to, else the latest thread there with a result. The bot hands over who said what there
+none of the re-review words, gets a discussion reply instead of the help text when it is in a
+thread or a DM that holds an earlier complete result of the bot, or is a reply to one of the
+bot's results. A plain message in a server channel never is one: it gets the help text. The
+conversation is the thread or the last messages of the DM (for a reply to a result posted in a
+server channel, the last messages there). The bot hands over who said what there
 (allowlisted members and itself, its latest results read from their files), fetches the paper
 again as a re-review would and deletes it after the reply; a paper it cannot get means a reply
 from the conversation alone, never an access request. The reply is a reply to the message, split
@@ -51,7 +52,8 @@ re-review makes its paper a watched paper of the thread the result is in (of the
 no thread could be opened), and the message with the result ends with the line that says so. In
 any other server channel the first review result ends, once, with the line that watching
 exists. A DM is never watched. "deadline <date>" and "stop watching" are answered with fixed
-text, before discussion, with no model call, no typing and no reaction: in the paper's thread,
+text, before discussion, with no model call, no typing and no reaction, for any allowlisted
+requester and for the owner (who needs no place on the allowlist for these two): in the paper's thread,
 or in the channel as a reply to the request or to the bot's message about it. `Handler.tick`,
 which the client's timer calls at start and every 6 hours, sends what is due: an offer or a
 reminder in the paper's thread, the digest and the one introduction in the channel. A message
@@ -89,7 +91,7 @@ import core  # noqa: E402
 import discussion  # noqa: E402
 import reactions  # noqa: E402
 import replies  # noqa: E402
-import watching as watched  # noqa: E402
+import watching  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
@@ -99,16 +101,25 @@ HELP = ("Send me a paper in a DM, or @mention me with it: attach a .pdf, .docx, 
         "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "
         "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
         "To review something again, reply to it "
-        f"(or to my review) and mention me, or just say \"re-review\". {watched.HELP_LINES} {CONSENT_NOTE}")
+        f"(or to my review) and mention me, or just say \"re-review\". {watching.HELP_LINES} {CONSENT_NOTE}")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")
-# Narrow on purpose: a discussion often says "review", "look" or "again" ("what did you mean in
-# your review?", "can you explain issue 2 again?"), and that must not start a re-review. So:
-# "re-review", "re-check", "review this", or a short command with no question mark that ends in
-# "again" or "once more" ("look at this once more", "and again").
-REREVIEW_WORDS = re.compile(r"\b(?:re-?review|re-?check)\b|\b(?:review|check)\s+(?:it|this|that)\b"
-                            r"|^(?![^?]*\?)\s*(?:\S+\s+){0,4}(?:again|once\s+more)\W*$", re.IGNORECASE)
+# Narrow on purpose: a discussion often says "review", "check" or "again" ("in your review it
+# says ...", "did you check this against section 3?", "please explain issue 2 again"), and that
+# must not start a re-review. So: "re-review" or "re-check" anywhere; otherwise only a note that
+# is, as a whole, a short command ("review this", "check it again", "look at this once more",
+# "and again", "try again"), with "please" and end punctuation allowed. A longer sentence or any
+# question is not one.
+_AGAIN = r"(?:again|once\s+more)"
+_IT = r"(?:it|this|that)"
+REREVIEW_WORDS = re.compile(
+    r"\b(?:re-?review|re-?check)\b"
+    r"|^\W*(?:(?:please|pls|and|ok|okay|now)\W+)*"
+    rf"(?:(?:review|check)\s+{_IT}(?:\s+{_AGAIN})?"
+    rf"|(?:review|check|look|try|run)(?:\s+(?:at\s+)?{_IT})?\s+{_AGAIN}"
+    rf"|{_AGAIN})"
+    r"(?:\W+(?:please|pls|now))*[\s.!]*$", re.IGNORECASE)
 DONE_WORDS = core.DONE_WORDS
 HISTORY_LIMIT = 50
 THREAD_NAME_LIMIT = 100          # Discord's limit on a thread's name
@@ -127,7 +138,7 @@ class Handler:
     """What the bot does with one message. `me` is the bot's own user, set once logged in."""
 
     def __init__(self, queue: core.ReviewQueue, *, fetch=core.fetch_github,
-                 discussions: discussion.Discussions | None = None, watching: watched.Watching | None = None,
+                 discussions: discussion.Discussions | None = None, watching: watching.Watching | None = None,
                  clock: Callable[[], datetime] | None = None) -> None:
         self.queue, self.fetch, self.me = queue, fetch, None
         # Watched papers: none unless the client gives a Watching. The time is the owner's local time.
@@ -194,6 +205,9 @@ class Handler:
     def _is_review_for(self, msg, requester) -> bool:
         return self._is_review(msg) and any(u.id == requester.id for u in msg.mentions)
 
+    def _is_review_for_a_member(self, msg) -> bool:
+        return self._is_review(msg) and any(str(u.id) in self.allowed_users for u in msg.mentions)
+
     async def _review_text(self, msg) -> str | None:
         for a in msg.attachments:
             if a.filename.startswith("review-") and a.filename.endswith(".md"):
@@ -256,9 +270,12 @@ class Handler:
     async def _review_before(self, channel, before, requester):
         """The bot's latest review for requester in channel before a message (None: up to now).
         A review of a request made in a server channel is in the thread on that request, so the
-        threads hanging off the requester's own messages count as part of the channel."""
+        threads hanging off the requester's own messages count as part of the channel. Inside a
+        thread the latest review there counts whichever allowlisted member asked for it, so a
+        co-author can ask for a re-review of the thread's paper."""
+        shared = getattr(channel, "parent_id", None) is not None
         async for h in channel.history(before=before, limit=HISTORY_LIMIT):
-            if self._is_review_for(h, requester):
+            if self._is_review_for(h, requester) or (shared and self._is_review_for_a_member(h)):
                 return h
             if h.author.id == requester.id:
                 review = await self._review_in_thread_of(h, requester)
@@ -353,30 +370,16 @@ class Handler:
 
     async def _earlier_conversation(self, msg, referenced):
         """(the conversation msg belongs to as its earlier messages, oldest first; the message to
-        look for its paper from), when that conversation holds a result of the bot. None when it
-        holds none or cannot be read. In a thread or a DM it is the messages there. In a server
-        channel the results are in threads. For a reply it is the thread on the message replied
-        to (or on the request the bot's message replied to), or the channel's own last messages
-        when the reply is to the bot: a reply to a member's message with no result on it stays a
-        request to review that message's paper. For a message that replies to nothing it is the
-        latest thread on a member's message there that holds a result, else the channel's own
-        last messages."""
+        look for its paper from), when msg can be part of a discussion. That is: msg is in a
+        thread or a DM that holds a result of the bot, or msg is a reply to one of the bot's
+        results (in a server channel that is a result posted there because no thread could be
+        opened). None otherwise, and when the conversation cannot be read. A plain message in a
+        server channel is never one, whatever threads hang there: it gets the help text."""
+        in_channel = msg.guild is not None and getattr(msg.channel, "parent_id", None) is None
+        if in_channel and not (referenced is not None and self._is_result(referenced)):
+            return None
         try:
             here = await self._messages_of(msg.channel, msg)
-            if msg.guild is not None and getattr(msg.channel, "parent_id", None) is None:
-                if referenced is None:
-                    anchors = [m for m in reversed(here) if not self._mine(m) and self._may_speak(m)]
-                else:
-                    anchors = [referenced, await self._request_of(referenced) if self._mine(referenced) else None]
-                for anchor in anchors:
-                    thread = await self._thread_of(anchor) if anchor is not None else None
-                    if thread is None:
-                        continue
-                    inside = await self._messages_of(thread)
-                    if any(self._is_result(m) for m in inside):
-                        return inside, anchor
-                if referenced is not None and not self._mine(referenced):
-                    return None
             return (here, msg) if any(self._is_result(m) for m in here) else None
         except Exception as e:                     # then the message is handled as before discussion
             print(f"could not read the Discord conversation for a discussion: {type(e).__name__}: {e}"[:300])
@@ -467,15 +470,15 @@ class Handler:
                 or result.task != core.tasks.DEFAULT):
             return "", False
         if self._watching_on(msg):
-            return watched.WATCHED_LINE, True
+            return watching.WATCHED_LINE, True
         try:
             first = await asyncio.to_thread(self.watching.once, WATCH_PLATFORM, self._watch_key(msg.channel)[0],
-                                            watched.TOLD)
+                                            watching.TOLD)
         except Exception as e:
             print(f"could not use the watched papers for Discord channel {msg.channel.id}: "
                   f"{type(e).__name__}: {e}"[:300])
             first = False
-        return (watched.EXISTS_LINE if first else ""), False
+        return (watching.EXISTS_LINE if first else ""), False
 
     async def _record(self, msg, sent, label: str, result: core.ReviewResult, link) -> None:
         """The review in the message `sent` makes its paper a watched paper of the place it was
@@ -596,6 +599,16 @@ class Handler:
             return
         replies.start_timing("discord")
         if str(msg.author.id) not in self.allowed_users:
+            # The owner may always say "deadline <date>" and "stop watching", and nothing else.
+            word = None
+            if self.watching is not None and str(msg.author.id) in self.owners:
+                found, note = self._paper_and_note(msg)
+                if (not found and not core.has_overleaf_link(msg.content or "") and note
+                        and not REREVIEW_WORDS.search(note) and core.tasks.choose(note) == core.tasks.DEFAULT):
+                    word = watching.control_word(note)
+            if word:
+                await self._control(msg, await self._referenced(msg), word)
+                return
             await msg.reply(NOT_ALLOWED.format(id=msg.author.id))    # fixed text: strangers get no model call
             replies.reply_sent()
             print(f"refused user {msg.author} (id {msg.author.id}): not on the allowlist")
@@ -628,7 +641,7 @@ class Handler:
                 names_task = bool(note and (REREVIEW_WORDS.search(note)
                                             or core.tasks.choose(note) != core.tasks.DEFAULT))
                 # "deadline <date>" and "stop watching": after every way to start a task, before discussion.
-                word = watched.control_word(note) if self.watching is not None else None
+                word = watching.control_word(note) if self.watching is not None else None
                 if (word and not found and not retry and not names_task
                         and not core.has_overleaf_link(msg.content or "")):
                     await self._control(msg, referenced, word)
@@ -819,20 +832,20 @@ class ReviewBot(discord.Client):
         super().__init__(intents=discord.Intents.default(),
                          allowed_mentions=discord.AllowedMentions(everyone=False, roles=False))
         self.handler = Handler(core.ReviewQueue(),
-                               watching=watched.Watching(watched.state_path(WATCH_PLATFORM)))
+                               watching=watching.Watching(watching.state_path(WATCH_PLATFORM)))
 
     async def setup_hook(self) -> None:
         swept = core.sweep_work_root()
         if swept:
             print(f"deleted {swept} paper copies left by an earlier run")
-        print(watched.opt_in_line(WATCH_SETTING, self.handler.watch_channels))
+        print(watching.opt_in_line(WATCH_SETTING, self.handler.watch_channels))
         self.loop.create_task(self.handler.queue.worker())
         self.loop.create_task(self._watch())
 
     async def _watch(self) -> None:
         """The timer of the watched papers: at start and then every 6 hours."""
         await self.wait_until_ready()
-        await watched.run_timer(lambda: self.handler.tick(self._send_due))
+        await watching.run_timer(lambda: self.handler.tick(self._send_due))
 
     async def _send_due(self, place_id: int, text: str) -> None:
         """Send an offer, reminder, digest or introduction in a server channel or thread."""
