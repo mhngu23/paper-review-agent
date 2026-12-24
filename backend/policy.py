@@ -1,4 +1,5 @@
-"""Tool policy for a review run.
+"""Tool policy for a review run, and for a discussion reply (backend/discuss.py), which gets
+the same rules and fewer tools.
 
 The paper is untrusted input: text inside it may try to steer the agent
 (prompt injection). Every tool call passes through `decide()` via a PreToolUse
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path, PurePath, PurePosixPath
+from typing import Collection
 
 # Tools the agent is given at all. Anything else is unavailable.
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Skill", "Bash", "WebSearch", "TodoWrite"]
@@ -120,13 +122,17 @@ WRAP_UP = ("Reading limit reached for this run. Don't call more tools: write you
            "from what you have read, and say in it which parts you did not get to.")
 
 
-def make_hook(workspace: Path, max_tool_calls: int | None = None):
+def make_hook(workspace: Path, max_tool_calls: int | None = None, tools: Collection[str] | None = None):
+    """The PreToolUse hook of a run in this workspace. tools: the only tools this run may use,
+    for a run that gets fewer than a review (a discussion reply: no web, no skills, no writing)."""
     calls = 0
 
     async def pre_tool_use(hook_input, tool_use_id, context):
         nonlocal calls
         calls += 1
-        if max_tool_calls is not None and calls > max_tool_calls and hook_input["tool_name"] != "TodoWrite":
+        if tools is not None and hook_input["tool_name"] not in tools:
+            allowed, reason = False, f"{hook_input['tool_name']} is not allowed in this run."
+        elif max_tool_calls is not None and calls > max_tool_calls and hook_input["tool_name"] != "TodoWrite":
             allowed, reason = False, WRAP_UP
         else:
             allowed, reason = decide(hook_input["tool_name"], hook_input.get("tool_input") or {}, workspace)

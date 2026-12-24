@@ -125,12 +125,21 @@ def prepare_workspace(paper: Path, workspace: Path, task: str = tasks.DEFAULT) -
     for folder in skillset.skill_dirs(tasks.get(task).skills):   # the task's skills, then local extras
         shutil.copytree(folder, skills_dst / folder.name)
     (workspace / "scratch").mkdir()
+    return prepare_paper(paper, workspace)
 
+
+def prepare_paper(paper: Path, workspace: Path) -> str:
+    """Copy the paper (a file run_review accepts, or a folder of files) to ./paper/ in the
+    workspace; return a description of it for the prompt."""
     paper_dir = workspace / "paper"
-    paper_dir.mkdir()
     suffix = paper.suffix.lower()
-    if suffix == ".zip":
-        _safe_extract(paper, paper_dir)
+    if paper.is_dir():
+        shutil.copytree(paper, paper_dir)
+    else:
+        paper_dir.mkdir()
+    if paper.is_dir() or suffix == ".zip":
+        if not paper.is_dir():
+            _safe_extract(paper, paper_dir)
         main, others = find_main_tex(paper_dir)
         if main:
             where = f"LaTeX source in ./paper/; the main file is most likely ./{main.relative_to(workspace).as_posix()}"
