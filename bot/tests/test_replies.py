@@ -101,9 +101,9 @@ def test_a_model_call_slower_than_the_cutoff_falls_back_to_the_fixed_text(model,
     assert "`p.pdf`" in asyncio.run(replies.ack("p.pdf", 2))
 
 
-@pytest.mark.parametrize("value, seconds", [(None, 2), ("", 2), ("0.5", 0.5), ("4", 4), ("soon", 2), ("0", 2),
-                                            ("-1", 2), ("nan", 2), ("inf", 2)])
-def test_the_cutoff_is_two_seconds_unless_the_setting_gives_a_usable_number(monkeypatch, value, seconds):
+@pytest.mark.parametrize("value, seconds", [(None, 5), ("", 5), ("0.5", 0.5), ("4", 4), ("soon", 5), ("0", 5),
+                                            ("-1", 5), ("nan", 5), ("inf", 5)])
+def test_the_cutoff_is_five_seconds_unless_the_setting_gives_a_usable_number(monkeypatch, value, seconds):
     monkeypatch.delenv("ACK_TIMEOUT_SECONDS", raising=False)
     if value is not None:
         monkeypatch.setenv("ACK_TIMEOUT_SECONDS", value)

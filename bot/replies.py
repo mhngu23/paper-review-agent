@@ -6,7 +6,7 @@ re-review). It always names the task, so a requester can tell when the bot picke
 covers every other first reply (help, access request, a refused file, ...): it rewords a
 fixed message in answer to what the requester wrote, and the result is used only if it
 kept every name, link and command of the fixed message. If the model call fails or takes
-longer than ACK_TIMEOUT_SECONDS (a setting, 2 seconds unless set), the fixed text is sent instead.
+longer than ACK_TIMEOUT_SECONDS (a setting, 5 seconds unless set), the fixed text is sent instead.
 Set ACK_STYLE=template in .env to skip the model calls entirely.
 
 A front end that wants to know how long its first replies take calls `start_timing` when a
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 import tasks  # noqa: E402
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, TextBlock, query
 
-DEFAULT_ACK_TIMEOUT_SECONDS = 2.0
+DEFAULT_ACK_TIMEOUT_SECONDS = 5.0
 
 
 def ack_timeout() -> float:
