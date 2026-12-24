@@ -1425,3 +1425,16 @@ def test_only_the_latest_results_of_a_conversation_are_read(env):
         assert [f"# Review {n}" in talk for n in range(1, 6)] == [False, False, True, True, True]
         assert "[result file review-v2.md]" in talk
     play(scene)
+
+
+# ---------- words that ask for a re-review, and words of a discussion that do not ----------
+
+@pytest.mark.parametrize("said, asks", [
+    ("re-review", True), ("review this", True), ("look at this once more", True), ("and again", True),
+    ("try again", True),
+    ("what did you mean in your review?", False), ("can you explain issue 2 again?", False),
+    ("please look at issue 3, I think it is wrong", False),
+    ("I looked at section 4 and the review seems wrong about the baseline", False),
+    ("again, I disagree with the point about baselines in the second section", False)])
+def test_talking_about_the_review_is_not_asking_for_a_re_review(said, asks):
+    assert bool(discord_bot.REREVIEW_WORDS.search(said)) is asks

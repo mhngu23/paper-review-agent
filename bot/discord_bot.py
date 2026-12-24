@@ -87,7 +87,12 @@ HELP = ("Send me a paper in a DM, or @mention me with it: attach a .pdf, .docx, 
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")
-REREVIEW_WORDS = re.compile(r"\b(re-?review|review|again|re-?check|look)\b", re.IGNORECASE)
+# Narrow on purpose: a discussion often says "review", "look" or "again" ("what did you mean in
+# your review?", "can you explain issue 2 again?"), and that must not start a re-review. So:
+# "re-review", "re-check", "review this", or a short command with no question mark that ends in
+# "again" or "once more" ("look at this once more", "and again").
+REREVIEW_WORDS = re.compile(r"\b(?:re-?review|re-?check)\b|\b(?:review|check)\s+(?:it|this|that)\b"
+                            r"|^(?![^?]*\?)\s*(?:\S+\s+){0,4}(?:again|once\s+more)\W*$", re.IGNORECASE)
 DONE_WORDS = core.DONE_WORDS
 HISTORY_LIMIT = 50
 THREAD_NAME_LIMIT = 100          # Discord's limit on a thread's name
