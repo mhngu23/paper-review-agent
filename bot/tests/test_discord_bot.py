@@ -2121,3 +2121,21 @@ def test_a_failed_task_with_a_long_partial_result_says_in_chat_what_happened(env
         assert msg.result.content == f"{ALICE.mention} Review incomplete for `p.pdf`.\n{SAID_ON_FAILURE}"
         assert msg.result.attachments[0].filename == "review-p.md" and "rate_limit" not in msg.result.content
     play(scene)
+
+
+def test_a_note_whose_words_name_no_task_is_sorted_by_the_small_model_with_the_eyes_already_on(env):
+    """A request in another language got a full review in the live test: no keyword matched."""
+    async def scene(world, ch):
+        seen = []
+
+        async def fake_ask(system, prompt):
+            seen.append((system == replies.TASK_SYSTEM, list(msg.reactions)))
+            return "summarize"
+
+        env.setattr(replies, "_ask", fake_ask)
+        env.delenv("ACK_STYLE")
+        msg = ch.post(ALICE, "t\u00f3m t\u1eaft b\u00e0i n\u00e0y gi\u00fap m\u00ecnh", attachments=[Attachment("p.pdf")])
+        await world.send(msg)
+        assert world.tasks == ["summarize"] and msg.result.attachments[0].filename == "summary-p.md"
+        assert seen[0] == (True, [EYES])                              # asked first, and after the eyes
+    play(scene)

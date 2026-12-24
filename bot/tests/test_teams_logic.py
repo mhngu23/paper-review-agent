@@ -616,3 +616,12 @@ def test_a_failed_result_is_posted_without_the_words_meant_for_the_owner():
     done = core.ReviewResult("# Summary: P", 0.1, 3, False, "success", task="summarize")
     assert teams_logic.result_message("<at>Alice</at>", "p.pdf", done) == (
         "<at>Alice</at> Summary ready for `p.pdf`.\n\n# Summary: P")
+
+
+def test_a_note_whose_words_name_no_task_is_sorted_by_the_small_model(model):
+    async def scene(world):
+        model.answer = "summarize"
+        await world.send("alice", "<at>Bot</at> t\u00f3m t\u1eaft b\u00e0i n\u00e0y gi\u00fap m\u00ecnh", files=[File("p.pdf")])
+        assert world.tasks == ["summarize"] and world.delivered[0][1].task == "summarize"
+        assert "<requester_note>" in model.calls[0] and "<at>" not in model.calls[0]
+    play(scene)

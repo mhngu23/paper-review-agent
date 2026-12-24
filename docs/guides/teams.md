@@ -204,6 +204,12 @@ wrong one. Only words that ask for a task select it: "focus on the summary of re
 asks for a review as well, or for two tasks, gets a review, and "re-review" always means a
 review. The rest of your message still goes along as the note.
 
+When your note says something and none of its words names a task (a typo such as "sumarize
+this", a request in another language), the bot asks its small model once which of the four tasks
+you meant, and takes a review when that is unsure, slow or fails. A note that only sets a focus
+("focus on the method") stays a review. The note can change the task and nothing else. With
+`ACK_STYLE=template` only the keywords count (unit tests only).
+
 A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
 DataCite, OpenAlex and arXiv, and never the paper's own text.
 

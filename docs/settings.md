@@ -40,7 +40,7 @@ These `.env` settings apply to every connector. Each guide lists its connector's
 | `REVIEW_MODEL` | Model alias passed to the Agent SDK for reviews and discussion replies. | The Claude Code default. |
 | `DISCUSSION_MAX_BUDGET_USD` | Cap on one discussion reply, as an API-equivalent estimate in dollars. | 2.00 |
 | `DISCUSSION_MAX_TURNS` | Cap on the number of turns in one discussion reply. After this number minus 3 tool calls the reply must be written. | 12 |
-| `ACK_STYLE` | `model`: a small model writes the first reply. `template`: fixed text only. Chat connectors only. | `model` |
+| `ACK_STYLE` | `model`: a small model writes the first reply, and is asked which task a note means when none of its words names one. `template`: fixed text only, and the task goes by keywords alone. Chat connectors only. | `model` |
 | `ACK_MODEL` | The model that writes first replies. | `haiku` |
 | `ACK_TIMEOUT_SECONDS` | The longest the model may take over a first reply. When it is slower, the fixed text is sent. On Discord and Slack each first reply prints a line with the time it took and the part spent in the model call. | 5 on Discord and Slack, 12 on Teams |
 | `GITHUB_TOKEN` | The token of the bot account, which GitHub repositories are read as. | The `gh` CLI login on this PC is used, which is the owner's own account. With neither, only public repositories work. |

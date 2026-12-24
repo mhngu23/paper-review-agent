@@ -45,7 +45,11 @@ the task, and `Handler` builds the fixed text from what the review queue knows
 is waiting: with a task under way it asks about the task.
 
 The requester's note also selects the task (core.tasks.choose): a review unless it asks for a
-summary, a writing check or a reference check.
+summary, a writing check or a reference check. `decide` goes by keywords and stays pure. When a
+note says something and none of its words names a task, `Handler.carry_out` asks the small model
+which of the known tasks was meant (replies.task_asked_for), after the request is marked as seen
+and before the paper is fetched. Only the task can change: a message that starts no task by the
+rules never starts one this way.
 
 A front end that is able to read earlier messages (Slack, inside a thread) may hand `Handler`
 what it found there: an earlier paper to work on again and the earlier review to compare with.
@@ -497,6 +501,12 @@ class Handler:
         core.report(on_state, core.RECEIVED)
         if on_state is not None:
             await asyncio.sleep(0)    # what the front end started on RECEIVED goes out before anything slow
+        if action.task == core.tasks.DEFAULT:
+            # The review may only be a guess: the note's words named no task ("sumarize this pls",
+            # another language). The small model is then asked once which task was meant.
+            meant = await replies.task_asked_for(action.note)
+            if meant and meant != action.task:
+                action.task, action.rereview = meant, False     # only a review is compared with an earlier one
         job = None
         try:
             job = await self._job(uid, action, files, send, deliver, said=said, previous=previous,

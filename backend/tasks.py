@@ -4,7 +4,7 @@ A task is one kind of help (GLOSSARY.md): a review, a summary, a writing check, 
 check. Each has the words that select it, what the reviewer agent is told to do and to
 write, how it is named in chat ("Summary ready"), the prefix of its output file and the
 skills it loads. `choose` picks the task from a requester's note; with no task named it
-is a review. Nothing here imports the agent SDK, so the front ends and the tests use it freely.
+is a review. `names_none` says when that review is only a guess. Nothing here imports the agent SDK, so the front ends and the tests use it freely.
 """
 
 from __future__ import annotations
@@ -186,13 +186,35 @@ def get(name: str) -> Task:
     return _TASKS[name]
 
 
+def _plain(note: str | None) -> str:
+    return " ".join((note or "").lower().replace("\u2019", "'").split())
+
+
+def _asked(text: str) -> list[str]:
+    """The tasks whose words the (plain) text has."""
+    return [t.name for t in _TASKS.values() if any(re.search(w, text) for w in t.words)]
+
+
+def names_none(note: str | None) -> bool:
+    """True when the note says something and none of its words names a task: no task's own
+    words, no "review" that is asked for, none of the re-review words. `choose` then answers a
+    review only because nothing else was recognised ("sumarize this pls", a note in another
+    language, "focus on the method"), and a front end may ask further what was meant
+    (bot/replies.py). A note with fewer than three letters says nothing."""
+    text = _plain(note)
+    if sum(c.isalpha() for c in text) < 3:
+        return False
+    return not (_asked(text) or REREVIEW_WORDS.search(text)
+                or re.search(r"\breview(?:s|ed|ing)?\b", _NOT_A_REVIEW.sub(" ", text)))
+
+
 def choose(note: str | None) -> str:
     """The name of the task a requester's note asks for. A review unless the note asks for
     exactly one other task and for no review: mentioning a summary or the references is not
     asking for one, and "re-review" always means a review. "re-check" with one other task named
     is that task again ("re-check the references")."""
-    text = " ".join((note or "").lower().replace("\u2019", "'").split())
-    asked = [t.name for t in _TASKS.values() if any(re.search(w, text) for w in t.words)]
+    text = _plain(note)
+    asked = _asked(text)
     if len(asked) != 1 or _ASKS_REVIEW.search(_NOT_A_REVIEW.sub(" ", text)):
         return DEFAULT
     if any("review" in said[0] for said in REREVIEW_WORDS.finditer(text)):

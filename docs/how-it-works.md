@@ -78,7 +78,10 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
 ## Tasks and their skills
 
 A task is one kind of help with one paper. The requester's words select it
-(`backend/tasks.py`); with none named it is a review. Each task loads only the skills it
+(`backend/tasks.py`); with none named it is a review. When a note says something and no
+keyword matched (a typo, another language), the shared handler asks the small model once which
+of the known tasks was meant, inside the first-reply cutoff; the answer counts only if it is
+exactly one task name, so a note can change the task and nothing else. Each task loads only the skills it
 needs, plus any local extras:
 
 | Task | Selected by | Skills loaded | Output file |

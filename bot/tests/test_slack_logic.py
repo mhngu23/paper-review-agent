@@ -2042,3 +2042,21 @@ def test_a_failed_task_with_a_long_partial_result_says_in_chat_what_happened(env
         assert comment == f"<@U1> Review incomplete for `p.pdf`.\n{SAID_ON_FAILURE}"
         assert filename == "review-p.md" and "rate_limit" not in comment
     play(scene)
+
+
+def test_a_note_whose_words_name_no_task_is_sorted_by_the_small_model_with_the_eyes_already_on(env):
+    """"sumarize this pls" got a full review in the live test: no keyword matched."""
+    async def scene(world):
+        seen = []
+
+        async def fake_ask(system, prompt):
+            seen.append((system == replies.TASK_SYSTEM, {at: list(names) for at, names in world.reactions.items()}))
+            return "summarize"
+
+        env.setattr(replies, "_ask", fake_ask)
+        env.delenv("ACK_STYLE")
+        await world.get(mention(text=f"<@{BOT}> sumarize this pls", files=[pdf()]))
+        assert world.tasks == ["summarize"] and world.uploads[0][2] == "summary-p.md"
+        assert seen[0] == (True, {("C1", "200.1"): [EYES]})           # asked first, and after the eyes
+        assert "sumarize this pls" in world.reviews[0]["note"]
+    play(scene)
