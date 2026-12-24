@@ -52,7 +52,7 @@ NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an
 NO_EARLIER_REVIEW = ("I don't have an earlier review of yours to compare with (I only remember my last one, "
                      "and not across restarts), so this will be a regular review.")
 ONE_PAPER = "Please send one paper per message (zip several files together)."
-REREVIEW_WORDS = re.compile(r"\b(re-?review|review\s+(it\s+|this\s+)?again)\b", re.IGNORECASE)
+REREVIEW_WORDS = core.tasks.REREVIEW_WORDS      # one rule for every front end
 DONE_WORDS = core.DONE_WORDS    # shared with Discord
 
 SendFn = Callable[[str], Awaitable[object]]
@@ -109,8 +109,10 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     note = platform.note_of(text, bot_name)
     wants_rereview = bool(note and REREVIEW_WORDS.search(note))
     task = core.tasks.choose(core.without_github_link(note))    # a link's own words select nothing
-    compare = {"rereview": wants_rereview and remembered, "no_previous": wants_rereview and not remembered,
-               "task": task}
+    # Only a review is compared with an earlier review ("re-check the references" is a reference check).
+    compares = wants_rereview and task == core.tasks.DEFAULT
+    compare = {"rereview": compares and remembered, "no_previous": compares and not remembered, "task": task}
+    says_done = bool(note and DONE_WORDS.search(note))    # "done", "invited", ...: the invitation should be done
     if files:
         ok = [i for i, (name, size) in enumerate(files) if not core.check_file(name, size)]
         if len(ok) > 1:
@@ -125,6 +127,8 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         return Action("say", note, text=core.OVERLEAF_HELP)
     if attachments:       # e.g. a channel file stored in SharePoint
         return Action("say", note, text=platform.cant_download.format(name=attachments[0]))
+    if says_done and pending and compares:
+        return Action("retry", note)          # "try again" is both: a link that is waiting comes first
     if (wants_rereview or task != core.tasks.DEFAULT) and earlier_link:
         return Action("fetch", note, link=earlier_link, **compare)
     word = _control_word(note) if watching and not wants_rereview and task == core.tasks.DEFAULT else None
@@ -132,7 +136,7 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         return Action("control", note, word=word)
     # A discussion reply costs a model run, so the requester has to have said something.
     discuss = earlier_result and bool(note) and not wants_rereview and task == core.tasks.DEFAULT
-    if note and DONE_WORDS.search(note):      # "done", "invited", ...: the invitation should be done
+    if says_done:
         if pending:
             return Action("retry", note)
         if not discuss:

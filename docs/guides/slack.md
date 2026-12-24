@@ -364,7 +364,12 @@ request when the link has a typo, because GitHub does not say which of the two i
 
 A re-review starts with a section on what changed since the earlier review.
 
-There are two ways to ask. Both need the word "re-review" or "review it again".
+There are two ways to ask. Both need words that ask for a re-review, and the words are the same
+on Discord, Slack and Teams: "re-review" or "re-check" anywhere in the note, or a note that is as
+a whole a short command such as "review this", "check it again", "look at this once more" or "try
+again" ("please" and a full stop are fine). A longer sentence or any question is not one, so
+"can you explain the review again?" in the thread of a review starts a discussion. The table says
+"re-review" for all of them.
 
 | You do this | Paper reviewed | Compared with |
 |---|---|---|
@@ -386,6 +391,14 @@ The rules that keep this safe:
 - A GitHub link from the thread is fetched like a new one, so it can end in an access request.
   Whether a private repository owned by the bot account may be read depends on the person
   asking, not on who posted the link.
+
+"try again" is also one of the words that retry a link waiting on an invitation. When a link of
+yours is waiting in that channel or direct message, it is retried as a normal review. Otherwise
+"try again" is a re-review: of the paper you attach, or of the thread's paper. With no paper to
+be found, the bot answers that no link is waiting.
+
+"re-check" with another task named is that task again, with no comparison: "re-check the
+references" is a reference check.
 
 The other tasks work the same way in a thread: "summarize this" with nothing attached, as a
 reply in the thread (with a mention in a channel), uses the thread's most recent paper.
@@ -409,7 +422,7 @@ disagree with one, or ask how to fix an issue. Reply inside the thread of the re
 channel, mention the bot.
 
 A message starts a discussion when it is a reply in a thread that holds a complete result of
-the bot, and it has words, no paper, no link, no task word and no "re-review". What the bot
+the bot, and it has words, no paper, no link, no task word and no re-review words. What the bot
 does:
 
 - It gets the thread's paper again, as a re-review would, reads it together with the thread,

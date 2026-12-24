@@ -1096,6 +1096,49 @@ def test_a_front_without_a_thread_reader_asks_for_the_new_version(env):
     play(scene)
 
 
+# ---------- the re-review words in a thread (the same rule as Discord) ----------
+
+@pytest.mark.parametrize("words", ["check it again", "look at this once more", "Try again, please."])
+def test_a_short_command_in_the_thread_of_a_review_is_a_re_review_of_that_paper(env, words):
+    async def scene(world):
+        reviewed_thread(world)
+        await world.get(ask(words))
+        assert world.reviews == [{"paper": "draft.pdf", "note": words, "bytes": b"%PDF-1.4 test",
+                                  "previous": "# Review\n1. There is no ablation."}]
+        assert world.discussed == []
+    play(scene)
+
+
+@pytest.mark.parametrize("words", ["can you explain the review again?", "can you explain issue 2 in the review again?",
+                                   "Did you check this against section 3?", "please explain issue 2 again"])
+def test_a_question_about_the_review_in_its_thread_is_a_discussion_and_starts_no_review(env, words):
+    async def scene(world):
+        reviewed_thread(world)
+        assert await world.get(ask(words)) == ["Section 4 has it."]
+        assert world.reviews == [] and world.downloads.count("https://files.slack.com/dl/draft.pdf") == 1
+    play(scene)
+
+
+def test_try_again_in_the_thread_of_a_link_that_waits_on_an_invitation_retries_it_as_a_normal_review(env):
+    async def scene(world):
+        asked = mention(text=f"<@{BOT}> <{LINK}> focus on section 3", ts="200.1")
+        said = await world.get(asked)
+        assert "review-bot" in said[0]
+        world.threads[("C1", "200.1")] = [{"user": "U1", "ts": "200.1", "text": asked["text"]},
+                                          {"user": BOT, "ts": "200.2", "text": said[0]}]
+        world.github.visible.add("alice/paper")
+        said = await world.get(mention(text=f"<@{BOT}> try again", ts="200.3", thread_ts="200.1"))
+        assert world.reviews == [{"paper": "repo.zip", "note": "focus on section 3", "previous": None, "bytes": b"PK"}]
+        assert slack_logic.NO_EARLIER_REVIEW not in said[0]
+    play(scene)
+
+
+def test_try_again_with_no_link_waiting_and_no_paper_says_nothing_is_waiting(env):
+    async def scene(world):
+        assert await world.get(dm(text="try again")) == [slack_logic.NOTHING_WAITING]
+    play(scene)
+
+
 # ---------- found in review: where a waiting link is retried, whose review, where the token goes ----------
 
 def test_done_said_in_another_channel_does_not_bring_a_waiting_link_there(env):

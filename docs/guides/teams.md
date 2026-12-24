@@ -234,12 +234,18 @@ A re-review starts with a section on what changed since the earlier review.
 
 The bot can't read Teams chat history, so it works differently from Discord:
 
-1. Send the new version (the file or the repository link) in the same message as the word
-   "re-review" or "review it again".
+1. Send the new version (the file or the repository link) in the same message as words that ask
+   for a re-review. They are the same on Discord, Slack and Teams: "re-review" or "re-check"
+   anywhere in the note, or a note that is as a whole a short command such as "review this",
+   "check it again", "look at this once more" or "try again" ("please" and a full stop are
+   fine). A longer sentence or any question is not one.
 2. The bot compares it with the last review it finished for you, which it holds in memory.
 
 If it holds no earlier review for you, it says so and does a normal review. "re-review" with
-no paper gets a reply asking for the new version. The bot remembers only the text of its last
+no paper gets a reply asking for the new version. "try again" with no paper retries a link that
+is waiting on an invitation; with none waiting, the bot answers that no link is waiting.
+"re-check" with another task named is that task again, with no comparison: "re-check the
+references" is a reference check. The bot remembers only the text of its last
 successful review for each requester, never the paper, and forgets it when it restarts.
 
 ### What the bot will not do

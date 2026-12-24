@@ -57,6 +57,22 @@ def test_re_review_always_means_a_review(note):
     assert tasks.choose(note) == "review"
 
 
+@pytest.mark.parametrize("note", ["check it again", "look at this once more", "and again", "try again", "re-check",
+                                  "could you re-check the proof in section 3?", "review this again, please"])
+def test_a_re_review_word_with_no_other_task_named_is_a_review(note):
+    assert tasks.choose(note) == "review"
+
+
+@pytest.mark.parametrize("note, task", [
+    ("re-check the references", "references"), ("check the references again", "references"),
+    ("check the writing once more", "writing"), ("please re-check the grammar", "writing"),
+    ("summarize it again", "summarize"),
+    ("re-review and re-check the references", "review"), ("review it again and check the references", "review"),
+    ("re-check the references, then re-review", "review"), ("summarize, then review again", "review")])
+def test_again_with_a_task_word_is_that_task_again_unless_a_review_is_asked_for(note, task):
+    assert tasks.choose(note) == task
+
+
 @pytest.mark.parametrize("note", [
     "please review and check the references carefully",             # asks for a review as well
     "check the writing, and review the experiments",

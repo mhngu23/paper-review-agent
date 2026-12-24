@@ -146,13 +146,28 @@ This task is a reference check only.
 )}
 NAMES = tuple(_TASKS)
 
-_REREVIEW = re.compile(r"\bre-?review|\breview\s+(?:it\s+|this\s+)?again\b")
+# The words that ask for a re-review. Every front end and `choose` read this one rule.
+# Narrow on purpose: a discussion often says "review", "check" or "again" ("in your review it
+# says ...", "did you check this against section 3?", "please explain issue 2 again"), and that
+# must not start a re-review. So: "re-review" or "re-check" anywhere; otherwise only a note that
+# is, as a whole, a short command ("review this", "check it again", "look at this once more",
+# "and again", "try again"), with "please" and end punctuation allowed. A longer sentence or any
+# question is not one.
+_AGAIN = r"(?:again|once\s+more)"
+_IT = r"(?:it|this|that)"
+REREVIEW_WORDS = re.compile(
+    r"\b(?:re-?review|re-?check)\b"
+    r"|^\W*(?:(?:please|pls|and|ok|okay|now)\W+)*"
+    rf"(?:(?:review|check)\s+{_IT}(?:\s+{_AGAIN})?"
+    rf"|(?:review|check|look|try|run)(?:\s+(?:at\s+)?{_IT})?\s+{_AGAIN}"
+    rf"|{_AGAIN})"
+    r"(?:\W+(?:please|pls|now))*[\s.!]*$", re.IGNORECASE)
 # "no review, just a summary" does not ask for a review; these are removed before _ASKS_REVIEW is tried.
 _NOT_A_REVIEW = re.compile(r"\b(?:not|no|without|instead\s+of|rather\s+than|skip\s+the)\s+"
                            r"(?:(?:a|the|full)\s+)*review\b")
 # The note asks for a review in so many words, whatever else it names.
 _ASKS_REVIEW = re.compile(r"^\W*review\b|\b(?:please|pls|and|also|then|full|normal|regular|a)\s+review\b"
-                          r"|\breview\s+(?:it|this|that|the|my|our|and|please)\b")
+                          r"|\breview\s+(?:it|this|that|the|my|our|and|please|again)\b")
 
 
 def get(name: str) -> Task:
@@ -163,12 +178,13 @@ def get(name: str) -> Task:
 def choose(note: str | None) -> str:
     """The name of the task a requester's note asks for. A review unless the note asks for
     exactly one other task and for no review: mentioning a summary or the references is not
-    asking for one, and "re-review" always means a review."""
+    asking for one, and "re-review" always means a review. "re-check" with one other task named
+    is that task again ("re-check the references")."""
     text = " ".join((note or "").lower().replace("\u2019", "'").split())
-    if not text or _REREVIEW.search(text):
-        return DEFAULT
     asked = [t.name for t in _TASKS.values() if any(re.search(w, text) for w in t.words)]
     if len(asked) != 1 or _ASKS_REVIEW.search(_NOT_A_REVIEW.sub(" ", text)):
+        return DEFAULT
+    if any("review" in said[0] for said in REREVIEW_WORDS.finditer(text)):
         return DEFAULT
     return asked[0]
 

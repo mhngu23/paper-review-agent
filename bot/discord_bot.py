@@ -107,21 +107,7 @@ HELP = ("Send me a paper in a DM, or @mention me with it: attach a .pdf, .docx, 
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")
-# Narrow on purpose: a discussion often says "review", "check" or "again" ("in your review it
-# says ...", "did you check this against section 3?", "please explain issue 2 again"), and that
-# must not start a re-review. So: "re-review" or "re-check" anywhere; otherwise only a note that
-# is, as a whole, a short command ("review this", "check it again", "look at this once more",
-# "and again", "try again"), with "please" and end punctuation allowed. A longer sentence or any
-# question is not one.
-_AGAIN = r"(?:again|once\s+more)"
-_IT = r"(?:it|this|that)"
-REREVIEW_WORDS = re.compile(
-    r"\b(?:re-?review|re-?check)\b"
-    r"|^\W*(?:(?:please|pls|and|ok|okay|now)\W+)*"
-    rf"(?:(?:review|check)\s+{_IT}(?:\s+{_AGAIN})?"
-    rf"|(?:review|check|look|try|run)(?:\s+(?:at\s+)?{_IT})?\s+{_AGAIN}"
-    rf"|{_AGAIN})"
-    r"(?:\W+(?:please|pls|now))*[\s.!]*$", re.IGNORECASE)
+REREVIEW_WORDS = core.tasks.REREVIEW_WORDS      # one rule for every front end
 DONE_WORDS = core.DONE_WORDS
 HISTORY_LIMIT = 50
 THREAD_NAME_LIMIT = 100          # Discord's limit on a thread's name

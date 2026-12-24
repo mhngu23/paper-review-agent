@@ -265,3 +265,73 @@ def test_logging_never_raises_whatever_the_text_or_the_console(monkeypatch):
     assert raw.getvalue().startswith(b"could not post in \\u2192 #caf\\xe9: xxx") and len(raw.getvalue()) < 330
     sys.stdout.close()
     discussion.core.log("nobody is listening")                       # a closed console: still no error
+
+
+# ---------- the re-review words: one rule for every front end ----------
+
+BOTH = pytest.mark.parametrize("decide_for", [slack_logic.decide, teams_logic.decide], ids=["slack", "teams"])
+COMMANDS = ["re-review", "re-check", "review this", "check it again", "look at this once more", "and again",
+            "try again", "Check it again, please.", "please review this", "re-review please",
+            "could you re-check the proof in section 3?"]
+SENTENCES = ["In your review it says the baseline is missing, but it is in Table 2",
+             "please explain issue 2 again", "Did you check this against section 3?",
+             "can you explain the review again?", "can you explain issue 2 in the review again?",
+             "review this?"]
+
+
+@BOTH
+@pytest.mark.parametrize("text", COMMANDS)
+def test_a_short_command_with_a_new_version_is_a_re_review(decide_for, text):
+    action = decide_for(text, [PDF], remembered=True)
+    assert (action.kind, action.task, action.rereview) == ("review", "review", True)
+
+
+@BOTH
+@pytest.mark.parametrize("text", SENTENCES)
+def test_a_sentence_that_only_talks_about_the_review_or_asks_a_question_is_no_re_review(decide_for, text):
+    action = decide_for(text, [PDF], remembered=True)
+    assert (action.kind, action.rereview, action.no_previous) == ("review", False, False)
+
+
+@pytest.mark.parametrize("text", COMMANDS)
+def test_a_short_command_with_nothing_attached_is_a_re_review_of_the_earlier_paper(text):
+    action = decide(text, [], earlier_result=True, remembered=True, earlier_link=slack_logic.core.find_github_link(LINK))
+    assert (action.kind, action.task, action.rereview) == ("fetch", "review", True)
+
+
+@pytest.mark.parametrize("text", SENTENCES)
+def test_a_sentence_about_the_review_is_a_discussion_where_an_earlier_result_is(text):
+    link = slack_logic.core.find_github_link(LINK)
+    assert decide(text, [], earlier_result=True, remembered=True, earlier_link=link).kind == "discuss"
+
+
+@BOTH
+@pytest.mark.parametrize("text", [c for c in COMMANDS if c != "try again"])
+def test_a_short_command_with_no_paper_to_be_found_asks_for_the_new_version(decide_for, text):
+    module = slack_logic if decide_for is slack_logic.decide else teams_logic
+    action = decide_for(text, [], remembered=True)
+    assert (action.kind, action.text) == ("say", module.PLATFORM.rereview_needs_paper)
+
+
+@BOTH
+def test_re_check_with_another_task_is_that_task_and_is_not_compared_with_an_earlier_review(decide_for):
+    for remembered in (True, False):
+        action = decide_for("re-check the references", [PDF], remembered=remembered)
+        assert (action.kind, action.task, action.rereview, action.no_previous) == ("review", "references", False, False)
+
+
+@BOTH
+def test_try_again_retries_a_waiting_link_even_where_an_earlier_paper_is(decide_for):
+    link = slack_logic.core.find_github_link(LINK)
+    assert decide_for("try again", [], pending=True, remembered=True, earlier_link=link).kind == "retry"
+    assert decide_for("ok try again", [], pending=True, earlier_result=True).kind == "retry"
+
+
+@BOTH
+def test_try_again_with_no_link_waiting_is_a_re_review_of_the_earlier_paper_or_says_nothing_is_waiting(decide_for):
+    link = slack_logic.core.find_github_link(LINK)
+    again = decide_for("try again", [], remembered=True, earlier_link=link)
+    assert (again.kind, again.task, again.rereview) == ("fetch", "review", True)
+    assert decide_for("try again", [PDF], remembered=True).rereview is True
+    nothing = decide_for("try again", [], remembered=True)
+    assert (nothing.kind, nothing.text) == ("say", slack_logic.NOTHING_WAITING)
