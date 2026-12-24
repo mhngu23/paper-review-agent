@@ -595,7 +595,7 @@ def test_a_request_refused_because_the_requester_has_a_task_under_way_gets_no_re
         await world.front.on_event(dm(files=[pdf()], ts="1.1"), BOT)
         await world.front.on_event(dm(files=[pdf()], ts="1.2"), BOT)
         await settle()
-        assert "already" in world.posts[-1][2]
+        assert "haven't finished the review of `p.pdf`" in world.posts[-1][2]
         assert world.reactions == {("D1", "1.1"): [EYES], ("D1", "1.2"): []}
         assert world.reacted == [("D1", "1.1", EYES), ("D1", "1.2", EYES)]
     play(scene)
@@ -1989,3 +1989,34 @@ def test_the_first_reply_model_call_gets_five_seconds_unless_the_setting_is_give
         await world.get(dm(text="hello", ts="100.3"))
     asyncio.run(scene())
     assert cutoffs == [5, 5, 3]
+
+
+# ---------- a requester who asks about a task that is still running ----------
+
+def test_a_question_about_a_running_task_is_answered_with_where_it_stands_not_the_help(env):
+    async def scene(world):
+        world.held = asyncio.Event()
+        worker = asyncio.create_task(world.handler.queue.worker())
+        await world.front.on_event(mention(files=[pdf("OPERA.pdf")], ts="200.1"), BOT)
+        world.threads[("C1", "200.1")] = [said_in_thread(text=f"<@{BOT}>", files=[pdf("OPERA.pdf")], ts="200.1"),
+                                          {"user": BOT, "ts": "200.2", "text": "Got `OPERA.pdf`."}]
+        await world.front.on_event(dm(user="U2", files=[pdf("other.pdf")], ts="50.1"), BOT)
+        await settle()                                               # U1's review has started and is held
+        world.now += 5 * 60
+        before = len(world.posts)
+        await world.front.on_event(mention(text=f"<@{BOT}> are you still there?", ts="200.5", thread_ts="200.1"), BOT)
+        await world.front.on_event(mention(text=f"<@{BOT}>", ts="200.6"), BOT)
+        await world.front.on_event(dm(user="U2", text="where is my review?", ts="50.5"), BOT)
+        await world.front.on_event(mention(text=f"<@{BOT}> re-review", ts="200.7", thread_ts="200.1"), BOT)
+        await settle()
+        assert [text for _, _, text in world.posts[before:]] == [
+            "Still working on the review of `OPERA.pdf`, about 5 minutes in.",
+            "Still working on the review of `OPERA.pdf`, about 5 minutes in.",
+            "The review of `other.pdf` hasn't started yet. It's waiting behind one other task.",
+            "I haven't finished the review of `OPERA.pdf` yet, so I can't start another task for you now. "
+            "Ask me again once it's posted."]
+        assert world.discussed == [] and ("C1", "200.5") not in world.reactions
+        world.held.set()
+        await world.handler.queue._queue.join()
+        worker.cancel()
+    play(scene)

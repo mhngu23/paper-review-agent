@@ -384,3 +384,45 @@ def test_and_nothing_else(platform, text_of, said):
 @EVERY
 def test_a_control_word_with_anything_attached_is_not_one(platform, text_of):
     assert chat_logic.owner_word(platform, text_of("deadline 15 Jan"), attached=True, bot_name=ME) is None
+
+
+# ---------- a requester who asks about their task while it runs or waits ----------
+
+def decided(platform, text, **known):
+    """What `decide` ends on, with every look-up it asks for answered by "there is none"."""
+    looked = []
+    while True:
+        action = chat_logic.decide(platform, text, [], bot_name=ME, looked_up=looked, **known)
+        if action.kind != "look up":
+            return action
+        looked.append(action.needs)
+
+
+@EVERY
+@pytest.mark.parametrize("said", ["are you still there?", "where is my intro review?", "how long will it take?",
+                                  "hello", "is it done yet?", "done?", ""])
+def test_a_requester_with_a_task_under_way_is_told_where_it_stands_instead_of_the_help(platform, text_of, said):
+    assert decided(platform, text_of(said), own_task=True).kind == "standing"
+    without = decided(platform, text_of(said))
+    assert without.kind == "say" and without.text in (platform.help, platform.nothing_waiting)
+
+
+@EVERY
+def test_where_a_discussion_is_possible_a_question_stays_a_discussion(platform, text_of):
+    """The conversation holds an earlier complete result: words are about that result."""
+    assert decided(platform, text_of("where is my intro review?"), own_task=True, earlier_result=True).kind == "discuss"
+    assert decided(platform, text_of(""), own_task=True, earlier_result=True).kind == "standing"    # no words
+
+
+@EVERY
+def test_a_task_under_way_changes_nothing_for_a_message_that_asks_for_something(platform, text_of):
+    def known(text, **more):
+        return decided(platform, text_of(text), own_task=True, **more)
+
+    assert chat_logic.decide(platform, text_of(""), [("new.pdf", 1000)], bot_name=ME, own_task=True).kind == "review"
+    assert known(LINK).kind == "fetch"
+    assert known("re-review").text == platform.rereview_needs_paper
+    assert known("summarize") == decided(platform, text_of("summarize"))     # a task word with no paper: as before
+    assert known("deadline 15 Jan", watching=True).kind == "control"
+    assert known("done", pending=True).kind == "retry"
+    assert known("https://www.overleaf.com/project/abc123").text == core.OVERLEAF_HELP

@@ -949,7 +949,7 @@ def test_a_request_the_queue_refuses_loses_its_eyes(env):
         for msg in (first, again, other):
             await world.handler.handle(msg)
         await settle()
-        assert "already" in again.said[0] and "full" in other.said[0]
+        assert "haven't finished the review of `p.pdf`" in again.said[0] and "full" in other.said[0]
         assert (first.reactions, again.reactions, other.reactions) == ([EYES], [], [])
         assert again.reacted == [EYES] and other.reacted == [EYES]
     play(scene)
@@ -2042,3 +2042,61 @@ def test_the_first_reply_model_call_gets_five_seconds_unless_the_setting_is_give
         await world.send(ch.post(ALICE, "hello"))
     play(scene)
     assert cutoffs == [5, 5, 3]
+
+
+# ---------- a requester who asks about a task that is still running ----------
+
+def test_a_question_about_a_running_task_is_answered_with_where_it_stands_not_the_help(env):
+    """The owner's session of 2026-12-24: "are you still there?" during a review got the help text."""
+    async def scene(world, ch):
+        world.held = asyncio.Event()
+        worker = asyncio.create_task(world.handler.queue.worker())
+        first = ch.post(ALICE, "Can you review the introduction of this paper", attachments=[Attachment("OPERA.pdf")])
+        await world.handler.handle(first)
+        await settle()                                               # the review has started and is held
+        world.now += 5 * 60
+        asked = [first.thread.post(ALICE, "are you still there?"), first.thread.post(ALICE, "where is my intro review?"),
+                 ch.post(ALICE, ""), first.thread.post(ALICE, "re-review")]
+        for msg in asked:
+            await world.handler.handle(msg)
+        await settle()
+        still = "Still working on the review of `OPERA.pdf`, about 5 minutes in."
+        assert [msg.said for msg in asked[:3]] == [[still]] * 3
+        assert asked[3].said == ["I haven't finished the review of `OPERA.pdf` yet, so I can't start another task "
+                                 "for you now. Ask me again once it's posted."]
+        assert all(msg.reactions == [] for msg in asked) and world.discussed == []
+        other = ch.post(OWNER, "are you still there?")               # someone with no task: the help text
+        await world.handler.handle(other)
+        assert other.said == [discord_logic.HELP]
+        world.held.set()
+        await world.handler.queue._queue.join()
+        worker.cancel()
+        after = await world.send(first.thread.post(ALICE, "are you still there?"))
+        assert after.said == ["Section 4 has it."]                   # the thread holds a result now: a discussion
+    play(scene)
+
+
+def test_the_stage_a_running_task_has_reached_is_part_of_where_it_stands(env):
+    async def scene(world, ch):
+        hold = asyncio.Event()
+
+        async def review(paper, *, on_stage=None, **given):
+            world.now += 90
+            on_stage(core.Stage(core.stages.REFERENCES, 17))
+            await hold.wait()
+            return core.ReviewResult("# Review", 0.1, 3, False, "success")
+
+        world.handler.queue.review_fn = review
+        worker = asyncio.create_task(world.handler.queue.worker())
+        first = ch.post(ALICE, attachments=[Attachment("OPERA.pdf")])
+        await world.handler.handle(first)
+        await settle()
+        world.now += 280
+        asked = first.thread.post(ALICE, "are you still there?")
+        await world.handler.handle(asked)
+        assert asked.said == ["Still working on the review of `OPERA.pdf`: checking 17 references now, "
+                              "about 6 minutes in."]
+        hold.set()
+        await world.handler.queue._queue.join()
+        worker.cancel()
+    play(scene)

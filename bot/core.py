@@ -6,7 +6,9 @@ job at a time, whatever its task (a review, a summary, ...: backend/tasks.py), s
 of requests doesn't burn through the subscription, and deletes the inbox folder once the
 job is done or fails. A caller that wants to show where a job stands gives `submit()` a
 state callback; one that wants progress updates while the task runs gives it a progress
-callback, which gets the texts to post, already limited (bot/progress.py).
+callback, which gets the texts to post, already limited (bot/progress.py). `standing()` says
+where a requester's job stands, for a requester who asks: running (since when, and the last
+stage it reached) or waiting (behind how many).
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from sources import (OVERLEAF_HELP, AccessNeeded, SourceError, download_github, 
 from stages import Stage  # noqa: E402
 
 # Re-exported so the front ends only import this module.
-__all__ = ["ACCEPTED", "OVERLEAF_HELP", "AccessNeeded", "ReviewResult", "SourceError", "Stage",
+__all__ = ["ACCEPTED", "OVERLEAF_HELP", "AccessNeeded", "ReviewResult", "SourceError", "Stage", "Standing",
            "download_github", "fetch_github", "fetched_commit", "find_github_link", "has_overleaf_link", "run_review",
            "stages", "sweep_work_root", "tasks", "without_github_link"]
 
@@ -143,6 +145,18 @@ class Job:
     task: str = tasks.DEFAULT           # a name from tasks.NAMES
     on_state: StateFn | None = None     # set by ReviewQueue.submit
     on_progress: ProgressFn | None = None   # set by ReviewQueue.submit
+    label: str | None = None            # the paper as the requester knows it: a file name, "owner/repo"
+
+
+@dataclass(frozen=True)
+class Standing:
+    """Where a requester's job stands in the review queue (`ReviewQueue.standing`)."""
+    task: str                    # a name from tasks.NAMES
+    label: str                   # the paper as the requester knows it
+    running: bool                # its task is running; False while it waits
+    ahead: int = 0               # waiting: the jobs before it, the running one included
+    seconds: float = 0.0         # running: since its task started
+    stage: Stage | None = None   # running: the last stage reached, where the job has progress updates
 
 
 @dataclass
@@ -153,6 +167,10 @@ class ReviewQueue:
     later: progress.LaterFn | None = None         # are timed by; None = the event loop's call_later
     _queue: asyncio.Queue = field(init=False)
     _pending: set[str] = field(default_factory=set, init=False)
+    _jobs: list[Job] = field(default_factory=list, init=False)     # taken and not yet ended, in order
+    _running: Job | None = field(default=None, init=False)
+    _started: float = field(default=0.0, init=False)               # when the running job's task began
+    _stage: Stage | None = field(default=None, init=False)         # the last stage it reached
 
     def __post_init__(self) -> None:
         self._queue = asyncio.Queue(maxsize=self.maxsize)
@@ -173,20 +191,39 @@ class ReviewQueue:
             raise QueueFull from None
         behind_another = bool(self._pending)    # a job is running or waiting
         self._pending.add(job.requester)
+        self._jobs.append(job)
         job.on_state, job.on_progress = on_state, on_progress
         if behind_another:
             report(on_state, QUEUED)
         return self._queue.qsize() - 1          # as before: the running job is not counted
 
+    def standing(self, requester: str) -> Standing | None:
+        """Where the job of this requester stands; None when they have none running or waiting.
+        A requester has one job at most."""
+        for ahead, job in enumerate(self._jobs):
+            if job.requester != requester:
+                continue
+            label = job.label or job.paper.name
+            if job is self._running:
+                return Standing(job.task, label, running=True, seconds=self.clock() - self._started,
+                                stage=self._stage)
+            return Standing(job.task, label, running=False, ahead=ahead)
+        return None
+
+    def _reached(self, stage: Stage, limiter: progress.Limiter) -> None:
+        self._stage = stage         # kept whether or not the limiter makes a progress update of it
+        limiter(stage)
+
     async def worker(self) -> None:
         while True:
             job: Job = await self._queue.get()
             posted_ok = False
+            self._running, self._started, self._stage = job, self.clock(), None
             report(job.on_state, STARTED)
             staged, limiter = {}, None
             if job.on_progress is not None:     # only then is the review function asked for stages
                 limiter = progress.Limiter(job.on_progress, job.task, clock=self.clock, later=self.later)
-                staged = {"on_stage": limiter}
+                staged = {"on_stage": lambda stage, limiter=limiter: self._reached(stage, limiter)}
             try:
                 try:
                     result = await self.review_fn(job.paper, task=job.task, note=job.note,
@@ -205,5 +242,7 @@ class ReviewQueue:
             finally:
                 _rmtree(job.paper.parent)   # the paper is never kept
                 self._pending.discard(job.requester)
+                self._jobs.remove(job)
+                self._running = None
                 report(job.on_state, FINISHED if posted_ok else FAILED)
                 self._queue.task_done()

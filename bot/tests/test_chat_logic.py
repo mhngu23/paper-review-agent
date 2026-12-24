@@ -45,6 +45,7 @@ class World:
 
     def __init__(self, platform=PLATFORM, **queue):
         self.visible, self.said, self.reviews, self.delivered, self.events = False, [], [], [], []
+        self.held = None             # an asyncio.Event keeps each review running until it is set
         self.handler = chat_logic.Handler(platform, core.ReviewQueue(review_fn=self._review, **queue),
                                           fetch=self._fetch)
 
@@ -57,6 +58,8 @@ class World:
         return path
 
     async def _review(self, paper, *, task="review", note=None, previous_review=None):
+        if self.held:
+            await self.held.wait()
         self.reviews.append({"paper": paper.name, "bytes": paper.read_bytes(), "task": task, "note": note,
                              "previous": previous_review})
         return core.ReviewResult(f"# Review {len(self.reviews)}", 0.1, 3, False, "success")
@@ -213,7 +216,9 @@ def test_on_link_is_called_once_the_queue_has_taken_the_job_and_not_for_one_it_r
         await world.carry_out(Action("review", file=0), [Upload("p.pdf")], uid="bob", on_link=on_link, finish=False)
         assert links == [("alice/paper", 1)] and "queue is full" in world.said[-1]
         await world.carry_out(Action("fetch", link=LINK), on_link=on_link, finish=False)    # alice again
-        assert links == [("alice/paper", 1)] and "already have a review in progress" in world.said[-1]
+        assert links == [("alice/paper", 1)]
+        assert world.said[-1] == ("I haven't finished the review of `alice/paper` yet, so I can't start another "
+                                  "task for you now. Ask me again once it's posted.")
     play(scene, maxsize=1)
 
 
@@ -232,4 +237,75 @@ def test_a_control_word_a_discussion_and_a_fixed_text_are_carried_out_without_a_
         await world.carry_out(Action("say", "hi", text="Send me a paper."), on_state=states.append)
         assert world.said == ["deadline is 5 May", "Send me a paper."] and talked == [True]
         assert states == [core.DROPPED, core.DROPPED] and world.reviews == []
+    play(scene)
+
+
+# ---------- where a requester's task stands ----------
+
+def test_where_a_task_stands_is_said_from_the_facts_of_the_queue():
+    def text(**facts):
+        return chat_logic.where_it_stands(core.Standing(**{"task": "review", "label": "OPERA.pdf", **facts}))
+
+    checking = core.Stage(core.stages.REFERENCES, 17)
+    assert text(running=True, seconds=372, stage=checking) == (
+        "Still working on the review of `OPERA.pdf`: checking 17 references now, about 6 minutes in.")
+    assert text(running=True, seconds=95, stage=core.Stage(core.stages.READING)) == (
+        "Still working on the review of `OPERA.pdf`: reading the paper now, about a minute in.")
+    assert text(running=True, seconds=1020, stage=core.Stage(core.stages.WRITING), task="references") == (
+        "Still working on the reference check of `OPERA.pdf`: writing it up now, about 17 minutes in.")
+    assert text(running=True, seconds=300) == "Still working on the review of `OPERA.pdf`, about 5 minutes in."
+    assert text(running=True, seconds=20, stage=checking) == "I've just started the review of `OPERA.pdf`."
+    assert text(running=False, ahead=1, task="summarize") == (
+        "The summary of `OPERA.pdf` hasn't started yet. It's waiting behind one other task.")
+    assert text(running=False, ahead=3) == (
+        "The review of `OPERA.pdf` hasn't started yet. It's waiting behind 3 other tasks.")
+    assert text(running=False, ahead=0) == "The review of `OPERA.pdf` is about to start."
+
+
+def test_a_requester_is_told_where_the_task_stands_with_no_job_and_no_state(env):
+    async def scene(world):
+        world.held, states = asyncio.Event(), []
+        worker = asyncio.create_task(world.handler.queue.worker())
+        await world.carry_out(Action("review", file=0), [Upload("OPERA.pdf")], finish=False)
+        await world.carry_out(Action("review", file=0), [Upload("b.pdf")], uid="bob", finish=False)
+        await asyncio.sleep(0)                           # alice's review runs and is held
+        await world.carry_out(Action("standing", "are you still there?"), said="are you still there?",
+                              on_state=states.append, finish=False)
+        await world.carry_out(Action("standing", "and mine?"), uid="bob", said="and mine?", finish=False)
+        assert world.said[2:] == ["I've just started the review of `OPERA.pdf`.",
+                                  "The review of `b.pdf` hasn't started yet. It's waiting behind one other task."]
+        assert states == [core.DROPPED] and world.reviews == []
+        world.held.set()
+        await world.handler.queue._queue.join()
+        worker.cancel()
+        await world.carry_out(Action("standing", "still there?"), said="still there?", finish=False)
+        assert world.said[-1] == chat_logic.JUST_ENDED       # it ended while the message was looked at
+    play(scene)
+
+
+def test_where_the_task_stands_is_reworded_once_and_falls_back_to_the_fixed_text(env):
+    async def scene(world):
+        prompts, answers = [], ["Yes, still here. `OPERA.pdf` is under way, I started a moment ago.",
+                                "Yes, still here, your paper is under way."]
+
+        async def fake_ask(system, prompt):
+            prompts.append(prompt)
+            return answers[len(prompts) - 1]
+
+        env.setattr(replies, "_ask", fake_ask)
+        env.setenv("ACK_STYLE", "template")              # the first reply to the paper: fixed
+        world.held = asyncio.Event()
+        worker = asyncio.create_task(world.handler.queue.worker())
+        await world.carry_out(Action("review", file=0), [Upload("OPERA.pdf")], finish=False)
+        await asyncio.sleep(0)
+        env.delenv("ACK_STYLE")
+        for _ in range(2):
+            await world.carry_out(Action("standing", "are you still there?"), said="are you still there?",
+                                  finish=False)
+        fixed = "I've just started the review of `OPERA.pdf`."
+        assert world.said[1:] == [answers[0], fixed]     # the second rewording lost the paper's name
+        assert len(prompts) == 2 and all("are you still there?" in p and fixed in p for p in prompts)
+        world.held.set()
+        await world.handler.queue._queue.join()
+        worker.cancel()
     play(scene)

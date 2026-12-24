@@ -630,7 +630,8 @@ class Handler:
         waiting = self.pending.get(key)
         # What the message itself shows and what is in memory. History is read only when asked for.
         files = [(a.filename, a.size) for a in msg.attachments]
-        known = {"bot_name": me, "pending": waiting is not None, "watching": self.watching is not None}
+        known = {"bot_name": me, "pending": waiting is not None, "watching": self.watching is not None,
+                 "own_task": self.shared.queue.standing(uid) is not None}     # a task of theirs runs or waits
         looked_up: set[str] = set()
 
         on_state, begun, handed_over = self._state_reaction(msg), False, False
@@ -686,7 +687,7 @@ class Handler:
                 if action.kind in ("review", "fetch"):
                     await begin()
                     self.pending.pop(key, None)            # this paper replaces a link that was waiting here
-                elif action.kind == "say":
+                elif action.kind in ("say", "standing"):
                     await typing.enter_async_context(msg.channel.typing())     # while it is reworded
                 handed_over = True
                 await self._carry_out(msg, action, papers, source_msg, previous, on_state, typing,

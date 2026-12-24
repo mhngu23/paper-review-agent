@@ -402,3 +402,75 @@ def test_a_job_without_a_progress_callback_runs_a_review_function_that_knows_no_
         worker.cancel()
         assert results == ["# Review"]
     asyncio.run(go())
+
+
+# ---------- where a requester's task stands ----------
+
+def test_the_queue_says_where_a_requesters_task_stands():
+    async def go():
+        clock, hold = Clock(), asyncio.Event()
+        q = core.ReviewQueue(review_fn=_staged(clock, [(20, READING), (70, checking(17))], hold),
+                             clock=clock, later=clock.later)
+        assert q.standing("u1") is None
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper("opera.pdf"), _no_reply, label="OPERA.pdf"), on_progress=lambda text: None)
+        q.submit(core.Job("u2", _paper("b.pdf"), _no_reply, task="summarize", label="alice/paper"))
+        q.submit(core.Job("u3", _paper("c.pdf"), _no_reply))
+        assert q.standing("u1") == core.Standing("review", "OPERA.pdf", running=False, ahead=0)   # about to start
+        await asyncio.sleep(0)                           # u1's task runs up to where it is held
+        clock.now += 270
+        assert q.standing("u1") == core.Standing("review", "OPERA.pdf", running=True, seconds=360.0,
+                                                 stage=checking(17))
+        assert q.standing("u2") == core.Standing("summarize", "alice/paper", running=False, ahead=1)
+        assert q.standing("u3") == core.Standing("review", "c.pdf", running=False, ahead=2)    # named by its file
+        assert q.standing("u4") is None
+        hold.set()
+        await q._queue.join()
+        worker.cancel()
+        assert [q.standing(u) for u in ("u1", "u2", "u3")] == [None, None, None]
+    asyncio.run(go())
+
+
+def test_the_stage_of_a_running_task_is_known_only_where_it_has_progress_updates():
+    async def go():
+        hold = asyncio.Event()
+
+        async def review(p, *, task, note, previous_review):      # knows no stages
+            await hold.wait()
+            return core.ReviewResult("# Review", 0.1, 3, False, "success")
+
+        clock = Clock()
+        q = core.ReviewQueue(review_fn=review, clock=clock)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), _no_reply))
+        await asyncio.sleep(0)
+        clock.now += 30
+        assert q.standing("u1") == core.Standing("review", "p.pdf", running=True, seconds=30.0, stage=None)
+        hold.set()
+        await q._queue.join()
+        worker.cancel()
+    asyncio.run(go())
+
+
+def test_the_next_task_does_not_show_the_stage_of_the_one_before():
+    async def go():
+        clock, hold = Clock(), asyncio.Event()
+
+        async def review(p, *, on_stage=None, **kw):
+            if p.name == "a.pdf":
+                on_stage(WRITING)
+            else:
+                await hold.wait()
+            return core.ReviewResult("# Review", 0.1, 3, False, "success")
+
+        q = core.ReviewQueue(review_fn=review, clock=clock, later=clock.later)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper("a.pdf"), _no_reply), on_progress=lambda text: None)
+        q.submit(core.Job("u2", _paper("b.pdf"), _no_reply), on_progress=lambda text: None)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert q.standing("u2") == core.Standing("review", "b.pdf", running=True, seconds=0.0, stage=None)
+        hold.set()
+        await q._queue.join()
+        worker.cancel()
+    asyncio.run(go())

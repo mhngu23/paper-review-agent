@@ -174,6 +174,20 @@ is announced once. There is none in the first 60 seconds, so a short task gets n
 most four per task. They are sent as silent messages. If no thread could be opened there are
 none.
 
+### Ask where a task stands
+
+While your task runs or waits you can ask the bot about it, in its thread or anywhere else the bot answers you: "are you still there?",
+"where is my review?", or just a mention with no words. It answers with where the task stands, for example
+"Still working on the review of `paper.pdf`: checking 17 references now, about 6 minutes in." or
+"The review of `paper.pdf` hasn't started yet. It's waiting behind one other task." Nothing new
+starts and the task is not interrupted. In a conversation that already holds a complete result (a thread with an earlier review, a DM after one), a question
+is a [discussion](#discuss-a-result) about that result, as before; a bare mention still gets where the task stands.
+
+One task per requester runs or waits at a time. If you send another paper or say "re-review"
+before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
+yet, so I can't start another task for you now. Ask me again once it's posted.") and you ask
+again afterwards.
+
 ### Add a note
 
 Anything else you write in the message is the note, which sets the review's focus or scope:
@@ -433,6 +447,8 @@ Not verified:
 - the writing check and the reference check on Discord (unit tests only);
 - the time limit on the citation lookup, and a result that is kept when the run writes a note
   after it (unit tests only);
+- the answer to "are you still there?" while a task runs or waits, and the reply to a second
+  request while one is under way (unit tests only);
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - DMs with the current code;
 - `.pdf` and `.docx` through Discord in that session (they have unit tests).
@@ -484,7 +500,7 @@ one arrived without its text. To see the text, turn on the Message Content inten
 | "I can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
 | "Private repos aren't set up on this bot" | The PC has no `GITHUB_TOKEN` and no `gh` login. | Send a zip, or the owner sets up a bot account. |
 | "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
-| "You already have a review in progress. I'll do one paper at a time." | Your earlier review has not finished. | Wait for it. |
+| "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
 | No reaction on a request | The bot lacks *Add Reactions* in that channel. The console says `could not react in Discord channel ...` once. | The owner adds the permission ([how](#if-the-bot-is-already-in-your-server)). The task runs either way. |
 | The result is a reply in the channel, with no thread and no progress updates | The bot lacks *Create Public Threads* or *Send Messages in Threads* there. | The owner adds the permissions ([how](#if-the-bot-is-already-in-your-server)). |
 | The help text when you asked about a result | The message did not mention the bot in the result's thread, or the bot found no complete result in the conversation. | Mention the bot in the thread of the result. |

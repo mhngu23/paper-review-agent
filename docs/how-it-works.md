@@ -45,6 +45,14 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   (`bot/progress.py`): nothing in the first 60 seconds, then at most four per task. On Discord
   the bot opens a thread on the request for the progress updates and the result; in a DM, or
   when it may not open a thread, the result is a reply as before.
+- **Where a task stands.** A requester whose task is running or waiting and who sends a message
+  that would otherwise get the help text ("are you still there?", "where is my review?", a
+  bare mention) is told where the task stands. The rule is in `decide` (`bot/chat_logic.py`)
+  and the facts come from the review queue (`bot/core.py`): the task, the paper, the last stage
+  reached, the minutes since it started, or how many tasks it waits behind. They make a fixed
+  text, reworded by the same small model as every other first reply and sent as it is when that
+  is slow. Where a discussion is possible, a question stays a discussion. This one also works
+  on Teams, without the stage. Unit tests only.
 - **Discussion.** A message to the bot with no paper, link or task word, in a conversation that
   holds an earlier result (a thread, a Discord DM, a reply to the result itself, or on Discord a
   reply in the channel to the paper's message once the paper has a result), gets a discussion

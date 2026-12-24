@@ -167,6 +167,19 @@ time.
 
 Only send a paper you wrote or whose author agreed to the review.
 
+### Ask where a task stands
+
+While your task runs or waits you can ask the bot about it: "are you still there?",
+"where is my review?", or a message with no words. It answers with where the task stands, for example
+"Still working on the review of `paper.pdf`, about 6 minutes in." or
+"The review of `paper.pdf` hasn't started yet. It's waiting behind one other task." Nothing new
+starts and the task is not interrupted. Teams has no progress updates, so the answer names no stage.
+
+One task per requester runs or waits at a time. If you send another paper or say "re-review"
+before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
+yet, so I can't start another task for you now. Ask me again once it's posted.") and you ask
+again afterwards.
+
 ### Add a note
 
 Anything else you write in the message is the note, which sets the review's focus or scope:
@@ -295,6 +308,8 @@ Not verified:
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - the time limit on the citation lookup, and a result that is kept when the run writes a note
   after it (unit tests only);
+- the answer to "are you still there?" while a task runs or waits, and the reply to a second
+  request while one is under way (unit tests only);
 - the re-review words other than "re-review" itself ("check it again", "look at this once more",
   "try again", "re-check" with another task named), and "try again" or "done, re-review" retrying
   a waiting link (unit tests only, like the rest of the connector).
@@ -314,5 +329,5 @@ Not verified:
 | "I can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
 | "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, or there was none. | Send the link again. |
 | "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
-| "You already have a review in progress. I'll do one paper at a time." | Your earlier review has not finished. | Wait for it. |
+| "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
 | "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner restores the bundled skills with `git checkout -- skills/default`, then runs `python scripts/sync_skills.py` to confirm. |

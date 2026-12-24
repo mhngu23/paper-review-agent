@@ -37,6 +37,13 @@ with watched papers, which says so by giving `Handler.handle` the callable that 
 out and returns the fixed answer (Slack). They are checked after every way a message can start a
 task and before discussion; the answer is posted as it is, with no model call. Teams gives none.
 
+A requester who has a task running or waiting and sends a message that would get the help text
+(no paper, no task word, no re-review words, no control word, not a discussion; also a bare
+mention) is told where that task stands instead: `decide` answers "standing" when `Handler` reports
+the task, and `Handler` builds the fixed text from what the review queue knows
+(`where_it_stands`), reworded like any other fixed reply. The same goes for "done" when no link
+is waiting: with a task under way it asks about the task.
+
 The requester's note also selects the task (core.tasks.choose): a review unless it asks for a
 summary, a writing check or a reference check.
 
@@ -68,6 +75,11 @@ NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an
 NO_EARLIER_REVIEW = ("I don't have an earlier review of yours to compare with (I only remember my last one, "
                      "and not across restarts), so this will be a regular review.")
 ONE_PAPER = "Please send one paper per message (zip several files together)."
+# Contains {noun} and {label}: the requester asks for a task while their earlier one runs or waits.
+STILL_BUSY = ("I haven't finished the {noun} of `{label}` yet, so I can't start another task for you now. "
+              "Ask me again once it's posted.")
+# The requester asked where their task stands, and it ended while the message was looked at.
+JUST_ENDED = "That task has just ended. The result should be where you asked for it."
 REREVIEW_WORDS = core.tasks.REREVIEW_WORDS      # the re-review words: one rule for every front end
 DONE_WORDS = core.DONE_WORDS
 # What a message can point at (a reply), as a front end that knows reports it to `decide`.
@@ -119,9 +131,11 @@ class Platform:
 @dataclass
 class Action:
     """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "discuss" | "control"
-    | "look up". "discuss" asks for a discussion reply, which the front end's own callable writes;
-    "control" is "deadline <date>" or "stop watching", which the front end's own callable carries
-    out. "look up" is no answer yet: the front end looks up what `needs` names and asks again."""
+    | "standing" | "look up". "discuss" asks for a discussion reply, which the front end's own
+    callable writes; "control" is "deadline <date>" or "stop watching", which the front end's own
+    callable carries out. "standing" says where the requester's own task stands, from what the
+    review queue knows. "look up" is no answer yet: the front end looks up what `needs` names and
+    asks again."""
     kind: str
     note: str | None = None
     file: int | None = None      # review: index of the paper in the files given
@@ -138,7 +152,7 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
            attachments: Sequence[str] = (), pending: bool = False, remembered: bool = False,
            bot_name: str | None = None, earlier_link: object = None, earlier_result: bool = False,
            watching: bool = False, reply_to: str | None = None, earlier_file: bool = False,
-           looked_up: Collection[str] = ()) -> Action:
+           looked_up: Collection[str] = (), own_task: bool = False) -> Action:
     """files: (name, size) of each file. attachments: the names of files the bot could not
     download. pending: a link is waiting on an invitation. remembered: the bot holds an earlier
     review for this requester. earlier_link: the GitHub link of an earlier paper, when the
@@ -150,6 +164,11 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     result already: a question written as a reply to a paper is then a discussion, not a task.
     watching: the front end has watched papers. A message there that starts no task and begins
     with "deadline" or "stop watching" is a control word, whatever else is known.
+    own_task: the requester has a task running or waiting. A message that would then get the help
+    text is answered with where that task stands ("standing"): one with no paper, no task word,
+    no re-review words and no control word that is not a discussion, with words ("are you still
+    there?") or without (a bare mention). So is "done" when no link is waiting. Everything else
+    is decided as if there were no such task; where a discussion is possible it stays one.
 
     What a front end that sees replies or reads history reports (reply_to: only Discord):
     reply_to: what the message points at: ACCESS_REQUEST (the access request for the waiting
@@ -250,12 +269,36 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         if retry:
             return Action("retry", note)
         if not discuss:
+            if own_task and not names_task:           # "is it done yet?": about the task, not an invitation
+                return Action("standing", note)
             return Action("say", note, text=platform.nothing_waiting)
     if wants_rereview:
         return Action("say", note, text=platform.rereview_needs_paper)
     if discuss:
         return Action("discuss", note)
+    if own_task and not names_task:
+        return Action("standing", note)
     return Action("say", note, text=platform.help)
+
+
+def where_it_stands(standing: core.Standing) -> str:
+    """The fixed text that tells a requester where their task stands: what is running, the last
+    stage it reached and for how long, or how many tasks it waits behind."""
+    what = f"the {core.tasks.get(standing.task).noun} of `{standing.label}`"
+    if not standing.running:
+        if not standing.ahead:
+            return f"{what[0].upper()}{what[1:]} is about to start."
+        behind = "one other task" if standing.ahead == 1 else f"{standing.ahead} other tasks"
+        return f"{what[0].upper()}{what[1:]} hasn't started yet. It's waiting behind {behind}."
+    minutes = int(standing.seconds // 60)
+    if not minutes:
+        return f"I've just started {what}."
+    doing = ""
+    if standing.stage is not None:
+        # The stage as the progress updates name it, except "writing the review" after "the review of".
+        writing = standing.stage.name == core.stages.WRITING
+        doing = f": {'writing it up' if writing else core.stages.describe(standing.stage, standing.task)} now"
+    return f"Still working on {what}{doing}, about {'a minute' if minutes == 1 else f'{minutes} minutes'} in."
 
 
 _control_word = watching.control_word      # `decide` has a parameter named like the module
@@ -354,7 +397,8 @@ class Handler:
                         pending=waiting is not None and waiting[2] == place,
                         remembered=previous is not None or uid in self.last_review, bot_name=bot_name,
                         earlier_link=earlier_link, earlier_result=discuss is not None,
-                        watching=control is not None, earlier_file=earlier and earlier_link is None)
+                        watching=control is not None, earlier_file=earlier and earlier_link is None,
+                        own_task=self.queue.standing(uid) is not None)
         said = action.note
         if action.kind == "retry":
             action = retried(waiting[0], waiting[1])
@@ -411,6 +455,9 @@ class Handler:
         on_progress, if the front end gives one, is called by the review queue with the text of
         each progress update while the task runs (bot/progress.py); the front end posts it.
 
+        A "standing" is answered like a fixed text, with where uid's task stands in the review
+        queue at that moment (`where_it_stands`), or JUST_ENDED when it has ended since.
+
         discuss writes and posts the reply to a "discuss" and control carries out a "control"
         and returns the fixed answer; the front end that can get such an action gives them.
 
@@ -431,9 +478,13 @@ class Handler:
         if action.kind == "discuss":
             await discuss()
             return
-        if action.kind == "say":
+        if action.kind in ("say", "standing"):
             core.report(on_state, core.DROPPED)       # the front end may have reported RECEIVED already
-            await send(await replies.natural(action.text, said))
+            text = action.text
+            if action.kind == "standing":             # from what the queue knows now
+                standing = self.queue.standing(uid)
+                text = where_it_stands(standing) if standing else JUST_ENDED
+            await send(await replies.natural(text, said))
             return
 
         core.report(on_state, core.RECEIVED)
@@ -500,12 +551,13 @@ class Handler:
         async def reply(result: core.ReviewResult) -> None:
             await deliver(label, result)
 
+        busy_with = self.queue.standing(uid)          # the requester's earlier job, which makes this one refused
         try:
-            ahead = self.queue.submit(core.Job(uid, path, reply, note=note, previous_review=previous, task=task),
-                                      on_state, on_progress)
+            ahead = self.queue.submit(core.Job(uid, path, reply, note=note, previous_review=previous, task=task,
+                                               label=label), on_state, on_progress)
         except core.AlreadyQueued:
-            await send(await replies.natural("You already have a review in progress. I'll do one paper at a time.",
-                                             said))
+            fixed = STILL_BUSY.format(noun=core.tasks.get(busy_with.task).noun, label=busy_with.label)
+            await send(await replies.natural(fixed, said))
             return None
         except core.QueueFull:
             await send(await replies.natural("The queue is full right now. Please try again later.", said))

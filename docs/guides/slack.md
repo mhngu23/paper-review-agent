@@ -300,6 +300,20 @@ While a task runs, the bot posts progress updates in the thread: "Now reading th
 "Now checking 74 references.", "Now writing the review." Each stage is announced once. There
 is none in the first 60 seconds, so a short task gets none, and at most four per task.
 
+### Ask where a task stands
+
+While your task runs or waits you can ask the bot about it, in its thread, in the channel or in a direct message: "are you still there?",
+"where is my review?", or just a mention with no words. It answers with where the task stands, for example
+"Still working on the review of `paper.pdf`: checking 17 references now, about 6 minutes in." or
+"The review of `paper.pdf` hasn't started yet. It's waiting behind one other task." Nothing new
+starts and the task is not interrupted. In a thread that already holds a complete result, a question is a [discussion](#discuss-a-result) about that
+result, as before; a bare mention still gets where the task stands.
+
+One task per requester runs or waits at a time. If you send another paper or say "re-review"
+before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
+yet, so I can't start another task for you now. Ask me again once it's posted.") and you ask
+again afterwards.
+
 ### Add a note
 
 Anything else you write in the message is the note, which sets the review's focus or scope:
@@ -575,6 +589,8 @@ Not verified live:
 - a reference check of a paper with a long reference list (the live one had one cited work);
 - the time limit on the citation lookup, and a result that is kept when the run writes a note
   after it (unit tests only);
+- the answer to "are you still there?" while a task runs or waits, and the reply to a second
+  request while one is under way (unit tests only);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
 - the re-review words other than "re-review" and "look at this once more" ("check it again",
@@ -676,6 +692,6 @@ Don't post an unpublished paper in a channel other people can read.
 | "I can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
 | "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, there was none, or you sent the link in a different channel or direct message. | Send the link again. |
 | "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
-| "You already have a review in progress. I'll do one paper at a time." | Your earlier review has not finished. | Wait for it. |
+| "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
 | The review arrives as several text messages | The file upload failed, for example because the `files:write` scope is missing. | The owner checks the app's scopes. |
 | "The review failed: SkillsetError ..." | The default skills are missing or differ from the pinned versions. | The owner restores the bundled skills with `git checkout -- skills/default`, then runs `python scripts/sync_skills.py` to confirm. |

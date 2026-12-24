@@ -485,7 +485,13 @@ def test_a_second_paper_while_one_is_in_progress_is_refused_and_not_kept(env):
 
         await world.handler.handle("alice", "", [File("p.pdf")], [], say, deliver)
         await world.handler.handle("alice", "", [File("q.pdf")], [], say, deliver)
-        assert "already have a review in progress" in said[1]
+        assert said[1] == ("I haven't finished the review of `p.pdf` yet, so I can't start another task for you "
+                           "now. Ask me again once it's posted.")
+        await world.handler.handle("alice", "<at>Bot</at> are you still there?", [], [], say, deliver, bot_name="Bot")
+        await world.handler.handle("alice", "<at>Bot</at>", [], [], say, deliver, bot_name="Bot")
+        assert said[2:] == ["The review of `p.pdf` is about to start."] * 2       # the worker has not taken it yet
+        await world.handler.handle("bob", "are you still there?", [], [], say, deliver)
+        assert said[4] == teams_logic.HELP                                      # bob has no task: the help text
         worker = asyncio.create_task(world.handler.queue.worker())
         await world.handler.queue._queue.join()
         worker.cancel()
