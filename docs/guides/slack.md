@@ -573,7 +573,7 @@ Not verified live:
 - a reference check of a paper with a long reference list (the live one had one cited work);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
-- the re-review words other than "re-review" itself ("check it again", "look at this once more",
+- the re-review words other than "re-review" and "look at this once more" ("check it again",
   "try again", "re-check" with another task named), and "try again" or "done, re-review" retrying
   a waiting link (unit tests only);
 - direct messages (a test bot can't send one) and private channels;

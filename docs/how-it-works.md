@@ -27,8 +27,7 @@ rules ask for it ([how the code is split](../bot/README.md#how-the-code-is-split
 ## Around a task, on Discord and Slack
 
 Most of these parts were run live on Discord and Slack on 2026-12-24; [what was run](tested.md)
-lists each. Unit tests only: reminders, the digest, the ⏳ and ⚠️ reactions, "stop watching", and
-on Discord a question written as a reply in the channel to the paper's message. None of these
+lists each. Unit tests only: reminders, the digest and the ⏳ and ⚠️ reactions. None of these
 parts exists on Teams or the command line. The bot still reads only
 messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-addressed-to-it.md)).
 
