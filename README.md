@@ -83,10 +83,7 @@ safety rules.
 
 While a task runs the bot shows where it stands: a reaction on your request and short
 progress updates in its thread. That, discussion and watched papers are on Discord and Slack
-only. They were run live on 2026-12-24 ([what was run](docs/tested.md)); reminders and the
-Monday digest depend on the calendar and have unit tests only, as do the reactions for a
-waiting and a failed task. On Slack the reaction needs the `reactions:write` scope from the
-current manifest. All of it works with the bot reading only the messages addressed to it.
+only. [What has been tested](docs/tested.md) says what was run live.
 
 It reads a `.pdf`, a `.docx`, a `.tex` file, a `.zip` of LaTeX source, or a GitHub link, public
 or private. A note in the same message, such as *"focus on whether the experiments support the

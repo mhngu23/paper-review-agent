@@ -72,6 +72,10 @@ _Avoid_: Status emoji, ack reaction
 A fixed phrase a requester sends the bot about a watched paper: "deadline" with a date, or "stop watching".
 _Avoid_: Command, slash command
 
+**Re-review words**:
+What a requester writes to ask for a re-review: "re-review" or "re-check", or a note that is as a whole one short phrase such as "check it again". A longer sentence or a question is not one.
+_Avoid_: Re-review command, short command, trigger
+
 **Discussion**:
 A free-form exchange between a requester and the bot about a paper and its results, in the paper's thread or in reply to the paper once it has a result. It is not a task: it has no fixed format and does not wait behind one.
 _Avoid_: Chat, quick answer, Q&A, follow-up

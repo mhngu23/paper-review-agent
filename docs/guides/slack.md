@@ -365,10 +365,10 @@ request when the link has a typo, because GitHub does not say which of the two i
 
 A re-review starts with a section on what changed since the earlier review.
 
-There are two ways to ask. Both need words that ask for a re-review, and the words are the same
-on Discord, Slack and Teams: "re-review" or "re-check" anywhere in the note, or a note that is as
-a whole a short command such as "review this", "check it again", "look at this once more" or "try
-again" ("please" and a full stop are fine). A longer sentence or any question is not one, so
+There are two ways to ask. Both need the re-review words, which are the same on Discord, Slack
+and Teams: "re-review" or "re-check" anywhere in the note, or a note that is as a whole one short
+phrase such as "review this", "check it again", "look at this once more" or "try again"
+("please" and a full stop are fine). A longer sentence or any question is not one, so
 "can you explain the review again?" in the thread of a review starts a discussion. The table says
 "re-review" for all of them.
 
@@ -393,10 +393,15 @@ The rules that keep this safe:
   Whether a private repository owned by the bot account may be read depends on the person
   asking, not on who posted the link.
 
-"try again" is also one of the words that retry a link waiting on an invitation. When a link of
-yours is waiting in that channel or direct message, it is retried as a normal review. Otherwise
-"try again" is a re-review: of the paper you attach, or of the thread's paper. With no paper to
-be found, the bot answers that no link is waiting.
+"try again" is also one of the words that say an invitation is done. A note that is both, such
+as "try again" or "done, re-review", retries a link of yours that is waiting on an invitation in
+that channel or direct message. The link is retried as you first asked for it: with its first
+note and the task that note named, a normal review unless it named another, and not compared with
+an earlier review. That holds in a thread too, also when the thread's latest paper is a file
+found in its earlier messages. Only a paper attached to the message itself comes first: it is
+reviewed, and the link stops waiting. With no link waiting, such a note is a re-review of the
+paper you attach or of the thread's paper; with no paper to be found, the bot answers that no
+link is waiting.
 
 "re-check" with another task named is that task again, with no comparison: "re-check the
 references" is a reference check.
@@ -568,6 +573,9 @@ Not verified live:
 - a reference check of a paper with a long reference list (the live one had one cited work);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
+- the re-review words other than "re-review" itself ("check it again", "look at this once more",
+  "try again", "re-check" with another task named), and "try again" or "done, re-review" retrying
+  a waiting link (unit tests only);
 - direct messages (a test bot can't send one) and private channels;
 - `.pdf` and `.docx` through Slack (they have unit tests);
 - posting the review as text when the file upload fails;
