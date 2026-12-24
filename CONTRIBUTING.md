@@ -27,7 +27,7 @@ approved it.
 
 ## How the code is organized
 
-- Discord, Slack and Teams share one shape. The shared rules (`decide` in `bot/chat_logic.py`)
+- Discord, Slack, Teams and Zalo share one shape. The shared rules (`decide` in `bot/chat_logic.py`)
   decide what a message asks for, from plain values. The shared handler (`Handler`, same file)
   carries that out: it fetches the repository, queues the task and writes the first reply. An
   adapter supplies what its platform lets it see of a message and how to post there. Discord can

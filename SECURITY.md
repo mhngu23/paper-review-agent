@@ -27,6 +27,7 @@ These are documented, not bugs:
 
 - Any allowlisted requester can get a review of any private repository the bot account can
   read. Use a dedicated bot account for shared deployments ([README](docs/github-links.md)).
-- The Teams front end has unit tests only and has not been run against a real tenant. On
+- The Teams and Zalo front ends have unit tests only and have not been run against a real
+  tenant or a real Zalo bot. On
   Slack, direct messages and private channels have not been run live
   ([Slack guide](docs/guides/slack.md#6-limits-and-what-has-been-tested)).

@@ -10,7 +10,7 @@ first reply, then the review.
 > state reactions, after the app was reinstalled with `reactions:write`: a summary request got
 > 👀 and ended with ✅.
 
-Other connectors: [Discord](discord.md), [Teams](teams.md), [command line](cli.md).
+Other connectors: [Discord](discord.md), [Teams](teams.md), [command line](cli.md), [Zalo](zalo.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
 
 ## Quick start

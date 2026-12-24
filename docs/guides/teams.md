@@ -15,7 +15,7 @@ applies to first replies: `ACK_TIMEOUT_SECONDS`, the longest the small model may
 before fixed text is sent. Without the setting that is 12 seconds on Teams (5 on Discord and
 Slack).
 
-Other connectors: [Discord](discord.md), [Slack](slack.md), [command line](cli.md).
+Other connectors: [Discord](discord.md), [Slack](slack.md), [command line](cli.md), [Zalo](zalo.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
 
 ## Quick start

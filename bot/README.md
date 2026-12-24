@@ -12,9 +12,10 @@ Setup, settings, usage and troubleshooting for each one are in its guide:
 | `discord_bot.py` | Discord | [docs/guides/discord.md](../docs/guides/discord.md) | Verified live in a server channel |
 | `slack_bot.py` | Slack (Socket Mode) | [docs/guides/slack.md](../docs/guides/slack.md) | Verified live in a public channel |
 | `teams_bot.py` | Microsoft Teams | [docs/guides/teams.md](../docs/guides/teams.md) | Unit tests only, not run against a tenant |
+| `zalo_bot.py` | Zalo (Bot Platform, long polling) | [docs/guides/zalo.md](../docs/guides/zalo.md) | Unit tests only, not run against Zalo |
 
-The state reactions, progress updates, discussion and watched papers are on Discord and Slack
-only. They were run live on 2026-12-24; [docs/tested.md](../docs/tested.md) says which parts.
+The state reactions, discussion and watched papers are on Discord and Slack only, progress updates
+also in a private chat on Zalo. They were run live on 2026-12-24; [docs/tested.md](../docs/tested.md) says which parts.
 
 The reviewer also runs without a chat platform: [docs/guides/cli.md](../docs/guides/cli.md).
 GitHub links, private repositories and the bot account are described under "GitHub links" in
@@ -22,7 +23,7 @@ the [main README](../docs/github-links.md).
 
 ## How the code is split
 
-The three front ends have one shape. The shared rules (`decide` in `chat_logic.py`) decide what
+The four front ends have one shape. The shared rules (`decide` in `chat_logic.py`) decide what
 a message asks for, from plain values. The shared handler (`Handler` in `chat_logic.py`) carries
 that out: it fetches the repository, queues the task and writes the first reply. An adapter
 supplies what its platform lets it see of a message and how to post there.
@@ -38,7 +39,7 @@ supplies what its platform lets it see of a message and how to post there.
   first reply for the Discord and Slack front ends and prints one line per reply.
 - `context.py`: the conversation a reply is given, within a budget in tokens: the newest
   messages kept, the summary of the older ones (written by the small model, kept in memory per
-  place), and the turns Teams keeps in memory because it cannot read earlier messages.
+  place), and the turns Teams and Zalo keep in memory because they cannot read earlier messages.
 - `reactions.py`: turns a job's states into the one state reaction on the request (eyes,
   hourglass, check mark, warning). Each front end gives it its own emoji and add/remove calls.
 - `progress.py`: the wording of progress updates and their limits: none in the first 60
@@ -54,7 +55,8 @@ supplies what its platform lets it see of a message and how to post there.
 - `chat_logic.py`: the shared rules and the shared handler. `decide` names what a message asks
   for: a task on a paper, a retry after an invitation, a discussion, a control word ("deadline
   <date>", "stop watching") or a fixed answer. `Handler.handle` decides and carries out in one
-  call; Teams and Slack use it. It remembers two things per requester, in memory only: a link
+  call; Teams, Slack and Zalo use it. `RememberingHandler` is that handler with the turns kept in
+  memory, for Teams and Zalo. It remembers two things per requester, in memory only: a link
   waiting on an invitation, and the text of the last successful review. `Handler.carry_out` is
   the carrying out alone; Discord uses it. `Edits` remembers which messages were handled and says
   whether an edited one is now to be handled as if it had just been sent.
@@ -69,9 +71,12 @@ supplies what its platform lets it see of a message and how to post there.
   itself, opens a thread on a request for the progress updates and the result, and runs the
   timer for watched papers in the channels named in `DISCORD_WATCH_CHANNEL_IDS`. It ignores
   other bots except those in `DISCORD_TEST_BOT_IDS`.
-- `teams_bot.py` and `slack_bot.py`: thin adapters that connect to the platform.
+- `zalo_logic.py`: the same for Zalo, and its `Front`. A file on Zalo carries no words, so `Front`
+  puts a file and the message next to it together before it hands them on. It also reads the
+  updates, remembers the address of the paper sent last, and posts a result as a message or a file.
+- `teams_bot.py`, `slack_bot.py` and `zalo_bot.py`: thin adapters that connect to the platform.
 
-`chat_logic.py` and the three `*_logic.py` files import no chat SDK, and the tests run them
+`chat_logic.py` and the four `*_logic.py` files import no chat SDK, and the tests run them
 without one. The Discord adapter is tested with fakes in place of Discord's messages.
 
 Add a platform by giving `chat_logic.Platform` its settings and wording, and writing an adapter

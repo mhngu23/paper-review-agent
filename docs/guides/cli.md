@@ -3,7 +3,7 @@
 How to review one paper from the command line, with no chat platform. This is the same
 reviewer the bots use, run directly by the owner.
 
-Other connectors: [Discord](discord.md), [Slack](slack.md), [Teams](teams.md).
+Other connectors: [Discord](discord.md), [Slack](slack.md), [Teams](teams.md), [Zalo](zalo.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
 
 ## Quick start

@@ -7,6 +7,7 @@ flowchart LR
     D[Discord] --> Q
     S[Slack] --> Q
     T[Teams] --> Q
+    Z[Zalo] --> Q
     C[Command line] --> R
     Q["Shared rules and handler<br>allowlist, then a queue: one task at a time"] --> R["Reviewer<br>Claude Agent SDK"]
     R --> W["Temporary workspace<br>paper + the task's skills"]
@@ -210,11 +211,11 @@ the task's heading is posted and the note is left out. Unit tests only.
   allowlisted people. On Teams an empty allowlist means anyone in the tenant, so set
   `TEAMS_ALLOWED_USER_IDS`.
 - **No retention.** Chat messages are read when a reply is written and are not stored; on
-  Teams, which cannot read them again, the turns addressed to the bot and its replies are kept
+  Teams and Zalo, which cannot read them again, the turns addressed to the bot and its replies are kept
   in memory only and are gone after a restart. Nothing of a conversation is written to disk.
   The bot deletes its copy of the paper when the review ends, including on
   errors, and wipes leftovers at startup. No Claude transcript of the paper is saved. The copy
-  you uploaded to Discord, Slack or Teams stays until you delete your message. The copy fetched
+  you uploaded to Discord, Slack, Teams or Zalo stays until you delete your message. The copy fetched
   for a discussion reply is deleted when the reply is sent. The file of watched papers holds
   where a paper was reviewed, its repository, commits, dates and the count of major issues,
   and no text of a paper or a review.
@@ -232,18 +233,18 @@ the task's heading is posted and the note is left out. Unit tests only.
 
 | Path | What |
 |---|---|
-| `docs/guides/` | One guide per connector: [cli](guides/cli.md), [discord](guides/discord.md), [slack](guides/slack.md), [teams](guides/teams.md) |
+| `docs/guides/` | One guide per connector: [cli](guides/cli.md), [discord](guides/discord.md), [slack](guides/slack.md), [teams](guides/teams.md), [zalo](guides/zalo.md) |
 | `backend/review.py`, `backend/policy.py` | Reviewer and tool policy |
 | `backend/stages.py` | Which stage a run has reached, told from its tool calls and text |
 | `backend/failures.py` | Why a run failed (the model not answering, a cap, anything else): the plain sentences a requester reads, and the cause for the owner's log |
 | `backend/discuss.py` | The entry point for a discussion reply, beside the reviewer |
 | `backend/tasks.py` | The tasks: the words that select each, its instructions, output and skills |
 | `backend/sources.py` | GitHub links and Word conversion |
-| `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py`, `bot/slack_bot.py` | Shared queue and file checks, and the three adapters ([bot/README.md](../bot/README.md)) |
-| `bot/chat_logic.py`, `bot/discord_logic.py`, `bot/slack_logic.py`, `bot/teams_logic.py` | What all three bots do with a message: the shared rules and the shared handler, and each platform's settings and wording |
+| `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py`, `bot/slack_bot.py`, `bot/zalo_bot.py` | Shared queue and file checks, and the four adapters ([bot/README.md](../bot/README.md)) |
+| `bot/chat_logic.py`, `bot/discord_logic.py`, `bot/slack_logic.py`, `bot/teams_logic.py`, `bot/zalo_logic.py` | What all four bots do with a message: the shared rules and the shared handler, and each platform's settings and wording |
 | `bot/replies.py` | First replies and conversation replies: model-written, with fixed text as the fallback and after the cutoff; the timing line |
 | `bot/reactions.py`, `bot/progress.py` | The state reaction on a request, and the progress updates with their limits |
-| `bot/context.py` | The conversation a reply is given: the budget in tokens, the newest messages kept, the turns Teams keeps in memory |
+| `bot/context.py` | The conversation a reply is given: the budget in tokens, the newest messages kept, the turns Teams and Zalo keep in memory |
 | `bot/discussion.py` | Discussion replies: the conversation handed to the model, one reply at a time |
 | `bot/watching.py` | Watched papers: offers, deadlines, reminders, the digest, and the state file |
 | `skills/` | Default skill set (locked: list and pinned hashes, changes need code-owner approval), this repo's own skills in `skills/own/` (committed), and optional local extras; third-party skill files are synced, not committed ([details](../skills/README.md)) |

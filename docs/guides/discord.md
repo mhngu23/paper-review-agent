@@ -4,7 +4,7 @@ How to set up, run and use the review bot on Discord. The bot answers a direct m
 or a message that @mentions it in a server channel, with one first reply and then the review.
 In a server channel the review goes in a thread the bot opens on your message.
 
-Other connectors: [Slack](slack.md), [Teams](teams.md), [command line](cli.md).
+Other connectors: [Slack](slack.md), [Teams](teams.md), [command line](cli.md), [Zalo](zalo.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
 
 ## Quick start
