@@ -757,3 +757,62 @@ def test_the_reply_is_told_to_state_how_it_is_set_up_and_not_to_hedge():
     system = " ".join(replies.CONVERSATION_SYSTEM.split())
     assert 'A fact that says how you are set up right now ("Reading along is ON") is the answer' in system
     assert 'never "only if the owner turned it on"' in system
+
+
+# ---------- planning text, "the bot" and prompt labels never reach the chat (live, 2026-12-25) ----------
+
+@pytest.mark.parametrize("leaked, why", [
+    ("The requester sent only a mention with no text, so I'll give a short greeting that points to the next step. "
+     "This is a reply only; nothing has been started.\n\nHi, I'm the group's research partner bot.",
+     "it speaks of the requester or the bot in the third person"),
+    ("No, I can't run code. The bot only reviews, summarizes and checks papers.",
+     "it speaks of the requester or the bot in the third person"),
+    ("I don't know: the bot doesn't track who owns which section.",
+     "it speaks of the requester or the bot in the third person"),
+    ("The user's messages in this conversation show they care about the introduction.",
+     "it speaks of the requester or the bot in the third person"),
+    ("I'll give a short greeting that points to the next step. Hi, send me a paper.", "it describes the reply"),
+    ("This is a reply only; nothing has been started.", "it describes the reply"),
+    ("NO_TASK applies here, so there is nothing to report.", "it names a part of its instructions"),
+    ("According to <facts> I can review a paper.", "it names a part of its instructions"),
+    ("The fact sheet says I can review a paper.", "it names a part of its instructions"),
+    ("Per the requester_message, you want a review.", "it names a part of its instructions"),
+])
+def test_a_reply_that_leaks_planning_or_prompt_words_is_replaced_by_the_fixed_line(model, capsys, leaked, why):
+    model.answer = leaked
+    assert reply("hm?") == HOW
+    assert replies.why_unusable(leaked, "") == why
+    assert f"the model's reply was not used: {why}" in capsys.readouterr().out    # the owner sees why; never the reply
+
+
+@pytest.mark.parametrize("fine", [
+    "I'm the group's research partner bot. Send me a paper and I'll review it.",
+    "To be added, send the bot's owner your ID.",
+    "For a private repository the bot account has to be invited first.",
+    "I'm the bot that reviews this group's papers, not a person.",
+    "Noted: Lan has the experiments, and you care about the introduction."])
+def test_a_reply_in_the_first_person_is_sent(model, fine):
+    model.answer = fine
+    assert reply("hm?") == fine
+
+
+def test_the_prompt_speaks_to_the_bot_as_you_and_hands_over_no_label_to_echo(model):
+    system = " ".join(replies.CONVERSATION_SYSTEM.split())
+    assert system.startswith("You are the research partner bot of a research group")
+    for rule in ('Speak as "I"', 'never "the bot"', 'never "the requester" or "the user"',
+                 "no note on what you are about to write",
+                 "Mention <task> only when the message is about a task",
+                 "A message with no text (only a mention of you)"):
+        assert rule in system
+    assert "the bot can't" not in system and "true about the bot" not in system
+    assert replies.NO_TASK == "No task of this person is running or waiting."
+    model.answer = "Hi."
+    reply("hi")
+    assert "The requester has no task" not in model.calls[0]
+
+
+def test_a_slow_or_failed_call_still_logs_no_reply_text(model, capsys):
+    model.answer = "The bot cannot do that for `secret-draft.pdf`."
+    reply("hm?")
+    out = capsys.readouterr().out
+    assert "secret-draft" not in out and "was not used" in out
