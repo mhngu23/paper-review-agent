@@ -240,16 +240,18 @@ Teams has no control words and no discussion, so that is every message without a
   stands, for example "Still working on the review of `paper.pdf`.
   It started about 6 minutes ago." or "The review of `paper.pdf` hasn't started yet. It's
   waiting behind one other task." The bot never says when a task will be done: it does not know.
-- "stop", "cancel", "cancel that", "never mind" or "forget it", as the whole message, from the
-  requester of a task: the task is really stopped. One that waits is taken out of the queue; one
-  that runs is ended, no result is posted and the bot's copy of the paper is deleted. The answer
-  is fixed text written from what the queue did ("Stopped the review of `paper.pdf`. No result
-  will be posted, and my copy of the paper is deleted."), never a model's. The bot's owner can
-  stop the running task of someone else the same way ("stop all": every task), and its requester
-  is told. "stop, review only the introduction instead" or "actually focus on the experiments"
-  ends the task and starts it again on the same paper with the new note. A question ("can you
-  cancel it?") stops nothing and is told how to. Unit
-  tests only.
+- "stop" or "cancel" as the whole message ("cancel that", "stop the review now, thanks"), from
+  the requester of a task: the task is really stopped. One that waits is taken out of the queue;
+  one that runs is ended, no result is posted and the bot's copy of the paper is deleted. The
+  answer is fixed text written from what the queue did ("Stopped the review of `paper.pdf`. No
+  result will be posted, and I'm deleting my copy of the paper."), never a model's. "never
+  mind", "forget it" and a stop with a reason ("stop the review, I uploaded the wrong file")
+  stop it too, in the chat where you asked for the task; words after a stop word start nothing
+  again, unless they ask for a task or a focus ("stop, review only the introduction instead",
+  "actually focus on the experiments"), which starts the task again on the same paper with the
+  new note. The bot's owner can stop other people's tasks with "stop" as the whole message, in
+  the chat where they were asked for, or every task with "stop all"; each requester is told. A
+  question ("can you cancel it?") stops nothing and is told how to. Unit tests only.
 - "who are you, is my paper safe with you?": what happens to a paper (the copy is deleted when
   the task ends; only allowlisted people can ask).
 - "can you find related work?": no, and what it can do instead.
@@ -266,8 +268,10 @@ than `CONVERSATION_TIMEOUT_SECONDS` (12 seconds unless set), you get one fixed s
 your task stands, or how to send a paper. With `ACK_STYLE=template` it is always that sentence.
 
 The help text is sent only when you ask for it ("help", "what can you do?", "how does this
-work?") or mention the bot with no words where nothing was said to it before. It is fixed text.
-A mention with no words while your task runs or waits gets where the task stands.
+work?"). It is fixed text. A mention with no words gets one short line: where your task stands
+while one runs or waits, otherwise how to send a paper (when something was said in the chat
+before, the line may be written from that instead). A question about what the bot can do, such as
+"can you check references in a PDF?", is answered as a question.
 
 Teams has no progress updates, so where a task stands names no stage.
 
@@ -279,9 +283,10 @@ before and what it answered. A Teams bot cannot read earlier messages, so it kee
 - What counts: the messages addressed to the bot and the bot's own, oldest first, each with who
   said it. A paper is kept only as its file name. A result the bot posted is named (the task, the paper,
   the day), never its text.
-- How much: at most `CONTEXT_MAX_TOKENS` (500000 unless set), counted by a plain estimate of four
-  characters to a token. A conversation reply and a first reply come from the small model and
-  get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. When a
+- How much: the bot keeps at most `CONTEXT_MAX_TOKENS` of a conversation in memory (500000
+  unless set), counted by a plain estimate of four characters to a token. No reply is given that
+  much: a conversation reply and a first reply come from the small model and get the newest
+  `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. When a
   conversation is longer than that, the newest messages are kept word for word and everything
   older is replaced by one short summary, placed first and marked as a summary: who asked for
   what, which papers and results there were, what was decided or left open, deadlines given. The
@@ -424,7 +429,8 @@ Limits:
   API-equivalent estimate, not a charge.
 - The online citation lookup of a task stops after `REVIEW_CITATION_SECONDS` (90 unless set).
   It asks about `REVIEW_CITATION_PARALLEL` references at a time (4 unless set). The references
-  it did not get to are reported as "could not be checked" (unit tests only).
+  it did not get to are reported as "could not be checked" (unit tests only on Teams; seen live
+  on Discord and Slack on 2026-12-25).
 - The review is sent as one message holding the whole text. The code does not split a long
   review, and it is not known how Teams handles one.
 - The link waiting on an invitation and the last review are held per requester, in memory
@@ -441,14 +447,16 @@ Not verified:
   and posting the review later in the same conversation;
 - the setup steps in section 2, end to end;
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
-- the time limit on the citation lookup, and a result that is kept when the run writes a note
-  after it (unit tests only);
-- stopping a task ("stop", "cancel that", a new note) (unit tests only: on Windows a command
-  the task had started may outlive it by up to 110 seconds; the paper's copy is deleted at once
-  and the empty folder a little later);
-- conversation replies (the answer to "are you still there?", "can you cancel it?", a question about
-  the bot), the help text only when asked, and the reply to a second request while a task is
-  under way (unit tests only);
+- a result that is kept when the run writes a note after it (unit tests only);
+- stopping a task ("stop", "cancel that", a new note), conversation replies, the help text only
+  when asked, and the reply to a second request while a task is under way: unit tests only on
+  Teams. The same shared code was run live on Discord and Slack on 2026-12-25, before the rules
+  for words after a stop word, the place of a task and the owner's stop were changed. "stop"
+  waits up to 20 seconds for a running task to end before it answers, which may be longer than
+  Teams gives a bot for one turn; Teams may then send the message again, and the bot handles it
+  once;
+- the shared fact sheet no longer says that progress updates are posted, which was untrue on
+  Teams (unit tests only);
 - the re-review words other than "re-review" itself ("check it again", "look at this once more",
   "try again", "re-check" with another task named), and "try again" or "done, re-review" retrying
   a waiting link (unit tests only, like the rest of the connector).
@@ -468,7 +476,7 @@ Not verified:
 | "Review incomplete" and "... something went wrong on my side." | Anything else. The cause is in the bot's log, never in chat. | Try again; the owner reads the log line "review of ... failed". |
 | "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | The owner renews `GITHUB_TOKEN` or runs `gh auth login`. |
 | "I can't see `owner/repo`." or, after you said "done", "I still can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
-| "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, or there was none. | Send the link again. |
+| "No repository link of yours is waiting on an invitation. Send the link again." | You said "done", but the bot restarted since the access request, or there was none. | Send the link again. |
 | "Too many papers are waiting right now, so I can't take another. Try again in a little while." | Five reviews are already waiting. | Try again later. |
 | "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
 | "Review incomplete" and "... something went wrong on my side.", with `SkillsetError` in the log | The default skills are missing or differ from the pinned versions. | The owner restores the bundled skills with `git checkout -- skills/default`, then runs `python scripts/sync_skills.py` to confirm. |

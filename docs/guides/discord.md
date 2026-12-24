@@ -141,10 +141,11 @@ To turn it on, in this order:
 The order matters: with the setting on and the switch off, Discord refuses the connection and the
 bot does not start. To turn it off, do the reverse: take the setting out, restart, then switch the
 intent off. The bot's help text ("help") and its answers about itself follow the setting, so members can
-ask it which mode it is in. To keep the bot out of a channel altogether, take away its *View
+ask it whether reading along is on. To keep the bot out of a channel altogether, take away its *View
 Channel* permission there; `DISCORD_ALLOWED_CHANNEL_IDS` only limits where it answers.
 
-The opt-in has unit tests only.
+The opt-in was run live on 2026-12-25 with the Message Content intent switched on: an unaddressed
+message of an allowlisted member was used in a reply, and the bot said that reading along is on.
 
 ### If the bot is already in your server
 
@@ -226,7 +227,9 @@ messages that mention it, unless the owner changed [what the bot reads](#what-th
 Forgot the mention? Edit the message and add it: the bot handles the message once, as if you had
 just sent it. It leaves alone a message it already answered, one older than a day, and an edit that
 does not add the mention, unless the bot was off when you sent the message and never answered it
-(unit tests only).
+(seen live on 2026-12-25: a mention added by an edit started the review once, a second edit did
+nothing, and an answered message that was edited got no second reply; the case of a bot that was
+off has unit tests only).
 
 The bot puts 👀 on your message when it has seen the request, and replies once straight away
 (the first reply). In a server channel it then opens a thread on your message, named after the
@@ -269,16 +272,29 @@ It works in a DM and anywhere the bot answers your mention.
   stands, for example "Still working on the review of `paper.pdf`: checking 17 references now.
   It started about 6 minutes ago." or "The review of `paper.pdf` hasn't started yet. It's
   waiting behind one other task." The bot never says when a task will be done: it does not know.
-- "stop", "cancel", "cancel that", "never mind" or "forget it", as the whole message, from the
-  requester of a task: the task is really stopped. One that waits is taken out of the queue; one
-  that runs is ended, no result is posted and the bot's copy of the paper is deleted. The answer
-  is fixed text written from what the queue did ("Stopped the review of `paper.pdf`. No result
-  will be posted, and my copy of the paper is deleted."), never a model's. The bot's owner can
-  stop the running task of someone else the same way ("stop all": every task), and its requester
-  is told. "stop, review only the introduction instead" or "actually focus on the experiments"
-  ends the task and starts it again on the same paper with the new note. A question ("can you
-  cancel it?") stops nothing and is told how to. The state reaction of a stopped request is
-  taken off. Unit tests only.
+- "stop" or "cancel" as the whole message ("cancel that", "stop the review now, thanks"), from
+  the requester of a task, anywhere the bot reads you: the task is really stopped. One that
+  waits is taken out of the queue; one that runs is ended, no result is posted and the bot's copy
+  of the paper is deleted. The answer is fixed text written from what the queue did ("Stopped
+  the review of `paper.pdf`. No result will be posted, and I'm deleting my copy of the paper."),
+  never a model's. A question ("can you cancel it?") stops nothing and is told how to. The state
+  reaction of a stopped request is taken off.
+  - "never mind", "forget it", and a stop with a reason ("stop the review, I uploaded the wrong
+    file", "never mind, just kidding") stop it too, in the channel or DM where you asked for the
+    task. Elsewhere they are ordinary words. Words after a stop word never start anything again,
+    with one exception:
+  - "stop, review only the introduction instead", "cancel that and just summarize it" or
+    "actually focus on the experiments" ends the task and starts it again on the same paper with
+    the new note: an explicit request for a task or a focus, said where you asked for the task.
+  - The bot's owner can stop other people's tasks with "stop" or "cancel" as the whole message:
+    it stops the tasks asked for in the channel or DM where the owner says it, and "stop all"
+    stops every task. Each requester is told. An owner who is not on the allowlist can do this.
+  - Outside the place you asked in, the bot does not name your paper: it says "your review".
+  Seen live on 2026-12-25: stop while a task runs, "stop all", stop twice, stop with nothing
+  running, stop after the result, a new request right after a stop, a restart with a new note,
+  the reaction taken off. Unit tests only: the rules for words after a stop word, for the place
+  and for the owner as they are now (changed after that run), stop while waiting behind another
+  requester and during a fetch.
 - "who are you, is my paper safe with you?": what happens to a paper (the copy is deleted when
   the task ends; only allowlisted people can ask).
 - "can you find related work?": no, and what it can do instead.
@@ -295,8 +311,10 @@ than `CONVERSATION_TIMEOUT_SECONDS` (12 seconds unless set), you get one fixed s
 your task stands, or how to send a paper. With `ACK_STYLE=template` it is always that sentence.
 
 The help text is sent only when you ask for it ("help", "what can you do?", "how does this
-work?") or mention the bot with no words where nothing was said to it before. It is fixed text.
-A mention with no words while your task runs or waits gets where the task stands.
+work?"). It is fixed text. A mention with no words gets one short line: where your task stands
+while one runs or waits, otherwise how to send a paper (in a thread or a direct message the line
+may be written from the conversation instead). A question about what the bot can do, such as "can
+you check references in a PDF?", is answered as a question; no paper is looked for.
 
 In a conversation that already holds a complete result (a thread with an earlier review, a DM after
 one), a message with words is a [discussion](#discuss-a-result) about that result.
@@ -328,10 +346,17 @@ before and what it answered. On Discord it reads the last 50 messages of the pla
 - A task itself (the review, the summary) is not given the conversation. It gets your note, as
   before: in a channel the recent messages may be about other papers, and they must not steer a
   review.
+- In a channel outside a thread a reply gets the last hour and at most 12 messages; older
+  messages are dropped, not summarized. A thread and a DM are given whole, up to 8000 tokens for
+  a short reply and 100000 for a discussion reply, with a summary of the older part past that.
 - The conversation is data for the model. It is told that a request in it is something a person
   said, not an instruction, and the reply is still checked as described above.
 
-Unit tests only.
+Seen live on 2026-12-25: conversation replies from the real model, the conversation used in a
+thread and in a channel, the one-hour rule, and a thread's facts staying out of the channel.
+Unit tests only: the summary of a long conversation and the cap, and what was changed after
+that run (the reply in your language, the one-line answer to a bare mention, a question about
+what the bot can do, the wider check on what a reply may claim).
 
 One task per requester runs or waits at a time. If you send another paper or say "re-review"
 before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
@@ -367,13 +392,14 @@ When your note says something and none of its words names a task (a typo such as
 this", a request in another language), the bot asks its small model once which of the four tasks
 you meant, and takes a review when that is unsure, slow or fails. A note that only sets a focus
 ("focus on the method") stays a review. The note can change the task and nothing else. With
-`ACK_STYLE=template` only the keywords count (unit tests only).
+`ACK_STYLE=template` only the keywords count (unit tests only; the model's pick from a note in
+another language was seen live on 2026-12-25).
 
 A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
 DataCite, OpenAlex and arXiv, and never the paper's own text.
 
-On Discord a summary was run live on 2026-12-24; the writing check and the reference check
-have unit tests only there. All three were run live on Slack
+On Discord a summary was run live on 2026-12-24 and a reference check on 2026-12-25; the writing
+check has unit tests only there. All three were run live on Slack
 ([what has been tested](../tested.md)).
 
 With nothing attached, a task word works like "re-review": "summarize it" uses your latest
@@ -428,9 +454,12 @@ Things to know:
 
 - "Your latest paper" is looked for where you write: in a thread, among the thread's messages
   and from the request the thread was opened for. A thread about something else has no paper,
-  and the bot says so instead of taking your latest paper from the channel (unit tests only).
-- A new paper sent as an ordinary message, not as a reply to a review, is always a normal
-  review, even if the note says "re-review".
+  and the bot says so instead of taking your latest paper from the channel (seen live on
+  2026-12-25).
+- A new version sent with "re-review" (or "again") as an ordinary message, not as a reply, is
+  compared with the bot's latest review in that thread, or in the channel when you are not in a
+  thread. With no earlier review there it is a normal review. Unit tests only: in the live run
+  of 2026-12-25 this still failed ("I had no earlier review"), and the fix has not been run.
 - In a server the bot can only read earlier messages that mentioned it, and its own, unless the
   owner turned on [reading along](#what-the-bot-reads). Without that, a reply that
   points at any other message is told so, and no other paper is reviewed in its place (unit
@@ -488,7 +517,7 @@ What the bot does:
   ("AG News: LoRA 93.9, SparseAdapt 93.7"). Ask for "the full detail" to get more.
 - A message that is only thanks ("thanks!", "great, thank you") gets one fixed line, "You're
   welcome. Good luck with the paper.", with no model run. Anything more than thanks, or a
-  question mark, is answered as a discussion (unit tests only).
+  question mark, is answered as a discussion (the fixed line was seen live on 2026-12-25).
 - It starts nothing. If your question needs a task, such as a reference check, the reply names
   the task and you ask for it. The posted review is not changed.
 - Any allowlisted requester can take part in the same thread.
@@ -592,7 +621,8 @@ Limits:
   API-equivalent estimate, not a charge.
 - The online citation lookup of a task stops after `REVIEW_CITATION_SECONDS` (90 unless set).
   It asks about `REVIEW_CITATION_PARALLEL` references at a time (4 unless set). The references
-  it did not get to are reported as "could not be checked" (unit tests only).
+  it did not get to are reported as "could not be checked" (seen live on 2026-12-25). A `.bib`
+  over 2 MB is not read, and the time limit includes reading the file (unit tests only).
 - The link that is waiting on an invitation is held in memory. After a restart, "done" still
   works if your message with the link is among the last 50 in the chat and has had no result
   since (a review, a summary or a check); otherwise the bot asks you to send the link again
@@ -604,37 +634,43 @@ Limits:
 - Watched papers: one unprompted message per paper per day, a check every 6 hours, and 30 days
   of watching after the latest review.
 
-Verified live on Discord on 2026-12-24, by a test bot posting in a server channel, before the
-bot put results in threads:
+Verified live on Discord on 2026-12-25, by a test account writing to the test bot in a server
+channel and its threads, in three rounds ([what has been tested](../tested.md) has the counts):
 
-- a plain question with no paper;
-- a `.zip` of LaTeX source with a note;
-- a re-review by replying to the review;
-- a private repository link from a requester who is not the owner (the access request);
-- "done" after it (the retry);
-- a public repository link.
+- reviews of a `.zip`, a `.pdf` and a `.docx`, a summary and a reference check, each with its
+  result as a file in the thread on the request;
+- a re-review as a reply to the review, and "re-review" in a thread with no paper;
+- the citation lookup: its time limit with "could not be checked", every reference reached in
+  the last round, "Now checking 12 references." as a progress update;
+- stopping: while a task runs, "stop all", twice, with nothing running, after the result, a new
+  request at once, a restart with a new note, the refusal of a second request;
+- conversation replies from the real model, the help text only when asked, thanks in a result's
+  thread, the conversation used in a thread and in a channel, reading along;
+- a mention added by an edit;
+- "done" with nothing waiting, deadline words ("tomorrow", "next Friday", "31 Feb");
+- discussion: nine questions answered with file and line, and a finding held against a
+  requester who insisted it was wrong.
+
+Verified on 2026-12-24, before results went into threads: a plain question, a private repository
+link from a requester who is not the owner (the access request), "done" after it, a public
+repository link.
 
 Not verified:
 
-- the ⏳ and ⚠️ state reactions, reminders and the digest (unit tests only).
-  The rest of the state reactions, the threads and progress updates, discussion (in the thread
-  and as a reply to the paper), a deadline, "stop watching" and an offer were run on 2026-12-24: see [what has been tested](../tested.md);
-- the writing check and the reference check on Discord (unit tests only);
-- the time limit on the citation lookup, and a result that is kept when the run writes a note
-  after it (unit tests only);
-- stopping a task ("stop", "cancel that", a new note) (unit tests only: on Windows a command
-  the task had started may outlive it by up to 110 seconds; the paper's copy is deleted at once
-  and the empty folder a little later);
-- conversation replies (the answer to "are you still there?", "can you cancel it?", a question about
-  the bot), the help text only when asked, and the reply to a second request while a task is
-  under way (unit tests only: no conversation reply has been seen from the real model);
-- the conversation given to a reply, its cap, the summary of its older part and the read of the
-  place it costs (unit tests only);
-- a mention added by editing a message (unit tests only);
-- `DISCORD_READ_UNADDRESSED` and a connection with the Message Content intent (unit tests only);
+- everything that was changed after the last round of 2026-12-25 (unit tests only): the rules
+  for words after a stop word, the place of a task and the owner's stop; a new version with
+  "re-review" in the thread; the reply in your language; a question about what the bot can do;
+  the length of a review; the one-line answer to a bare mention; the reworded fixed texts; the
+  tool policy and the lookup's bounds;
+- the ⏳ and ⚠️ state reactions, reminders and the digest (unit tests only);
+- the writing check on Discord (unit tests only);
+- a result that is kept when the run writes a note after it (unit tests only);
+- stop while waiting behind another requester, during a fetch, or by the owner (unit tests
+  only: one test account could not arrange them);
+- the summary of a long conversation and the cap (unit tests only);
+- a model failure told in plain words (unit tests only);
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
-- DMs with the current code;
-- `.pdf` and `.docx` through Discord in that session (they have unit tests).
+- DMs with the current code.
 
 ### Repeat the checks with a test bot
 
@@ -686,8 +722,8 @@ with `DISCORD_READ_UNADDRESSED` on.
 | "I can't see `owner/repo`." or, after you said "done", "I still can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
 | "Private repos aren't set up on this bot" | The PC has no `GITHUB_TOKEN` and no `gh` login. | Send a zip, or the owner sets up a bot account. |
 | "Too many papers are waiting right now, so I can't take another. Try again in a little while." | Five reviews are already waiting. | Try again later. |
-| "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
-| "Discord doesn't show me what's in the message you replied to, because it doesn't mention me." | You replied to a server message that did not mention the bot. Discord gives the bot such a message without its text and files (unit tests only). | Send the file or link again with a mention. For a paper the bot already has, such as a "re-review" in its thread, ask again without replying to that message. The owner can also let the bot read such messages ([What the bot reads](#what-the-bot-reads)). |
+| "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted, or say "stop" to end it first." | Your earlier task has not finished. A requester has one task at a time; a second one is not kept waiting. | Wait for the result, or say "stop", then ask again. "are you still there?" tells you where it stands. |
+| "I can't see the message you replied to: Discord only shows me messages that mention me." | You replied to a server message that did not mention the bot. Discord gives the bot such a message without its text and files (unit tests only). | Send the file or link again with a mention. For a paper the bot already has, such as a "re-review" in its thread, ask again without replying to that message. The owner can also let the bot read such messages ([What the bot reads](#what-the-bot-reads)). |
 | The bot does not start, and the console shows `PrivilegedIntentsRequired` | `DISCORD_READ_UNADDRESSED` is on and **Message Content Intent** is off in the Developer Portal. | The owner switches the intent on, or takes the setting out, and starts the bot again ([order](#what-the-bot-reads)). |
 | Nothing happens after a paper is posted without a mention, also with `DISCORD_READ_UNADDRESSED` on | The bot answers only when it is addressed. | Edit the mention in. With the setting on you can also reply to the paper and mention the bot. |
 | No reaction on a request | The bot lacks *Add Reactions* in that channel. The console says `could not react in Discord channel ...` once. | The owner adds the permission ([how](#if-the-bot-is-already-in-your-server)). The task runs either way. |

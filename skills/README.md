@@ -10,6 +10,12 @@ the ones it needs, plus every local extra.
 | Writing check | unslop-academic-writing, abstract-and-title |
 | Reference check | citation-lookup (own), bibtex-hygiene |
 
+The table is `skills=` of each task in `backend/tasks.py`. A run loads these by name, never every
+skill it can find. Their files are copied into the run's workspace and listed there with a content
+hash; the tool policy runs a script only if it is on that list, and only while no file under the
+workspace's `.claude/skills/` was changed or added (`backend/policy.py`). A skill a paper brings in
+its own `.claude/` folder is renamed before the run and is neither loaded nor run.
+
 ## Default skills (bundled and locked)
 
 The default skills are other people's work under the MIT License. They are bundled unchanged

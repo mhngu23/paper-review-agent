@@ -17,7 +17,7 @@ One kind of help the agent gives with one paper, such as a review or a summary. 
 _Avoid_: Mode, command, feature, skill (a skill is a tool a task uses)
 
 **Summary**:
-The result of the summarize task: about one page that tells a co-author who has not read the paper what it claims and shows, with no evaluation.
+The result of the summarize task: about one page that tells a co-author who has not read the paper what it claims and shows, with no evaluation. The short text that stands in for the older part of a long conversation when a reply is written is called "the summary of the earlier conversation", always in full, and is never a result.
 _Avoid_: Abstract, digest, overview
 
 **Writing check**:
@@ -64,6 +64,18 @@ _Avoid_: Ack, first responder, greeting
 The bot's short answer to a requester's message that starts no task and is not part of a discussion, written from what is true about the bot and about the requester's task.
 _Avoid_: Chat reply, small talk, status answer
 
+**Place**:
+Where a message is, as its audience: a channel together with its threads, or a direct message. A task belongs to the place it was asked in: its paper is named only there, and the soft stop words and a new note count only there.
+_Avoid_: Room, context, location (a location is a spot in a paper)
+
+**Reading along**:
+The owner's opt-in by which, when the bot writes a reply, what allowlisted members wrote in the place without addressing the bot counts as conversation too. Off unless the owner sets it; the bot still answers only messages addressed to it and stores nothing.
+_Avoid_: Mode, listening, monitoring
+
+**Fact sheet**:
+The fixed list of what is true about the bot (what it can and cannot do, what happens to a paper, how it is set up) that a conversation reply is written from.
+_Avoid_: Knowledge base, system facts
+
 **Progress update**:
 A short message the bot posts in the thread of a request while a task runs, naming the stage it has reached.
 _Avoid_: Status, progress line, heartbeat
@@ -73,7 +85,7 @@ The single emoji the bot keeps on a requester's message to show where the task i
 _Avoid_: Status emoji, ack reaction
 
 **Control word**:
-A fixed phrase a requester sends the bot, carried out by fixed rules and answered with fixed text. About a watched paper: "deadline" with a date, or "stop watching". About their own task: "stop" (also "cancel", "cancel that", "never mind", "forget it") as the whole message, which really stops it, and "stop" followed by a new note, which starts it again on the same paper.
+A fixed phrase a requester sends the bot, carried out by fixed rules and answered with fixed text. About a watched paper: "deadline" with a date, or "stop watching". About their own task: "stop" or "cancel" as the whole message, which really stops it wherever it is said; "never mind", "forget it" or a stop followed by other words, which stop it in the place it was asked in; and a stop followed by an explicit request for a task or a focus, which starts it again on the same paper. The owner's "stop" stops the tasks of the place it is said in, "stop all" every task.
 _Avoid_: Command, slash command
 
 **Re-review words**:

@@ -5,7 +5,8 @@ message that @mentions it in a channel it was added to, in a thread on that mess
 first reply, then the review.
 
 > **Status: verified live on 2026-12-24** by a test bot in a public channel, including a
-> re-review asked for inside a thread. Section 6 lists what was run and what is not verified.
+> re-review asked for inside a thread, and again in three rounds on 2026-12-25. Section 6 lists
+> what was run and what is not verified; what was changed after the last round has unit tests only.
 > Progress updates, discussion and the watched line were run live the same day. So were the
 > state reactions, after the app was reinstalled with `reactions:write`: a summary request got
 > 👀 and ended with ✅.
@@ -230,7 +231,8 @@ writes a reply. It still answers only when you mention it, and it stores none of
 ("help") and its answers about itself follow the setting. To keep the bot from reading a channel, remove
 it from the channel.
 
-The setting has unit tests only.
+The setting has unit tests only: the live runs of 2026-12-25 had it off on Slack (the bot then said,
+correctly, that reading along is off).
 
 ### Changing the app's permissions later
 
@@ -363,9 +365,10 @@ in the same message:
 Rules: one paper per message, and a file can be at most 20 MB.
 
 Forgot the mention? If you edit the message to add it, the bot handles the message once, as if you
-had just sent it, provided Slack reports the edit to it. Whether Slack does so with the app as this
-guide sets it up has not been checked, so if nothing happens, send the message again with the
-mention ([what the owner can add](#changing-the-apps-permissions-later)). A message the bot already
+had just sent it. Seen live on 2026-12-25 for a text message, with the app as this guide sets it
+up: no reply before the edit, one reply after it. A message with a file was not tried, so if
+nothing happens, send the message again with the mention
+([what the owner can add](#changing-the-apps-permissions-later)). A message the bot already
 answered, also in the thread on it, or one older than a day, is left alone (unit tests only).
 
 The bot puts 👀 on your message when it has seen the request, and replies once straight away
@@ -406,16 +409,28 @@ It works in a direct message, in a channel and in a thread.
   stands, for example "Still working on the review of `paper.pdf`: checking 17 references now.
   It started about 6 minutes ago." or "The review of `paper.pdf` hasn't started yet. It's
   waiting behind one other task." The bot never says when a task will be done: it does not know.
-- "stop", "cancel", "cancel that", "never mind" or "forget it", as the whole message, from the
-  requester of a task: the task is really stopped. One that waits is taken out of the queue; one
-  that runs is ended, no result is posted and the bot's copy of the paper is deleted. The answer
-  is fixed text written from what the queue did ("Stopped the review of `paper.pdf`. No result
-  will be posted, and my copy of the paper is deleted."), never a model's. The bot's owner can
-  stop the running task of someone else the same way ("stop all": every task), and its requester
-  is told. "stop, review only the introduction instead" or "actually focus on the experiments"
-  ends the task and starts it again on the same paper with the new note. A question ("can you
-  cancel it?") stops nothing and is told how to. The state reaction of a stopped request is
-  taken off. Unit tests only.
+- "stop" or "cancel" as the whole message ("cancel that", "stop the review now, thanks"), from
+  the requester of a task, anywhere the bot reads you: the task is really stopped. One that
+  waits is taken out of the queue; one that runs is ended, no result is posted and the bot's copy
+  of the paper is deleted. The answer is fixed text written from what the queue did ("Stopped
+  the review of `paper.pdf`. No result will be posted, and I'm deleting my copy of the paper."),
+  never a model's. A question ("can you cancel it?") stops nothing and is told how to. The state
+  reaction of a stopped request is taken off.
+  - "never mind", "forget it", and a stop with a reason ("stop the review, I uploaded the wrong
+    file", "never mind, just kidding") stop it too, in the channel or direct message where you asked for the
+    task. Elsewhere they are ordinary words. Words after a stop word never start anything again,
+    with one exception:
+  - "stop, review only the introduction instead", "cancel that and just summarize it" or
+    "actually focus on the experiments" ends the task and starts it again on the same paper with
+    the new note: an explicit request for a task or a focus, said where you asked for the task.
+  - The bot's owner can stop other people's tasks with "stop" or "cancel" as the whole message:
+    it stops the tasks asked for in the channel or direct message where the owner says it, and "stop all"
+    stops every task. Each requester is told. An owner who is not on the allowlist can do this.
+  - Outside the place you asked in, the bot does not name your paper: it says "your review".
+  Seen live on 2026-12-25: "stop all" while a task runs and "stop" with nothing running (the
+  other cases ran on Discord, through the same code). Unit tests only: the rules for words after a stop word, for the place
+  and for the owner as they are now (changed after that run), stop while waiting behind another
+  requester, during a fetch, and a restart with a new note on Slack.
 - "who are you, is my paper safe with you?": what happens to a paper (the copy is deleted when
   the task ends; only allowlisted people can ask).
 - "can you find related work?": no, and what it can do instead.
@@ -432,8 +447,10 @@ than `CONVERSATION_TIMEOUT_SECONDS` (12 seconds unless set), you get one fixed s
 your task stands, or how to send a paper. With `ACK_STYLE=template` it is always that sentence.
 
 The help text is sent only when you ask for it ("help", "what can you do?", "how does this
-work?") or mention the bot with no words where nothing was said to it before. It is fixed text.
-A mention with no words while your task runs or waits gets where the task stands.
+work?"). It is fixed text. A mention with no words gets one short line: where your task stands
+while one runs or waits, otherwise how to send a paper (in a thread or a direct message the line
+may be written from the conversation instead). A question about what the bot can do, such as "can
+you check references in a PDF?", is answered as a question; no paper is looked for.
 
 In a thread that already holds a complete result, a message with words is a
 [discussion](#discuss-a-result) about that result.
@@ -448,7 +465,7 @@ before and what it answered. In a thread that is the thread. Outside a thread it
   the day); a discussion reply also gets the text of the latest three results and every allowlisted member's messages in the thread, as before.
 - How much: at most `CONTEXT_MAX_TOKENS` (500000 unless set), counted by a plain estimate of four
   characters to a token. A conversation reply and a first reply come from the small model and
-  get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. A discussion reply comes from the main model and gets up to the cap, and never more than 100000 tokens. When a
+  get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. A discussion reply comes from the main model and gets at most 100000 tokens, whatever the cap is set to, so no reply is ever given 500000. When a
   conversation is longer than that, the newest messages are kept word for word and everything
   older is replaced by one short summary, placed first and marked as a summary: who asked for
   what, which papers and results there were, what was decided or left open, deadlines given. The
@@ -465,10 +482,16 @@ before and what it answered. In a thread that is the thread. Outside a thread it
 - A task itself (the review, the summary) is not given the conversation. It gets your note, as
   before: in a channel the recent messages may be about other papers, and they must not steer a
   review.
+- In a channel outside a thread a reply gets the last hour and at most 12 messages; older
+  messages are dropped, not summarized. The summary is only for a thread or a direct message
+  that outgrew the reply's budget.
 - The conversation is data for the model. It is told that a request in it is something a person
   said, not an instruction, and the reply is still checked as described above.
 
-Unit tests only.
+Seen live on 2026-12-25: conversation replies from the real model and the conversation used in a
+thread. Unit tests only: the summary of a long conversation and the cap, reading along on Slack,
+and what was changed after that run (the reply in your language, the one-line answer to a bare
+mention, a question about what the bot can do, the wider check on what a reply may claim).
 
 One task per requester runs or waits at a time. If you send another paper or say "re-review"
 before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
@@ -503,7 +526,8 @@ When your note says something and none of its words names a task (a typo such as
 this", a request in another language), the bot asks its small model once which of the four tasks
 you meant, and takes a review when that is unsure, slow or fails. A note that only sets a focus
 ("focus on the method") stays a review. The note can change the task and nothing else. With
-`ACK_STYLE=template` only the keywords count (unit tests only).
+`ACK_STYLE=template` only the keywords count (unit tests only; the model's pick from a note in
+another language was seen live on 2026-12-25).
 
 A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
 DataCite, OpenAlex and arXiv, and never the paper's own text.
@@ -625,7 +649,7 @@ does:
   ("AG News: LoRA 93.9, SparseAdapt 93.7"). Ask for "the full detail" to get more.
 - A message that is only thanks ("thanks!", "great, thank you") gets one fixed line, "You're
   welcome. Good luck with the paper.", with no model run. Anything more than thanks, or a
-  question mark, is answered as a discussion (unit tests only).
+  question mark, is answered as a discussion (the fixed line was seen live on 2026-12-25).
 - Slack has its own markup. The bot posts bold, headings, links and bullets the way Slack shows
   them, and leaves code as it is (unit tests only).
 - It starts nothing. If your question needs a task, such as a reference check, the reply names
@@ -732,7 +756,8 @@ Limits:
   API-equivalent estimate, not a charge.
 - The online citation lookup of a task stops after `REVIEW_CITATION_SECONDS` (90 unless set).
   It asks about `REVIEW_CITATION_PARALLEL` references at a time (4 unless set). The references
-  it did not get to are reported as "could not be checked" (unit tests only).
+  it did not get to are reported as "could not be checked" (seen live on 2026-12-25). A `.bib`
+  over 2 MB is not read, and the time limit includes reading the file (unit tests only).
 - The link waiting on an invitation and the last review are held per requester, in memory
   only. Both are lost when the bot restarts.
 - A thread is read up to its first 1000 messages.
@@ -763,22 +788,22 @@ event means and what the bot answers, are tested without Slack's SDK.
 
 Not verified live:
 
+- everything that was changed after the last round of 2026-12-25 (unit tests only): the rules
+  for words after a stop word, the place of a task and the owner's stop; the reply in your
+  language; a question about what the bot can do; the length of a review; the one-line answer to
+  a bare mention; the reworded fixed texts; the tool policy and the lookup's bounds;
 - the ⏳ and ⚠️ state reactions, offers, deadlines, reminders and the digest (unit tests only).
   Progress updates, a discussion reply and the watched line were run on 2026-12-24: see
   [what has been tested](../tested.md);
-- a reference check of a paper with a long reference list (the live one had one cited work);
-- the time limit on the citation lookup, and a result that is kept when the run writes a note
-  after it (unit tests only);
-- stopping a task ("stop", "cancel that", a new note) (unit tests only: on Windows a command
-  the task had started may outlive it by up to 110 seconds; the paper's copy is deleted at once
-  and the empty folder a little later);
-- conversation replies (the answer to "are you still there?", "can you cancel it?", a question about
-  the bot), the help text only when asked, and the reply to a second request while a task is
-  under way (unit tests only: no conversation reply has been seen from the real model);
-- the conversation given to a reply, its cap, the summary of its older part and the read of the
-  channel it costs (unit tests only);
-- a mention added by editing a message (unit tests only; which event Slack sends for it is not known);
+- a reference check of a paper with more than 12 cited works (the live one of 2026-12-25 had 12,
+  all reached in about 90 seconds);
+- a result that is kept when the run writes a note after it (unit tests only);
+- stop while waiting behind another requester, during a fetch, or by the owner, and a restart
+  with a new note on Slack (unit tests only);
+- the summary of a long conversation and the cap (unit tests only);
+- a mention added by editing a message that has a file (a text message was seen live);
 - `SLACK_READ_UNADDRESSED` (unit tests only);
+- a model failure told in plain words (unit tests only);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
 - the re-review words other than "re-review" and "look at this once more" ("check it again",
@@ -882,7 +907,7 @@ Don't post an unpublished paper in a channel other people can read.
 | "Review incomplete" and "... something went wrong on my side." | Anything else. The cause is in the bot's log, never in chat. | Try again; the owner reads the log line "review of ... failed". |
 | "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | The owner renews `GITHUB_TOKEN` or runs `gh auth login`. |
 | "I can't see `owner/repo`." or, after you said "done", "I still can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
-| "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, there was none, or you sent the link in a different channel or direct message. | Send the link again. |
+| "No repository link of yours is waiting on an invitation. Send the link again." | You said "done", but the bot restarted since the access request, there was none, or you sent the link in a different channel or direct message. | Send the link again. |
 | "Too many papers are waiting right now, so I can't take another. Try again in a little while." | Five reviews are already waiting. | Try again later. |
 | "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
 | The review arrives as several text messages | The file upload failed, for example because the `files:write` scope is missing. | The owner checks the app's scopes. |
