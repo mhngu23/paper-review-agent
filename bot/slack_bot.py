@@ -13,6 +13,10 @@ other tasks). The requester's message carries one reaction that shows where its 
 (conversations.replies) for the latest paper an allowlisted member sent and its own latest review.
 Any other message that says something in a thread with an earlier result gets a discussion reply
 there (bot/slack_logic.py, bot/discussion.py), read from the same thread.
+In the channels named in SLACK_WATCH_CHANNEL_IDS a reviewed paper becomes a watched paper
+(bot/watching.py): a timer started here calls `Front.tick` at start and every 6 hours, which
+posts offers and reminders in the paper's thread and the digest and the introduction in the
+channel. The link to a review comes from chat.getPermalink.
 
 This file is only the adapter: it connects, downloads a shared file with the bot token,
 posts a message, uploads a file, reads a thread and adds or removes a reaction. Which events count, what a message means, the first
@@ -38,6 +42,7 @@ from dotenv import load_dotenv
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
 import slack_logic  # noqa: E402
+import watching  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 THREAD_PAGE = 200          # messages per conversations.replies call
@@ -82,8 +87,8 @@ async def run(bot_token: str, app_token: str) -> None:
         return await download(url, bot_token)
 
     async def post(channel: str, thread_ts: str, text: str) -> None:
-        await client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=text, unfurl_links=False,
-                                      unfurl_media=False)
+        await client.chat_postMessage(channel=channel, thread_ts=thread_ts or None, text=text,
+                                      unfurl_links=False, unfurl_media=False)
 
     async def upload(channel: str, thread_ts: str, filename: str, content: str, comment: str) -> None:
         await client.files_upload_v2(channel=channel, thread_ts=thread_ts, filename=filename, title=filename,
@@ -120,8 +125,12 @@ async def run(bot_token: str, app_token: str) -> None:
     async def unreact(channel: str, ts: str, name: str) -> None:
         await reaction(client.reactions_remove, channel, ts, name)
 
+    async def permalink(channel: str, ts: str) -> str:
+        return (await client.chat_getPermalink(channel=channel, message_ts=ts))["permalink"]
+
     front = slack_logic.Front(handler, download=fetch, post=post, upload=upload, thread=thread,
-                              react=react, unreact=unreact)
+                              react=react, unreact=unreact, permalink=permalink,
+                              watching=watching.Watching(watching.state_path(slack_logic.WATCH_PLATFORM)))
 
     @app.event("message")
     async def on_message(event, context) -> None:
@@ -136,12 +145,15 @@ async def run(bot_token: str, app_token: str) -> None:
         print(f"deleted {swept} paper copies left by an earlier run")
     if not handler.allowed_users:
         print("WARNING: SLACK_ALLOWED_USER_IDS is empty, so nobody can request reviews.")
+    print(watching.opt_in_line(slack_logic.WATCH_SETTING, front.watch_channels))
     worker = asyncio.create_task(handler.queue.worker())
+    timer = asyncio.create_task(watching.run_timer(front.tick))
     socket = AsyncSocketModeHandler(app, app_token)
     try:
         await socket.start_async()
     finally:
         worker.cancel()
+        timer.cancel()
         await socket.close_async()
 
 

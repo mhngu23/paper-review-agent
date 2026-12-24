@@ -786,3 +786,119 @@ def test_a_count_github_does_not_give_is_an_error_not_a_guess(monkeypatch, answe
     FakeApi(monkeypatch, {"/repos/alice/paper/compare/aaa...bbb": answer})
     with pytest.raises(Exception):
         watching.github_commits_since("alice/paper", "aaa", "bbb")
+
+
+# ---------- what the front ends need: control words, announcements, the timer ----------
+
+@pytest.mark.parametrize("note, found", [
+    ("deadline 15 Jan", ("deadline", "15 Jan")),
+    ("Deadline: 2027-01-15", ("deadline", "2027-01-15")),
+    ("deadline is January 15, 2027.", ("deadline", "January 15, 2027.")),
+    ("deadline", ("deadline", "")),
+    ("stop watching", ("stop", "")),
+    ("Please stop watching this paper.", ("stop", "")),
+    ("what does the deadline mean for issue 2?", None),
+    ("I can't stop watching this ablation fail", None),
+    ("deadlines are hard", None),
+    ("re-review", None),
+    (None, None),
+])
+def test_deadline_and_stop_watching_are_recognised_only_at_the_start_of_a_note(note, found):
+    assert watching.control_word(note) == found
+
+
+def test_a_control_word_acts_on_the_watched_paper_of_its_thread(state, logged):
+    w = start(state, Commits(alice__paper="aaa"), logged)
+    record(w)
+    said = w.control("slack", "C1", "T1", ("deadline", "15 Jan"), DAY1, on=True)
+    assert said.startswith("Deadline for `alice/paper`: Friday 15 January 2027")
+    assert "stopped watching" in w.control("slack", "C1", "T1", ("stop", ""), DAY1, on=True)
+    assert not w.is_watched("slack", "C1", "T1")
+
+
+def test_a_control_word_still_acts_on_a_watched_paper_after_the_channel_was_turned_off(state, logged):
+    w = start(state, Commits(alice__paper="aaa"), logged)
+    record(w)
+    assert w.control("slack", "C1", "T1", ("deadline", "15 Jan"), DAY1, on=False).startswith("Deadline for")
+    assert "stopped watching" in w.control("slack", "C1", "T1", ("stop", ""), DAY1, on=False)
+
+
+def test_deadline_where_watching_is_off_says_the_owner_has_to_turn_it_on(state, logged):
+    w = start(state, Commits(), logged)
+    said = w.control("slack", "C9", "T1", ("deadline", "15 Jan"), DAY1, on=False)
+    assert said == watching.WATCHING_OFF and "owner" in said and "not" in said
+
+
+def test_a_control_word_in_a_thread_without_a_watched_paper_says_so(state, logged):
+    w = start(state, Commits(), logged)
+    assert w.control("slack", "C1", "T2", ("deadline", "15 Jan"), DAY1, on=True).startswith("No paper is watched")
+    assert w.control("slack", "C1", "T2", ("stop", ""), DAY1, on=True) == watching.NOT_WATCHED
+    assert w.control("slack", "C9", "T2", ("stop", ""), DAY1, on=False) == watching.NOT_WATCHED
+
+
+def test_each_opted_in_channel_gets_one_introduction_also_across_a_restart(state, logged):
+    w = start(state, Commits(), logged)
+    assert w.introductions("slack", ["C1", "C2"]) == [
+        Due("slack", "C1", "", watching.INTRODUCTION, watching.INTRODUCTION_TEXT),
+        Due("slack", "C2", "", watching.INTRODUCTION, watching.INTRODUCTION_TEXT)]
+    assert w.introductions("slack", ["C1", "C2"]) == []
+    again = start(state, Commits(), logged)
+    assert [d.channel for d in again.introductions("slack", ["C2", "C3"])] == ["C3"]
+    assert [d.channel for d in again.introductions("discord", ["C1"])] == ["C1"], "another platform's channel"
+    for words in ('"stop watching"', '"deadline', "Monday", '"re-review"'):
+        assert words in watching.INTRODUCTION_TEXT
+
+
+def test_the_line_that_watching_exists_is_due_once_per_channel_also_across_a_restart(state, logged):
+    w = start(state, Commits(), logged)
+    assert w.once("slack", "C5", watching.TOLD) is True
+    assert w.once("slack", "C5", watching.TOLD) is False
+    assert start(state, Commits(), logged).once("slack", "C5", watching.TOLD) is False
+    assert w.once("slack", "C6", watching.TOLD) is True
+
+
+def test_the_channel_flags_survive_a_digest_and_hold_no_text(state, logged):
+    w = start(state, Commits(alice__paper="aaa"), logged)
+    w.introductions("slack", ["C1"])
+    record(w, datetime(2026, 12, 24, 10, 0, tzinfo=TZ))
+    assert [d.kind for d in w.tick(datetime(2026, 12, 28, 9, 0, tzinfo=TZ))] == [watching.DIGEST]
+    assert w.introductions("slack", ["C1"]) == []
+    assert json.loads(state.read_text(encoding="utf-8"))["channels"]["slack/C1"] == {
+        "digest_done": "2026-12-28", "introduced": True}
+
+
+def test_each_front_end_keeps_its_own_state_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("WATCH_STATE_FILE", str(tmp_path / "papers.json"))
+    assert watching.state_path() == tmp_path / "papers.json"
+    assert watching.state_path("slack") == tmp_path / "papers-slack.json"
+    monkeypatch.delenv("WATCH_STATE_FILE")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert watching.state_path("discord") == tmp_path / "paper-review-agent" / "watched-papers-discord.json"
+
+
+def test_the_start_line_names_the_channels_with_watching_on():
+    assert watching.opt_in_line("SLACK_WATCH_CHANNEL_IDS", {"C2", "C1"}) == (
+        "watching is on in 2 channels (SLACK_WATCH_CHANNEL_IDS): C1, C2")
+    assert watching.opt_in_line("SLACK_WATCH_CHANNEL_IDS", set()) == (
+        "watching is off: SLACK_WATCH_CHANNEL_IDS names no channel")
+
+
+def test_the_timer_ticks_at_start_and_then_every_six_hours_and_survives_a_failed_tick():
+    import asyncio
+    ticks, slept, logged = [], [], []
+
+    async def tick_once():
+        ticks.append(len(slept))
+        if len(ticks) == 2:
+            raise RuntimeError("Slack is down")
+
+    async def sleep(seconds):
+        slept.append(seconds)
+        if len(slept) == 3:
+            raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(watching.run_timer(tick_once, sleep=sleep, log=logged.append))
+    assert ticks == [0, 1, 2] and slept == [6 * 3600] * 3 == [watching.TICK_SECONDS] * 3
+    assert len(logged) == 1 and "Slack is down" in logged[0]

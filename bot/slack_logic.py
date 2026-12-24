@@ -25,9 +25,19 @@ thread, split when it is long. The paper is deleted after the reply. When it can
 the reply comes from the thread alone, never an access request. A discussion reply gets no
 reaction, no first reply and no progress updates, does not wait behind a review, and never
 raises: a failed one is one fixed apology.
+
+Watched papers (bot/watching.py), for a `Front` that was given a `Watching`: in a channel named
+in SLACK_WATCH_CHANNEL_IDS a complete review or re-review makes its paper a watched paper of the
+thread it was posted in, and the message with the result ends with the line that says so. In
+any other channel the first review result ends, once, with the line that watching exists. A
+direct message is never watched. "deadline <date>" and "stop watching" in a thread are answered
+with fixed text, before discussion, with no model call and no reaction. `Front.tick`, which the
+adapter's timer calls at start and every 6 hours, posts what is due: an offer or a reminder in
+the paper's thread, the digest and the one introduction in the channel. A post that fails is
+logged and the others still go out. All of these are the bot's own messages: they start nothing.
 bot/slack_bot.py is the thin adapter that connects to Slack and gives `Front` its
 callables: download a file, post a message, upload a file, read a thread, add a reaction,
-remove a reaction.
+remove a reaction, get the link to a message.
 """
 
 from __future__ import annotations
@@ -38,6 +48,7 @@ import re
 import urllib.parse
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable, Mapping, Sequence
 
@@ -46,6 +57,7 @@ import core
 import discussion
 import reactions
 import replies
+import watching as watched
 from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 
 # The shared wording is re-exported so the adapter and the tests only import this module.
@@ -58,20 +70,25 @@ HELP = ("Send me a paper in a direct message, or @mention me with it in a channe
         "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
         "Anything else you write goes to the reviewer as a note. To have a new version compared with my last "
         "review, send it with the word \"re-review\"; to have the paper of a thread reviewed again, say "
-        f"\"re-review\" in that thread. {CONSENT_NOTE}")
+        f"\"re-review\" in that thread. {watched.HELP_LINES} {CONSENT_NOTE}")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID: `{id}`"
 REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper in this thread to review again. Send the new version (the "
                         "file or the repository link) in the same message as the word \"re-review\", and I'll "
                         "compare it with my last review.")
 CANT_DOWNLOAD = "I couldn't download `{name}` from Slack. Please send it again, or send it to me in a direct message."
 SETTINGS = ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
+WATCH_SETTING = "SLACK_WATCH_CHANNEL_IDS"   # the channel IDs (C...) where watching is on; empty = nowhere
+WATCH_PLATFORM = "slack"                    # how this front end's watched papers are marked
 TEXT_LIMIT = 3500          # characters per message when a review or a discussion reply is posted as text
 RESULTS_READ = 3           # the latest results of a thread whose files are read for a discussion
 _SLACK_HOSTS = ("slack.com", "slack-files.com", "slack-gov.com")   # where Slack serves url_private
 _LINK = re.compile(r"<((?:https?://|mailto:)[^|>\s]+)(?:\|[^>]*)?>")
 
 DownloadFn = Callable[[str], Awaitable[bytes | None]]            # (url) -> the bytes, None if it failed
-PostFn = Callable[[str, str, str], Awaitable[object]]            # (channel, thread_ts, text)
+# (channel, thread_ts, text); thread_ts "" posts in the channel itself
+PostFn = Callable[[str, str, str], Awaitable[object]]
+# (channel, ts) -> the link to that message; raises if Slack refuses
+PermalinkFn = Callable[[str, str], Awaitable[str]]
 UploadFn = Callable[[str, str, str, str, str], Awaitable[object]]   # (channel, thread_ts, filename, content, comment)
 # (channel, the thread's root ts) -> the thread's messages as Slack's dicts; raises if Slack refuses.
 ThreadFn = Callable[[str, str], Awaitable[Sequence[Mapping]]]
@@ -193,10 +210,16 @@ class Front:
 
     def __init__(self, handler: chat_logic.Handler, *, download: DownloadFn, post: PostFn,
                  upload: UploadFn, thread: ThreadFn | None = None, react: ReactFn | None = None,
-                 unreact: ReactFn | None = None, discussions: discussion.Discussions | None = None) -> None:
+                 unreact: ReactFn | None = None, discussions: discussion.Discussions | None = None,
+                 watching: watched.Watching | None = None, clock: Callable[[], datetime] | None = None,
+                 permalink: PermalinkFn | None = None) -> None:
         self.handler, self.download, self.post, self.upload = handler, download, post, upload
         self.thread, self.react, self.unreact = thread, react, unreact
         self.discussions = discussions or discussion.Discussions()   # a fake discussion function in tests
+        # Watched papers: none unless the adapter gives a Watching. The time is the owner's local time.
+        self.watching, self.permalink = watching, permalink
+        self.clock = clock or (lambda: datetime.now().astimezone())
+        self.watch_channels = core.id_set(WATCH_SETTING)
         self._react_refused: set[str] = set()        # channels where a refused reaction was already logged
         self._progress_refused: set[str] = set()     # the same for a refused progress update
         self._seen: deque[tuple[str, str]] = deque(maxlen=500)   # (channel, ts) of the messages handled
@@ -452,10 +475,17 @@ class Front:
             timing.sent()
 
         on_progress, progress_posted = self._progress(channel, thread)
+        private = event.get("channel_type") in ("im", "mpim")    # never watched
+        paper_link: list = []                        # the GitHub link of the task's paper, None for a file
 
         async def deliver(label: str, result: core.ReviewResult) -> None:
             await progress_posted()                  # the result is the last message of the task
-            await self._send_review(channel, thread, uid, label, result)
+            await self._send_review(channel, thread, uid, label, result, private=private,
+                                    link=paper_link[-1] if paper_link else None)
+
+        async def control(word: tuple[str, str]) -> str:
+            return await asyncio.to_thread(self.watching.control, WATCH_PLATFORM, channel, thread, word,
+                                           self.clock(), on=self._watching_on(channel, private))
 
         if not self.handler.permits(uid):            # before any download
             await send(self.handler.refusal(uid))
@@ -474,23 +504,87 @@ class Front:
             core.report(on_state, core.DROPPED)
             raise
         from_thread = bool(found.files or found.failed or found.link)
-        discuss = None if has_paper or from_thread else await self._discussion(event, bot_id, text)
+        word = watched.control_word(note_of(text, bot_id)) if self.watching is not None else None
+        discuss = None if has_paper or from_thread or word else await self._discussion(event, bot_id, text)
         await self.handler.handle(uid, text, files or found.files, failed or found.failed, send, deliver,
                                   bot_name=bot_id, previous=found.previous, earlier_link=found.link,
                                   earlier=from_thread, place=channel, on_state=on_state,
-                                  on_progress=on_progress, discuss=discuss)
+                                  on_progress=on_progress, discuss=discuss,
+                                  control=control if self.watching is not None else None,
+                                  on_link=paper_link.append)
+
+    def _watching_on(self, channel: str, private: bool = False) -> bool:
+        """True where the owner turned watching on. Never in a direct message, whatever the setting says."""
+        return (self.watching is not None and channel in self.watch_channels and not private
+                and not channel.startswith("D"))
 
     async def _send_review(self, channel: str, thread: str, uid: str, label: str,
-                           result: core.ReviewResult) -> None:
+                           result: core.ReviewResult, *, private: bool = False, link: object = None) -> None:
+        """Post a result in its thread. A complete review where watching is on ends with the
+        line that says the paper is now watched, and is recorded once it is posted; elsewhere
+        the first one of a channel ends with the line that watching exists."""
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]
         head = f"{_head(uid, result.task, not result.is_error)} for `{quiet(label)}`."
         if len(result.text) <= 1800 and result.is_error:
             await self.post(channel, thread, f"{head}\n{result.text}")
             return
+        watch, closing = False, ""
+        if self.watching is not None and not result.is_error and result.task == core.tasks.DEFAULT and not private:
+            watch = self._watching_on(channel)
+            closing = watched.WATCHED_LINE if watch else await self._exists_line(channel)
+        end = f"\n{closing}" if closing else ""
         try:
-            await self.upload(channel, thread, core.tasks.filename(result.task, stem), result.text, head)
+            await self.upload(channel, thread, core.tasks.filename(result.task, stem), result.text, head + end)
         except Exception as e:                       # e.g. no files:write scope: the review is not lost
             print(f"Slack file upload failed ({e!r}); posting the result as text")
-            await self.post(channel, thread, f"{head} I couldn't upload it as a file, so here it is as text.")
+            await self.post(channel, thread, f"{head} I couldn't upload it as a file, so here it is as text.{end}")
             for start in range(0, len(result.text), TEXT_LIMIT):
                 await self.post(channel, thread, result.text[start:start + TEXT_LIMIT])
+        if watch:
+            await self._record(channel, thread, label, result, link)
+
+    async def _exists_line(self, channel: str) -> str:
+        """The line that watching exists, the first time it is asked for a channel; "" after that."""
+        try:
+            first = await asyncio.to_thread(self.watching.once, WATCH_PLATFORM, channel, watched.TOLD)
+        except Exception as e:
+            print(f"could not use the watched papers for Slack channel {channel}: {type(e).__name__}: {e}"[:300])
+            return ""
+        return watched.EXISTS_LINE if first else ""
+
+    async def _record(self, channel: str, thread: str, label: str, result: core.ReviewResult, link: object) -> None:
+        """The review posted in thread makes its paper a watched paper. Never raises: the review
+        is posted already."""
+        try:
+            try:
+                url = await self.permalink(channel, thread) if self.permalink else ""
+            except Exception as e:
+                print(f"could not get the link to a review in Slack channel {channel}: {type(e).__name__}: {e}"[:300])
+                url = ""
+            url = url or f"https://slack.com/archives/{channel}/p{thread.replace('.', '')}"
+            await asyncio.to_thread(
+                self.watching.record_review, platform=WATCH_PLATFORM, channel=channel, thread=thread,
+                name=quiet(label), review=result.text, link=url, now=self.clock(),
+                repository=f"{link.owner}/{link.repo}" if link is not None else None,
+                branch=link.ref if link is not None else None)
+        except Exception as e:
+            print(f"could not record the review in Slack channel {channel} as a watched paper: "
+                  f"{type(e).__name__}: {e}"[:300])
+
+    async def tick(self) -> None:
+        """Post what is due for the watched papers now: the introduction of each channel that
+        has not had it, then what `Watching.tick` returns. Only for Slack channels that have
+        watching on. A post that fails is logged and the others still go out."""
+        if self.watching is None:
+            return
+        channels = {c for c in self.watch_channels if self._watching_on(c)}
+        due = await asyncio.to_thread(self.watching.introductions, WATCH_PLATFORM, channels)
+        due += await asyncio.to_thread(self.watching.tick, self.clock())
+        for message in due:
+            if message.platform != WATCH_PLATFORM or message.channel not in channels:
+                continue
+            try:
+                await self.post(message.channel, message.thread, quiet(message.text))
+            except Exception as e:
+                print(f"could not post the {message.kind} in Slack channel {message.channel}: "
+                      f"{type(e).__name__}: {e}"[:300])

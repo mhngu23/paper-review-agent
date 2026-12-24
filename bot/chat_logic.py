@@ -21,6 +21,11 @@ word, is a discussion (GLOSSARY.md): `decide` says so when the front end reports
 result, which it does by giving `Handler.handle` the callable that writes and posts the
 discussion reply (Slack). Teams never gives one.
 
+"deadline <date>" and "stop watching" (watching.control_word) are fixed rules for a front end
+with watched papers, which says so by giving `Handler.handle` the callable that carries the word
+out and returns the fixed answer (Slack). They are checked after every way a message can start a
+task and before discussion; the answer is posted as it is, with no model call. Teams gives none.
+
 The requester's note also selects the task (core.tasks.choose): a review unless it asks for a
 summary, a writing check or a reference check.
 
@@ -38,6 +43,7 @@ from typing import Awaitable, Callable, Sequence
 
 import core
 import replies
+import watching
 
 CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
                 "I delete my copy when the review is done.")
@@ -51,6 +57,8 @@ DONE_WORDS = core.DONE_WORDS    # shared with Discord
 
 SendFn = Callable[[str], Awaitable[object]]
 DiscussFn = Callable[[], Awaitable[None]]      # writes and posts one discussion reply; never raises
+# (what watching.control_word found) -> the fixed answer, after carrying it out
+ControlFn = Callable[[tuple[str, str]], Awaitable[str]]
 DeliverFn = Callable[[str, core.ReviewResult], Awaitable[None]]
 
 
@@ -69,8 +77,9 @@ class Platform:
 
 @dataclass
 class Action:
-    """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "discuss".
-    "discuss" asks for a discussion reply, which the front end's own callable writes."""
+    """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "discuss" | "control".
+    "discuss" asks for a discussion reply, which the front end's own callable writes; "control"
+    is "deadline <date>" or "stop watching", which the front end's own callable carries out."""
     kind: str
     note: str | None = None
     file: int | None = None      # review: index of the paper in the files given
@@ -79,18 +88,22 @@ class Action:
     rereview: bool = False       # compare against the remembered review
     no_previous: bool = False    # a re-review was asked for, but nothing is remembered
     task: str = core.tasks.DEFAULT   # review, fetch: what to do with the paper
+    word: tuple[str, str] | None = None   # control: ("deadline", the words after it) or ("stop", "")
 
 
 def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]], *,
            attachments: Sequence[str] = (), pending: bool = False, remembered: bool = False,
-           bot_name: str | None = None, earlier_link: object = None, earlier_result: bool = False) -> Action:
+           bot_name: str | None = None, earlier_link: object = None, earlier_result: bool = False,
+           watching: bool = False) -> Action:
     """files: (name, size) of each file. attachments: the names of files the bot could not
     download. pending: a link is waiting on an invitation. remembered: the bot holds an earlier
     review for this requester. earlier_link: the GitHub link of an earlier paper, when the
     front end found one, used for a "re-review" or another task that has no paper of its own.
     earlier_result: the conversation holds an earlier result of the bot. A message there that
     says something and is no task, no "done" for a waiting link and gets no other fixed reply is
-    a discussion. A message with no words (a bare mention) gets the help text."""
+    a discussion. A message with no words (a bare mention) gets the help text.
+    watching: the front end has watched papers. A message there that starts no task and begins
+    with "deadline" or "stop watching" is a control word, whatever else is known."""
     note = platform.note_of(text, bot_name)
     wants_rereview = bool(note and REREVIEW_WORDS.search(note))
     task = core.tasks.choose(core.without_github_link(note))    # a link's own words select nothing
@@ -112,6 +125,9 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         return Action("say", note, text=platform.cant_download.format(name=attachments[0]))
     if (wants_rereview or task != core.tasks.DEFAULT) and earlier_link:
         return Action("fetch", note, link=earlier_link, **compare)
+    word = _control_word(note) if watching and not wants_rereview and task == core.tasks.DEFAULT else None
+    if word:
+        return Action("control", note, word=word)
     # A discussion reply costs a model run, so the requester has to have said something.
     discuss = earlier_result and bool(note) and not wants_rereview and task == core.tasks.DEFAULT
     if note and DONE_WORDS.search(note):      # "done", "invited", ...: the invitation should be done
@@ -124,6 +140,9 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     if discuss:
         return Action("discuss", note)
     return Action("say", note, text=platform.help)
+
+
+_control_word = watching.control_word      # `decide` has a parameter named like the module
 
 
 def safe_name(filename: str) -> str:
@@ -157,7 +176,9 @@ class Handler:
                      send: SendFn, deliver: DeliverFn, *, bot_name: str | None = None,
                      previous: str | None = None, earlier_link: object = None, earlier: bool = False,
                      place: str | None = None, on_state: core.StateFn | None = None,
-                     on_progress: core.ProgressFn | None = None, discuss: DiscussFn | None = None) -> None:
+                     on_progress: core.ProgressFn | None = None, discuss: DiscussFn | None = None,
+                     control: ControlFn | None = None,
+                     on_link: Callable[[object], None] | None = None) -> None:
         """files have .filename and .content (bytes); one that was refused before its download has
         .declared_size instead of its bytes. send posts a first reply now; deliver(label, result)
         posts the review later and must work after this call has returned.
@@ -184,7 +205,13 @@ class Handler:
 
         discuss is given when the conversation holds an earlier result of the bot. A message that
         `decide` then takes for a discussion is answered by awaiting it and by nothing else: no
-        first reply, no state, no job."""
+        first reply, no state, no job.
+
+        control is given by a front end with watched papers. A message that `decide` then takes
+        for "deadline <date>" or "stop watching" is answered with what it returns, as it is.
+
+        on_link, if given, is called once the paper of a task request is known: with its GitHub
+        link, or None for a paper sent as a file."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
@@ -193,8 +220,13 @@ class Handler:
         action = decide(self.platform, text, sizes, attachments=attachments,
                         pending=waiting is not None and waiting[2] == place,
                         remembered=previous is not None or uid in self.last_review, bot_name=bot_name,
-                        earlier_link=earlier_link, earlier_result=discuss is not None)
+                        earlier_link=earlier_link, earlier_result=discuss is not None,
+                        watching=control is not None)
         said = action.note
+        if action.kind == "control":
+            core.report(on_state, core.DROPPED)
+            await send(await control(action.word))    # fixed text: no model call
+            return
         if action.kind == "discuss":
             await discuss()
             return
@@ -209,7 +241,8 @@ class Handler:
         job = None
         try:
             job = await self._job(uid, action, waiting, files, send, deliver, previous=previous,
-                                  earlier=earlier, place=place, on_state=on_state, on_progress=on_progress)
+                                  earlier=earlier, place=place, on_state=on_state, on_progress=on_progress,
+                                  on_link=on_link)
         finally:
             if job is None:
                 core.report(on_state, core.DROPPED)
@@ -226,7 +259,7 @@ class Handler:
 
     async def _job(self, uid: str, action: Action, waiting, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                    previous: str | None, earlier: bool, place: str | None, on_state: core.StateFn | None,
-                   on_progress: core.ProgressFn | None = None):
+                   on_progress: core.ProgressFn | None = None, on_link=None):
         """Get the paper of a task request and give the job to the review queue. Returns
         (label, jobs ahead, the review to compare with, note, task), or None when the requester
         was told why there is no job."""
@@ -262,6 +295,8 @@ class Handler:
                 raise
             label = link.label
         previous = (previous or self.last_review.get(uid)) if action.rereview else None
+        if on_link is not None:
+            on_link(None if action.kind == "review" else link)
 
         async def reply(result: core.ReviewResult) -> None:
             # Only a complete review is remembered: a failed or partial one never replaces a good

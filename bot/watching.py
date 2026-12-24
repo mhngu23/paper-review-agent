@@ -7,6 +7,13 @@ or "stop watching", and runs a timer that calls `tick(now)` and posts the `Due` 
 returns: an offer or a reminder in its thread, a digest in its channel. Nothing here posts, and
 no chat SDK is imported: `tick` returns plain data.
 
+What the front ends share is here too, so both say and do the same: `control_word` finds
+"deadline <date>" and "stop watching" in a note and `Watching.control` answers them; the wording
+of the announcements (`WATCHED_LINE`, `EXISTS_LINE`, `INTRODUCTION_TEXT`, `HELP_LINES`);
+`Watching.introductions` and `Watching.once` remember per channel that the introduction and the
+"it exists" line were sent; `run_timer` is the loop that ticks at start and every TICK_SECONDS.
+Which channels have watching on is the front end's setting, not kept here.
+
 The rules, all checked in `tick`:
 - A watched paper with a repository whose latest commit is not the one reviewed gets one offer
   of a re-review. No second offer is made until a review or re-review has been recorded, however
@@ -45,6 +52,7 @@ its lock is held.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -54,16 +62,19 @@ import urllib.parse
 from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 import sources  # noqa: E402
 
-__all__ = ["DATE_FORMS", "DIGEST", "OFFER", "OFFER_TEXT", "REMINDER", "REMINDER_DAYS", "STATE_FILE_SETTING",
-           "WATCH_DAYS", "CommitsSinceFn", "Due", "LatestCommitFn", "Unreadable", "Watching", "count_major_issues",
-           "day_text", "full_day_text", "github_commits_since", "github_latest_commit", "parse_date", "state_path"]
+__all__ = ["DATE_FORMS", "DIGEST", "EXISTS_LINE", "HELP_LINES", "INTRODUCTION", "INTRODUCTION_TEXT", "NOT_WATCHED",
+           "OFFER", "OFFER_TEXT", "REMINDER", "REMINDER_DAYS", "STATE_FILE_SETTING", "STOPPED", "TICK_SECONDS", "TOLD",
+           "WATCHED_LINE", "WATCHING_OFF", "WATCH_DAYS", "CommitsSinceFn", "Due", "LatestCommitFn", "Unreadable",
+           "Watching", "control_word", "count_major_issues", "day_text", "full_day_text", "github_commits_since",
+           "github_latest_commit", "opt_in_line", "parse_date", "run_timer", "state_path"]
 
 WATCH_DAYS = 30                          # after the latest review or re-review
+TICK_SECONDS = 6 * 60 * 60               # a front end's timer calls `tick` at start and then this often
 STATE_FILE_SETTING = "WATCH_STATE_FILE"
 REMINDER_DAYS = (7, 2)                   # before the deadline
 DUE_HOUR = 9                             # reminders and the digest, in the zone of `now`
@@ -72,9 +83,35 @@ LATE = timedelta(days=1)                 # found later than this, a reminder or 
 OFFER = "offer"                          # Due.kind, posted in the paper's thread
 REMINDER = "reminder"                    # Due.kind, posted in the paper's thread
 DIGEST = "digest"                        # Due.kind, posted in the channel: Due.thread is ""
+INTRODUCTION = "introduction"            # Due.kind, posted in the channel: Due.thread is ""
 DATE_FORMS = ("15 Jan", "15 January 2027", "Jan 15", "2027-01-15")
 OFFER_TEXT = ('`{name}` has new commits since my review of {date}. Reply "re-review" to me in this thread '
               "and I'll start one.")
+# The announcements. Fixed text: none of them is reworded by a model.
+WATCHED_LINE = 'This paper is now watched; say "stop watching" to me in this thread to end it.'
+EXISTS_LINE = ("I can also watch a reviewed paper (an offer of a re-review when its repository changes, reminders "
+               "before a deadline, a digest on Monday); the owner of this bot can turn that on for this channel.")
+INTRODUCTION_TEXT = (
+    "Watching is now on in this channel. A paper I review here becomes a watched paper: when its repository gets "
+    'new commits I post an offer of a re-review in its thread, and nothing runs until someone replies "re-review" '
+    'to me there. Reply "deadline 15 Jan" to me in a paper\'s thread to give it a deadline; I post a reminder 7 '
+    "and 2 days before. On Monday morning I post one digest of the watched papers here that changed. That is at "
+    f"most one message per paper per day, and I stop watching a paper {WATCH_DAYS} days after its last review, or "
+    'when someone says "stop watching" to me in its thread.')
+HELP_LINES = ("In a channel where this bot's owner turned it on, a paper I review becomes a watched paper: I offer a "
+              're-review in its thread when its repository changes, "deadline <date>" there sets a deadline I remind '
+              'you of, and on Monday I post a digest of the watched papers that changed. "stop watching" ends it.')
+# The answers to "deadline <date>" and "stop watching" that `set_deadline` does not give.
+WATCHING_OFF = ("Watching is off in this channel, so I did not save a deadline. The owner of this bot has to turn "
+                "it on here first.")
+NOT_WATCHED = "No paper is watched in this thread, so there is nothing to stop."
+STOPPED = ("I've stopped watching the paper of this thread: no more offers, reminders or digest entries for it. "
+           "A new review of it here starts it again.")
+TOLD = "told"                            # `once`: the "it exists" line was put on a review result of the channel
+_INTRODUCED = "introduced"               # the same mark for the introduction
+
+_DEADLINE_WORD = re.compile(r"\W*deadline\b(?:[\s:=]+(?:(?:is|on|by)\s+)?(.*))?", re.IGNORECASE | re.DOTALL)
+_STOP_WORDS = re.compile(r"\W*(?:please\s+)?stop\s+watching\b", re.IGNORECASE)
 
 _VERSION = 1
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -139,17 +176,53 @@ class _Paper:
         return self.platform, self.channel, self.thread
 
 
-def state_path() -> Path:
+def state_path(platform: str | None = None) -> Path:
     """Where the state file is: the WATCH_STATE_FILE setting, else the owner's local
-    application-data folder, which is outside the repository."""
+    application-data folder, which is outside the repository. Each front end is its own process
+    with its own `Watching`, and a file is written whole, so each names its platform and gets its
+    own file beside the others: `watched-papers-slack.json`."""
     setting = (os.environ.get(STATE_FILE_SETTING) or "").strip()
     if setting:
-        return Path(setting).expanduser()
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        path = Path(setting).expanduser()
     else:
-        base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(base) / "paper-review-agent" / "watched-papers.json"
+        if os.name == "nt":
+            base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        else:
+            base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+        path = Path(base) / "paper-review-agent" / "watched-papers.json"
+    return path.with_name(f"{path.stem}-{platform}{path.suffix}") if platform else path
+
+
+def control_word(note: str | None) -> tuple[str, str] | None:
+    """("deadline", the words after it) or ("stop", "") when a requester's note starts with
+    "deadline" or "stop watching"; None for anything else. A fixed rule, no model: a note that
+    only mentions a deadline further on is not one."""
+    note = (note or "").strip()
+    if _STOP_WORDS.match(note):
+        return "stop", ""
+    found = _DEADLINE_WORD.fullmatch(note)
+    return ("deadline", (found[1] or "").strip()) if found else None
+
+
+def opt_in_line(setting: str, channels: Iterable[str]) -> str:
+    """What a front end logs at start about its opt-in setting."""
+    channels = sorted(channels)
+    if not channels:
+        return f"watching is off: {setting} names no channel"
+    return f"watching is on in {_plural(len(channels), 'channel')} ({setting}): {', '.join(channels)}"
+
+
+async def run_timer(tick_once: Callable[[], Awaitable[object]], *, sleep=asyncio.sleep,
+                    log: Callable[[str], None] = print) -> None:
+    """A front end's timer: await tick_once now and then every TICK_SECONDS, until cancelled.
+    Whatever one round raises is logged and the next round still comes."""
+    while True:
+        try:
+            await tick_once()
+        except Exception as e:
+            log(f"a round of the watched papers failed (the next one is in {TICK_SECONDS // 3600} hours): "
+                f"{type(e).__name__}: {e}"[:300])
+        await sleep(TICK_SECONDS)
 
 
 def count_major_issues(review: str) -> int | None:
@@ -332,6 +405,38 @@ class Watching:
     def is_watched(self, platform: str, channel: str, thread: str) -> bool:
         with self._lock:
             return (platform, channel, thread) in self._papers
+
+    def control(self, platform: str, channel: str, thread: str, word: tuple[str, str], now: datetime, *,
+                on: bool) -> str:
+        """Carry out what `control_word` found in a message of this thread and return the fixed
+        answer to post. `on`: the owner turned watching on for the channel. A watched paper is
+        acted on either way; without one, "deadline" where watching is off is answered with
+        WATCHING_OFF. Writes the state file, so call it from a worker thread."""
+        kind, words = word
+        if kind == "stop":
+            return STOPPED if self.stop(platform, channel, thread) else NOT_WATCHED
+        if not on and not self.is_watched(platform, channel, thread):
+            return WATCHING_OFF
+        return self.set_deadline(platform, channel, thread, words, now)
+
+    def once(self, platform: str, channel: str, what: str) -> bool:
+        """True the first time it is asked about `what` for this channel, and never again, also
+        after a restart. `what` is a mark such as TOLD; nothing else is kept."""
+        with self._lock:
+            seen = self._channels.get(f"{platform}/{channel}")
+            if not isinstance(seen, dict):
+                seen = self._channels[f"{platform}/{channel}"] = {}
+            if seen.get(what):
+                return False
+            seen[what] = True
+            self._save()
+            return True
+
+    def introductions(self, platform: str, channels: Iterable[str]) -> list[Due]:
+        """The introduction for each of these channels (those the owner turned watching on for)
+        that has not had it. Counted as sent once returned, like the messages of `tick`."""
+        return [Due(platform, channel, "", INTRODUCTION, INTRODUCTION_TEXT)
+                for channel in sorted(channels) if self.once(platform, channel, _INTRODUCED)]
 
     def tick(self, now: datetime) -> list[Due]:
         """The messages that are due at `now`. Call it at start and every few hours, and post

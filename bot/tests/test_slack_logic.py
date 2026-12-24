@@ -7,6 +7,7 @@ asked to do.
 
 import asyncio
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ import core  # noqa: E402
 import discussion  # noqa: E402
 import replies  # noqa: E402
 import slack_logic  # noqa: E402
+import watching  # noqa: E402
 
 BOT = "UBOT"
 LINK = "https://github.com/alice/paper"
@@ -80,9 +82,11 @@ class World:
     `discussed` lists what each discussion reply was written from: the conversation and the paper
     (its name and bytes, None without one); `answer` is the reply, `discuss_error` what the
     discussion raises instead. `held`, when set to an asyncio.Event, keeps each review running
-    until the event is set."""
+    until the event is set. `watching`, when given, is the front's watched papers and `clock`
+    the time it goes by (`at`); `post_error`, when set, is called with each post and may raise."""
 
-    def __init__(self):
+    def __init__(self, watching=None):
+        self.at, self.post_error = None, None
         self.github, self.reviews, self.posts, self.uploads, self.downloads = GitHub(), [], [], [], []
         self.tasks = []
         self.content = b"%PDF-1.4 test"     # what a download returns; None = it fails
@@ -97,7 +101,11 @@ class World:
         self.handler = slack_logic.Handler(queue, fetch=self.github)
         self.front = slack_logic.Front(self.handler, download=self._download, post=self._post, upload=self._upload,
                                        thread=self._thread, react=self._react, unreact=self._unreact,
-                                       discussions=discussion.Discussions(self._discuss))
+                                       discussions=discussion.Discussions(self._discuss), watching=watching,
+                                       clock=lambda: self.at, permalink=self._permalink)
+
+    async def _permalink(self, channel, ts):
+        return f"https://slack.test/{channel}/{ts}"
 
     async def _discuss(self, conversation, paper=None):
         await settle()
@@ -155,6 +163,8 @@ class World:
     async def _post(self, channel, thread, text):
         if self.progress_error and text.startswith("Now "):
             raise self.progress_error
+        if self.post_error:
+            self.post_error(channel, thread, text)
         await asyncio.sleep(0)              # Slack takes a moment
         self.posts.append((channel, thread, text))
         self.order.append(text)
@@ -1467,3 +1477,356 @@ def test_only_the_latest_results_of_a_long_thread_are_read(env):
         assert [f"# Review {n}" in talk for n in (4, 5, 6, 7)] == [False, True, True, True]
         assert "[result file review-v4.md]" in talk
     play(scene)
+
+
+# ---------- watched papers: control words in `decide` ----------
+
+def test_deadline_and_stop_watching_are_fixed_rules_where_the_front_end_has_watched_papers():
+    assert slack_logic.decide("deadline 15 Jan", [], watching=True).word == ("deadline", "15 Jan")
+    assert slack_logic.decide(f"<@{BOT}> stop watching", [], watching=True, bot_name=BOT).word == ("stop", "")
+    for known in ({}, {"earlier_result": True}, {"pending": True}, {"remembered": True}):
+        assert slack_logic.decide("deadline 15 Jan", [], watching=True, **known).kind == "control"
+        assert slack_logic.decide("stop watching", [], watching=True, **known).kind == "control"
+
+
+def test_a_paper_a_link_a_task_word_or_re_review_still_starts_a_task_and_done_is_still_the_retry():
+    link = core.find_github_link(LINK)
+    assert slack_logic.decide("deadline 15 Jan", [("p.pdf", 10)], watching=True).kind == "review"
+    assert slack_logic.decide(f"deadline 15 Jan {LINK}", [], watching=True).kind == "fetch"
+    assert slack_logic.decide("stop watching and re-review", [], watching=True, earlier_link=link).kind == "fetch"
+    assert slack_logic.decide("deadline 15 Jan, summarize it first", [], watching=True, earlier_link=link).kind == "fetch"
+    assert slack_logic.decide("done", [], watching=True, pending=True).kind == "retry"
+    assert slack_logic.decide("what does the deadline mean for issue 2?", [], watching=True,
+                              earlier_result=True).kind == "discuss"
+    assert slack_logic.decide("hello", [], watching=True).text == slack_logic.HELP
+
+
+def test_without_watched_papers_the_control_words_are_what_they_were():
+    import teams_logic
+    assert slack_logic.decide("deadline 15 Jan", []).text == slack_logic.HELP
+    assert slack_logic.decide("stop watching", [], earlier_result=True).kind == "discuss"
+    assert teams_logic.decide("deadline 15 Jan", []).text == teams_logic.HELP
+    assert "watch" not in teams_logic.HELP.lower() and "deadline" not in teams_logic.HELP
+
+
+# ---------- watched papers on Slack ----------
+
+TZ = timezone(timedelta(hours=7))
+THU = datetime(2026, 12, 24, 10, 0, tzinfo=TZ)      # a Thursday
+
+
+class Commits:
+    """Stands in for both GitHub lookups of `Watching`: `head` maps a repository to its latest commit."""
+
+    def __init__(self):
+        self.head, self.asked = {"alice/paper": "aaa"}, []
+
+    def latest(self, repository, branch):
+        self.asked.append((repository, branch))
+        return self.head[repository]
+
+    def since(self, repository, base, head):
+        return 2
+
+
+@pytest.fixture
+def watch(env, tmp_path):
+    """Watching is on in C1 (and, wrongly, named for the direct-message channel D1). Calling it
+    gives a World whose front has watched papers in a temporary file; every World it gives reads
+    the same file, as after a restart. `watch.commits` is the fake GitHub."""
+    env.setenv("SLACK_WATCH_CHANNEL_IDS", "C1, D1")
+    commits, logged = Commits(), []
+
+    def world():
+        w = World(watching.Watching(tmp_path / "watched.json", latest_commit=commits.latest,
+                                    commits_since=commits.since, log=logged.append))
+        w.at = THU
+        w.github.visible.add("alice/paper")
+        return w
+
+    world.commits, world.logged, world.path = commits, logged, tmp_path / "watched.json"
+    return world
+
+
+def run(scene):
+    return asyncio.run(scene())
+
+
+def test_a_review_in_a_channel_with_watching_on_ends_with_the_watched_line_and_an_offer_follows_new_commits(watch):
+    async def scene():
+        world = watch()
+        await world.get(mention(text=f"<@{BOT}> {LINK}/tree/main/paper"))
+        comment = world.uploads[0][4]
+        assert comment.startswith("<@U1> Review ready") and comment.endswith(watching.WATCHED_LINE)
+        assert watch.commits.asked == [("alice/paper", "main")]
+        await world.front.tick()
+        assert [p for p in world.posts if "has new commits" in p[2]] == []
+
+        watch.commits.head["alice/paper"] = "bbb"
+        world.at = THU + timedelta(days=1)
+        await world.front.tick()
+        offer = world.posts[-1]
+        assert offer[:2] == ("C1", "200.1") and "`alice/paper@main/paper` has new commits" in offer[2]
+        assert len(world.reviews) == 1, "an offer starts nothing"
+    run(scene)
+
+
+def test_a_paper_sent_as_a_file_is_watched_without_a_repository(watch):
+    async def scene():
+        world = watch()
+        await world.get(mention(files=[pdf("draft.pdf")]))
+        assert world.uploads[0][4].endswith(watching.WATCHED_LINE)
+        world.at = THU + timedelta(days=1)
+        await world.front.tick()
+        assert watch.commits.asked == []
+        said = await world.get(mention(text=f"<@{BOT}> deadline 15 Jan", ts="200.5", thread_ts="200.1"))
+        assert said == ["Deadline for `draft.pdf`: Friday 15 January 2027. I'll post a reminder in this thread "
+                        "7 and 2 days before."]
+    run(scene)
+
+
+def test_a_summary_a_check_or_an_incomplete_review_is_not_watched_and_says_nothing_about_it(watch):
+    async def scene():
+        world = watch()
+        await world.get(mention(text=f"<@{BOT}> summarize", files=[pdf()]))
+        world.fail_next = True
+        await world.get(mention(files=[pdf()], ts="210.1"))
+        assert [u[4] for u in world.uploads] == ["<@U1> Summary ready for `p.pdf`."]
+        assert world.posts[-1][2].startswith("<@U1> Review incomplete") and "watch" not in world.posts[-1][2]
+        assert not world.front.watching.is_watched("slack", "C1", "200.1")
+        assert not world.front.watching.is_watched("slack", "C1", "210.1")
+    run(scene)
+
+
+def test_where_watching_is_off_the_first_review_result_of_a_channel_says_once_that_it_exists(watch):
+    async def scene():
+        world = watch()
+        await world.get(mention(files=[pdf()], channel="C2"))
+        await world.get(mention(files=[pdf()], channel="C2", ts="210.1"))
+        after_restart = watch()
+        await after_restart.get(mention(files=[pdf()], channel="C2", ts="220.1"))
+        comments = [u[4] for u in world.uploads + after_restart.uploads]
+        assert comments[0] == f"<@U1> Review ready for `p.pdf`.\n{watching.EXISTS_LINE}"
+        assert comments[1:] == ["<@U1> Review ready for `p.pdf`."] * 2
+        assert not world.front.watching.is_watched("slack", "C2", "200.1")
+        assert "owner" in watching.EXISTS_LINE
+    run(scene)
+
+
+def test_a_direct_message_is_never_watched_even_when_the_setting_names_it(watch):
+    async def scene():
+        world = watch()
+        await world.get(dm(files=[pdf()]))
+        assert world.uploads[0][4] == "<@U1> Review ready for `p.pdf`."
+        assert not world.front.watching.is_watched("slack", "D1", "100.1")
+        said = await world.get(dm(text="deadline 15 Jan", ts="100.5", thread_ts="100.1"))
+        assert said == [watching.WATCHING_OFF]
+        await world.front.tick()
+        assert [p for p in world.posts if p[0] == "D1" and p[2] == watching.INTRODUCTION_TEXT] == []
+    run(scene)
+
+
+def test_a_review_that_was_posted_as_text_is_watched_too(watch):
+    async def scene():
+        world = watch()
+        world.upload_fails = True
+        said = await world.get(mention(files=[pdf()]))
+        assert said[1].startswith("<@U1> Review ready") and said[1].endswith(watching.WATCHED_LINE)
+        assert world.front.watching.is_watched("slack", "C1", "200.1")
+    run(scene)
+
+
+async def reviewed(world, text=None):
+    """U1's paper reviewed in the thread 200.1 of C1; returns the thread as Slack would give it."""
+    request = mention(text=text or f"<@{BOT}> {LINK}")
+    await world.get(request)
+    world.threads[("C1", "200.1")] = [request, {"user": BOT, "ts": "200.2", "text": "On it."},
+                                      world.review_in_thread("# Review\n## Major issues\n1. No ablation.", ts="200.3")]
+    return world.threads[("C1", "200.1")]
+
+
+def in_thread(text, user="U1", ts="200.9"):
+    return mention(user=user, text=f"<@{BOT}> {text}", ts=ts, thread_ts="200.1")
+
+
+def test_deadline_in_the_thread_of_a_watched_paper_is_read_back_with_no_model_run_and_no_reaction(watch, model):
+    async def scene():
+        world = watch()
+        await reviewed(world)
+        calls, reads, reacted = len(model.calls), len(world.thread_reads), len(world.reacted)
+        said = await world.get(in_thread("deadline 15 Jan"))
+        assert said == ["Deadline for `alice/paper`: Friday 15 January 2027. I'll post a reminder in this thread "
+                        "7 and 2 days before."]
+        assert world.posts[-1][:2] == ("C1", "200.1")
+        again = await world.get(in_thread("Deadline: 2027-01-20", ts="201.0"))
+        assert "Wednesday 20 January 2027 (it was 15 Jan 2027)" in again[0]
+        unread = await world.get(in_thread("deadline soonish", ts="201.1"))
+        assert "`15 Jan`" in unread[0]
+        assert len(model.calls) == calls and len(world.thread_reads) == reads and len(world.reacted) == reacted
+        assert world.discussed == [] and len(world.reviews) == 1
+    run(scene)
+
+
+def test_stop_watching_from_a_co_author_or_the_owner_ends_the_offers(watch):
+    async def scene():
+        for who in ("U2", "UOWN"):
+            world = watch()
+            await reviewed(world)
+            assert await world.get(in_thread("stop watching", user=who)) == [watching.STOPPED]
+            assert world.discussed == [] and world.reacted.count(("C1", "200.9", EYES)) == 0
+            watch.commits.head["alice/paper"] = "bbb" + who
+            world.at = THU + timedelta(days=1)
+            await world.front.tick()
+            assert [p for p in world.posts if "has new commits" in p[2]] == []
+            assert await world.get(in_thread("stop watching", ts="201.0")) == [watching.NOT_WATCHED]
+    run(scene)
+
+
+def test_a_stranger_cannot_use_the_control_words(watch):
+    async def scene():
+        world = watch()
+        await reviewed(world)
+        said = await world.get(in_thread("stop watching", user="U9"))
+        assert "allowlist" in said[0] and world.front.watching.is_watched("slack", "C1", "200.1")
+    run(scene)
+
+
+def test_deadline_where_watching_is_off_says_the_owner_has_to_turn_it_on(watch):
+    async def scene():
+        world = watch()
+        reviewed_thread(world, channel="C2")
+        said = await world.get(ask("deadline 15 Jan", channel="C2"))
+        assert said == [watching.WATCHING_OFF] and world.discussed == []
+    run(scene)
+
+
+def test_deadline_in_a_thread_without_a_watched_paper_says_so(watch):
+    async def scene():
+        world = watch()
+        reviewed_thread(world)                       # reviewed before watching was turned on
+        said = await world.get(ask("deadline 15 Jan"))
+        assert said == ["No paper is watched in this thread, so there is no deadline to set."]
+        assert world.discussed == [] and world.thread_reads == []
+    run(scene)
+
+
+def test_a_front_without_watched_papers_treats_the_control_words_as_before(env):
+    async def scene(world):
+        env.setenv("SLACK_WATCH_CHANNEL_IDS", "C1")
+        assert await world.get(mention(text=f"<@{BOT}> deadline 15 Jan")) == [slack_logic.HELP]
+        await world.get(mention(files=[pdf()], ts="210.1"))
+        assert world.uploads[0][4] == "<@U1> Review ready for `p.pdf`."
+        await world.front.tick()
+        reviewed_thread(world)
+        assert await world.get(ask("stop watching")) == ["Section 4 has it."]
+    play(scene)
+
+
+def test_the_first_tick_introduces_watching_once_in_each_channel_that_has_it_on(watch):
+    async def scene():
+        world = watch()
+        await world.front.tick()
+        assert world.posts == [("C1", "", watching.INTRODUCTION_TEXT)]
+        await world.front.tick()
+        after_restart = watch()
+        await after_restart.front.tick()
+        assert len(world.posts) == 1 and after_restart.posts == []
+    run(scene)
+
+
+def test_a_reminder_goes_in_the_papers_thread_and_the_monday_digest_in_the_channel(watch):
+    async def scene():
+        world = watch()
+        await reviewed(world)
+        await world.front.tick()                                         # the introduction
+        await world.get(in_thread("deadline 4 Jan"))
+        del world.posts[:]
+        world.at = datetime(2026, 12, 28, 9, 0, tzinfo=TZ)               # Monday 09:00, 7 days before
+        await world.front.tick()
+        (c1, t1, reminder), (c2, t2, digest) = world.posts
+        assert (c1, t1) == ("C1", "200.1") and reminder.startswith("`alice/paper` is due in 7 days")
+        assert (c2, t2) == ("C1", "") and digest.startswith("Watched papers this week:")
+        assert "review: https://slack.test/C1/200.1" in digest
+    run(scene)
+
+
+def test_a_post_that_fails_is_logged_and_the_other_messages_still_go_out(watch, capsys):
+    async def scene():
+        world = watch()
+        await reviewed(world)
+        await world.get(in_thread("deadline 4 Jan"))
+        del world.posts[:]
+
+        def refuse(channel, thread, text):
+            if text == watching.INTRODUCTION_TEXT or " is due in " in text:
+                raise RuntimeError("channel_not_found")
+        world.post_error = refuse
+        world.at = datetime(2026, 12, 28, 9, 0, tzinfo=TZ)
+        await world.front.tick()
+        assert [p[2].splitlines()[0] for p in world.posts] == ["Watched papers this week:"]
+        out = capsys.readouterr().out
+        assert out.count("could not post") == 2 and "channel_not_found" in out
+    run(scene)
+
+
+def test_only_messages_for_slack_channels_with_watching_on_are_posted(watch):
+    async def scene():
+        world = watch()
+        for platform, channel in (("discord", "C1"), ("slack", "C7")):
+            world.front.watching.record_review(platform=platform, channel=channel, thread="T", name="alice/paper",
+                                               review="", link="x", now=THU, repository="alice/paper", commit="000")
+        await world.front.tick()
+        assert world.posts == [("C1", "", watching.INTRODUCTION_TEXT)]
+    run(scene)
+
+
+def test_an_offer_is_accepted_by_saying_re_review_in_its_thread(watch):
+    async def scene():
+        world = watch()
+        thread = await reviewed(world)
+        watch.commits.head["alice/paper"] = "bbb"
+        world.at = THU + timedelta(days=1)
+        await world.front.tick()
+        thread.append({"user": BOT, "ts": "200.5", "text": world.posts[-1][2]})      # the offer
+        await world.get(in_thread("re-review"))
+        assert len(world.reviews) == 2 and world.reviews[1]["previous"] == "# Review\n## Major issues\n1. No ablation."
+        assert world.uploads[-1][1] == "200.1" and world.uploads[-1][4].endswith(watching.WATCHED_LINE)
+
+        watch.commits.head["alice/paper"] = "ccc"                         # the re-review cleared the offer
+        world.at = THU + timedelta(days=2)
+        await world.front.tick()
+        assert "has new commits since my review of 25 Dec 2026" in world.posts[-1][2]
+    run(scene)
+
+
+def test_a_reminder_as_the_latest_message_does_not_stand_in_for_the_paper_or_the_review(watch):
+    async def scene():
+        world = watch()
+        thread = await reviewed(world)
+        thread.append({"user": BOT, "ts": "200.5", "text": "`alice/paper` is due in 2 days, on Monday 4 January "
+                       '2027. My latest review (24 Dec 2026) found 1 major issue. Reply "re-review" to me in this '
+                       "thread and I'll start one."})
+        await world.get(in_thread("re-review"))
+        assert world.github.calls[-1] == ("alice/paper", False)
+        assert world.reviews[1]["previous"] == "# Review\n## Major issues\n1. No ablation."
+    run(scene)
+
+
+def test_the_bots_own_unprompted_messages_never_start_anything_and_are_the_bots_in_a_discussion(watch):
+    async def scene():
+        world = watch()
+        thread = await reviewed(world)
+        offer = watching.OFFER_TEXT.format(name="alice/paper", date="24 Dec 2026")
+        for text in (offer, watching.INTRODUCTION_TEXT, f"<@{BOT}> re-review"):
+            event = {"type": "message", "channel": "C1", "user": BOT, "bot_id": "B1", "text": text, "ts": "200.5",
+                     "thread_ts": "200.1"}
+            assert await world.get(event) == [] and len(world.reviews) == 1
+        thread.append({"user": BOT, "ts": "200.5", "text": offer})
+        assert await world.get(in_thread("why do you say there is no ablation?")) == ["Section 4 has it."]
+        assert f"\n\nbot: {offer}\n\nU1: why do you say" in world.discussed[0]["conversation"]
+    run(scene)
+
+
+def test_help_mentions_watched_papers_deadlines_stop_watching_and_the_digest():
+    for words in ("watched paper", '"deadline <date>"', '"stop watching"', "Monday", "digest"):
+        assert words in slack_logic.HELP
