@@ -477,10 +477,11 @@ class Front:
 
         if not self.handler.permits(uid):            # before any download
             # The owner may always say "deadline <date>" and "stop watching", and nothing else.
-            if self.watching is not None and uid in self.handler.owners and not event.get("files"):
-                action = decide(event.get("text"), [], bot_name=bot_id, watching=True)
-                if action.kind == "control":
-                    await send(await control(action.word))    # fixed text: no model call
+            if self.watching is not None and uid in self.handler.owners:
+                word = chat_logic.owner_word(PLATFORM, plain(event.get("text")), attached=bool(event.get("files")),
+                                             bot_name=bot_id)
+                if word:
+                    await send(await control(word))           # fixed text: no model call
                     return
             await send(self.handler.refusal(uid))
             print(f"refused Slack user {uid}: not on the allowlist")

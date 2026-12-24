@@ -31,6 +31,13 @@ summary, a writing check or a reference check.
 
 A front end that is able to read earlier messages (Slack, inside a thread) may hand `Handler`
 what it found there: an earlier paper to work on again and the earlier review to compare with.
+
+`decide` also knows what only Discord can report, each a plain value whose default leaves Teams
+and Slack as they are: what the message replies to (the access request, one of the bot's reviews,
+another message) and that the earlier paper is a file. Discord reads history, which costs calls,
+so its `Platform` says `looks_up` (bot/discord_logic.py): `decide` answers "look up" with what it
+needs, and the front end looks that up and asks again. The Discord adapter does not ask `decide`
+yet. `owner_word` is the one rule for an owner who is not on the allowlist.
 """
 
 from __future__ import annotations
@@ -39,7 +46,7 @@ import asyncio
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Awaitable, Callable, Sequence
+from typing import Awaitable, Callable, Collection, Sequence
 
 import core
 import replies
@@ -54,6 +61,14 @@ NO_EARLIER_REVIEW = ("I don't have an earlier review of yours to compare with (I
 ONE_PAPER = "Please send one paper per message (zip several files together)."
 REREVIEW_WORDS = core.tasks.REREVIEW_WORDS      # one rule for every front end
 DONE_WORDS = core.DONE_WORDS    # shared with Discord
+# What a message can point at (a reply), as a front end that knows reports it to `decide`.
+ACCESS_REQUEST = "access request"     # the access request for the link that is waiting
+REVIEW = "review"                     # one of the bot's reviews
+MESSAGE = "message"                   # any other earlier message; its paper has to be looked up
+# What `decide` can ask a front end that reads history to look up before it is asked again.
+WAITING_LINK = "waiting link"         # a link from before a restart that still waits on an invitation
+EARLIER_RESULT = "earlier result"     # whether the conversation holds an earlier result of the bot
+EARLIER_PAPER = "earlier paper"       # the earlier paper the message is about, and the earlier review of it
 
 SendFn = Callable[[str], Awaitable[object]]
 DiscussFn = Callable[[], Awaitable[None]]      # writes and posts one discussion reply; never raises
@@ -75,13 +90,22 @@ class Platform:
     note_of: Callable[[str | None, str | None], str | None]   # (text, bot name or ID) -> the note
     # The longest a first-reply model call may take when ACK_TIMEOUT_SECONDS is not given.
     first_reply_seconds: float = replies.DEFAULT_ACK_TIMEOUT_SECONDS
+    nothing_waiting: str = NOTHING_WAITING    # "done" was said and no link is waiting on an invitation
+    # A front end that reads history on request (Discord). `decide` then answers "look up" where
+    # the answer depends on history, and a waiting link comes before every other message without a paper.
+    looks_up: bool = False
+    reply_needs_paper: str | None = None      # looks_up: no paper was found from the message replied to
+    task_needs_paper: str | None = None       # looks_up: a task other than a review was named, no paper found
+    # False where the earlier review comes from history: a re-review without one is a plain review.
+    says_no_earlier_review: bool = True
 
 
 @dataclass
 class Action:
-    """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "discuss" | "control".
-    "discuss" asks for a discussion reply, which the front end's own callable writes; "control"
-    is "deadline <date>" or "stop watching", which the front end's own callable carries out."""
+    """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "discuss" | "control"
+    | "look up". "discuss" asks for a discussion reply, which the front end's own callable writes;
+    "control" is "deadline <date>" or "stop watching", which the front end's own callable carries
+    out. "look up" is no answer yet: the front end looks up what `needs` names and asks again."""
     kind: str
     note: str | None = None
     file: int | None = None      # review: index of the paper in the files given
@@ -91,12 +115,14 @@ class Action:
     no_previous: bool = False    # a re-review was asked for, but nothing is remembered
     task: str = core.tasks.DEFAULT   # review, fetch: what to do with the paper
     word: tuple[str, str] | None = None   # control: ("deadline", the words after it) or ("stop", "")
+    needs: str | None = None     # look up: WAITING_LINK, EARLIER_RESULT or EARLIER_PAPER
 
 
 def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]], *,
            attachments: Sequence[str] = (), pending: bool = False, remembered: bool = False,
            bot_name: str | None = None, earlier_link: object = None, earlier_result: bool = False,
-           watching: bool = False) -> Action:
+           watching: bool = False, reply_to: str | None = None, earlier_file: bool = False,
+           looked_up: Collection[str] = ()) -> Action:
     """files: (name, size) of each file. attachments: the names of files the bot could not
     download. pending: a link is waiting on an invitation. remembered: the bot holds an earlier
     review for this requester. earlier_link: the GitHub link of an earlier paper, when the
@@ -105,42 +131,98 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     says something and is no task, no "done" for a waiting link and gets no other fixed reply is
     a discussion. A message with no words (a bare mention) gets the help text.
     watching: the front end has watched papers. A message there that starts no task and begins
-    with "deadline" or "stop watching" is a control word, whatever else is known."""
+    with "deadline" or "stop watching" is a control word, whatever else is known.
+
+    What only a front end that sees replies and reads history reports (Discord):
+    reply_to: what the message points at: ACCESS_REQUEST (the access request for the waiting
+    link: the link is retried whatever the note says), REVIEW (one of the bot's reviews: a review
+    is compared with it, re-review word or not) or MESSAGE (anything else). A reply without a
+    paper of its own is about the earlier paper found from the message it points at, also with
+    no words, unless it is a control word or a discussion.
+    earlier_file: the one file in `files` is the earlier paper the front end found, not sent with
+    this message.
+    looked_up: what the front end has looked up already (WAITING_LINK, EARLIER_RESULT,
+    EARLIER_PAPER), so that a fact left at its default means "there is none".
+
+    For a `Platform` that says `looks_up`, the answer is "look up" (`Action.needs`) while it
+    depends on something not yet looked up. The front end looks it up and asks again with what it
+    found: WAITING_LINK as pending, EARLIER_RESULT as earlier_result, EARLIER_PAPER as
+    earlier_link or the file with earlier_file, together with remembered for the earlier review
+    of that paper; each named in looked_up. A message that brings its own paper never needs one."""
     note = platform.note_of(text, bot_name)
     wants_rereview = bool(note and REREVIEW_WORDS.search(note))
     task = core.tasks.choose(core.without_github_link(note))    # a link's own words select nothing
+    names_task = wants_rereview or task != core.tasks.DEFAULT
     # Only a review is compared with an earlier review ("re-check the references" is a reference check).
-    compares = wants_rereview and task == core.tasks.DEFAULT
-    compare = {"rereview": compares and remembered, "no_previous": compares and not remembered, "task": task}
+    is_review = task == core.tasks.DEFAULT
+    compares = wants_rereview and is_review
+
+    def compare(asked: bool) -> dict:
+        """asked: the earlier review was asked for. The review a message points at always is."""
+        rereview = is_review and (reply_to == REVIEW or (asked and remembered))
+        return {"rereview": rereview, "task": task,
+                "no_previous": compares and not rereview and platform.says_no_earlier_review}
+
     says_done = bool(note and DONE_WORDS.search(note))    # "done", "invited", ...: the invitation should be done
-    if files:
+    if files and not earlier_file:
         ok = [i for i, (name, size) in enumerate(files) if not core.check_file(name, size)]
         if len(ok) > 1:
             return Action("say", note, text=ONE_PAPER)
         if not ok:
             return Action("say", note, text=core.check_file(*files[0]))
-        return Action("review", note, file=ok[0], **compare)
+        return Action("review", note, file=ok[0], **compare(wants_rereview))
     link = core.find_github_link(text or "")
-    if link:
-        return Action("fetch", core.without_github_link(note), link=link, **compare)   # the link is the paper
+    if link:                                              # the link is the paper
+        return Action("fetch", core.without_github_link(note), link=link, **compare(wants_rereview))
     if core.has_overleaf_link(text or ""):
         return Action("say", note, text=core.OVERLEAF_HELP)
     if attachments:       # e.g. a channel file stored in SharePoint
         return Action("say", note, text=platform.cant_download.format(name=attachments[0]))
-    if says_done and pending and compares:
+    replies_to = reply_to is not None
+    # A reply is the retry only when it points at the access request; "done" only when it points at nothing.
+    retry = pending and (reply_to == ACCESS_REQUEST if replies_to else says_done)
+    if retry and (compares or platform.looks_up):
         return Action("retry", note)          # "try again" is both: a link that is waiting comes first
-    if (wants_rereview or task != core.tasks.DEFAULT) and earlier_link:
-        return Action("fetch", note, link=earlier_link, **compare)
-    word = _control_word(note) if watching and not wants_rereview and task == core.tasks.DEFAULT else None
+    earlier = bool(earlier_link or (earlier_file and files))
+
+    def on_earlier() -> Action:
+        """The task on the earlier paper. As a reply it is compared with the earlier review of
+        that paper without a re-review word."""
+        compared = compare(wants_rereview or replies_to)
+        if earlier_link:
+            return Action("fetch", note, link=earlier_link, **compared)
+        return Action("review", note, file=0, **compared)
+
+    if names_task and earlier:
+        return on_earlier()
+    word = _control_word(note) if watching and not names_task else None
     if word:
         return Action("control", note, word=word)
     # A discussion reply costs a model run, so the requester has to have said something.
-    discuss = earlier_result and bool(note) and not wants_rereview and task == core.tasks.DEFAULT
+    may_discuss = bool(note) and not names_task
+    discuss = earlier_result and may_discuss
+    if platform.looks_up:
+        if may_discuss:
+            # "done" is first looked up as the invitation for a link from before a restart.
+            if says_done and not replies_to and not pending and WAITING_LINK not in looked_up:
+                return Action("look up", note, needs=WAITING_LINK)
+            if not earlier_result and EARLIER_RESULT not in looked_up:
+                return Action("look up", note, needs=EARLIER_RESULT)
+        if discuss:
+            return Action("discuss", note)
+        if replies_to or names_task:
+            if earlier:
+                return on_earlier()
+            if EARLIER_PAPER not in looked_up:
+                return Action("look up", note, needs=EARLIER_PAPER)
+            missing = (platform.reply_needs_paper if replies_to
+                       else platform.task_needs_paper if not wants_rereview else None)
+            return Action("say", note, text=missing or platform.rereview_needs_paper)
     if says_done:
-        if pending:
+        if retry:
             return Action("retry", note)
         if not discuss:
-            return Action("say", note, text=NOTHING_WAITING)
+            return Action("say", note, text=platform.nothing_waiting)
     if wants_rereview:
         return Action("say", note, text=platform.rereview_needs_paper)
     if discuss:
@@ -149,6 +231,19 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
 
 
 _control_word = watching.control_word      # `decide` has a parameter named like the module
+
+
+def owner_word(platform: Platform, text: str | None, *, attached: bool = False,
+               bot_name: str | None = None) -> tuple[str, str] | None:
+    """The control word in a message from an owner who is not on the allowlist, or None. Such an
+    owner may say "deadline <date>" and "stop watching" and nothing else: with anything attached,
+    a link or a task word the message is refused like a stranger's. For a front end with watched
+    papers, which carries the word out; nothing is looked up for it. attached: the message has
+    a file of any kind."""
+    if attached:
+        return None
+    action = decide(platform, text, [], bot_name=bot_name, watching=True)
+    return action.word if action.kind == "control" else None
 
 
 def safe_name(filename: str) -> str:

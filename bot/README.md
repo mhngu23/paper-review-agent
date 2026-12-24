@@ -55,6 +55,8 @@ the [main README](../docs/github-links.md).
   format. `slack_logic.py` also decides which Slack events are for the bot, and its `Front`
   posts the reactions, progress updates, discussion replies and what is due for the watched
   papers in the channels named in `SLACK_WATCH_CHANNEL_IDS`.
+- `discord_logic.py`: Discord's settings, wording and mention format for `decide`. `decide` can
+  already answer a Discord message from plain values; the Discord adapter does not ask it yet.
 - `teams_bot.py` and `slack_bot.py`: thin adapters that connect to the platform.
 
 `chat_logic.py`, `teams_logic.py` and `slack_logic.py` import no chat SDK, and they are what
