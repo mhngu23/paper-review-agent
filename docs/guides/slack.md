@@ -345,7 +345,13 @@ before and what it answered. In a thread that is the thread. Outside a thread it
 - How much: at most `CONTEXT_MAX_TOKENS` (500000 unless set), counted by a plain estimate of four
   characters to a token. A conversation reply and a first reply come from the small model and
   get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. A discussion reply comes from the main model and gets up to the cap, and never more than 100000 tokens. When a
-  conversation is longer than that, the newest messages are kept.
+  conversation is longer than that, the newest messages are kept word for word and everything
+  older is replaced by one short summary, placed first and marked as a summary: who asked for
+  what, which papers and results there were, what was decided or left open, deadlines given. The
+  small model writes it, in pieces when the older part is long. The bot keeps it in memory for
+  the place and next time adds only what is new. It is never written to disk; after a restart
+  it is written again when first needed. A reply waits 4 seconds for it at most: if the summary
+  is not there yet, or its call failed, the reply goes out with the newest messages alone.
 - When: the messages are read when a reply is written and are not stored. With `ACK_STYLE=template` a task request reads nothing for its first reply.
 - A task itself (the review, the summary) is not given the conversation. It gets your note, as
   before: in a channel the recent messages may be about other papers, and they must not steer a

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import context  # noqa: E402
 import core  # noqa: E402
 import replies  # noqa: E402
 import teams_logic  # noqa: E402
@@ -699,4 +700,30 @@ def test_without_a_conversation_named_nothing_is_kept_and_the_handler_works_as_b
     async def scene(world):
         assert await world.send("alice", "hi") == [teams_logic.HOW]
         assert world.handler.memory.turns("None") == [] and world.handler.memory._places == {}
+    play(scene)
+
+
+def test_the_turns_kept_in_memory_past_the_slice_are_summarized_like_any_other_conversation(env):
+    """The same path as Discord and Slack: the newest turns word for word, the older ones as the
+    summary, which is kept and extended."""
+    async def scene(world):
+        summaries, said = [], []
+
+        async def fake_ask(system, prompt):
+            if system == context.SUMMARY_SYSTEM:
+                summaries.append(prompt)
+                return "alice sent many short messages."
+            said.append(prompt)
+            return "Noted."
+
+        env.setattr(replies, "_ask", fake_ask)
+        env.delenv("ACK_STYLE")
+        env.setenv("CONTEXT_SMALL_TOKENS", "200")
+        for i in range(25):
+            await world.send("alice", f"message {i:02d} " + "x" * 60, conversation_id="chat-1")
+        block = conversation_block(said[-1])
+        assert block.startswith(f"<conversation>\n{context.SUMMARY_MARK}\nalice sent many short messages.\n\n")
+        assert "message 23" in block and "message 02" not in block
+        assert len(summaries) > 1 and "<summary>\nalice sent many short messages.\n</summary>" in summaries[-1]
+        assert "message 00" in summaries[0] and "message 00" not in summaries[-1]
     play(scene)

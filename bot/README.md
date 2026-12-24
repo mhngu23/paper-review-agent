@@ -37,7 +37,8 @@ supplies what its platform lets it see of a message and how to post there.
   is dropped for the fixed text. The allowlist refusal is always fixed text. It also times each
   first reply for the Discord and Slack front ends and prints one line per reply.
 - `context.py`: the conversation a reply is given, within a budget in tokens: the newest
-  messages kept, and the turns Teams keeps in memory because it cannot read earlier messages.
+  messages kept, the summary of the older ones (written by the small model, kept in memory per
+  place), and the turns Teams keeps in memory because it cannot read earlier messages.
 - `reactions.py`: turns a job's states into the one state reaction on the request (eyes,
   hourglass, check mark, warning). Each front end gives it its own emoji and add/remove calls.
 - `progress.py`: the wording of progress updates and their limits: none in the first 60

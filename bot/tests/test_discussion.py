@@ -386,3 +386,34 @@ def test_the_text_to_post_has_no_table():
 
     posted = answer(fake_discuss)
     assert "|" not in posted and "AG News: LoRA 93.9, SparseAdapt 93.7" in posted
+
+
+# ---------- a discussion longer than its budget: the summary of what was left out ----------
+
+def test_a_discussion_past_its_budget_gets_the_summary_in_place_of_the_left_out_line(monkeypatch):
+    import context
+    monkeypatch.setenv("CONTEXT_MAX_TOKENS", "1500")                   # 6000 characters
+    asked = []
+
+    async def ask(system, prompt):
+        asked.append(prompt)
+        return "alice asked for a review of p.pdf and disputed issue 1."
+
+    turns = [discussion.Turn("alice", "first request", at=1.0),
+             discussion.Turn("bot", "# Latest review " + "r" * 3000, True, at=2.0)]
+    turns += [discussion.Turn("alice", f"message {i} " + "x" * 500, at=3.0 + i) for i in range(20)]
+    turns.append(discussion.Turn("alice", "so does issue 2 still hold?", at=30.0))
+
+    async def scene():
+        summaries = context.Summaries(ask, log=lambda line: None)
+        text = await discussion.told(turns, summaries, "C1:300.1")
+        assert text.startswith(f"{context.SUMMARY_MARK}\nalice asked for a review of p.pdf and disputed issue 1.\n\n")
+        assert "(earlier messages are left out)" not in text
+        assert "# Latest review " + "r" * 3000 in text and text.endswith("alice: so does issue 2 still hold?")
+        assert "first request" in "".join(asked) and "so does issue 2" not in "".join(asked)
+        assert "# Latest review" not in "".join(asked), "what the reply is given word for word is not summarized"
+        return await discussion.told(turns[-3:], summaries, "C1:300.1"), await discussion.told(turns, None, None)
+
+    short, unsummarized = asyncio.run(scene())
+    assert context.SUMMARY_MARK not in short                           # it fits: nothing left out
+    assert unsummarized.startswith("(earlier messages are left out)")  # no summary to give: as before

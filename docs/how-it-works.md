@@ -73,8 +73,12 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   read earlier messages and keeps the turns in memory per conversation, lost on restart. The cap
   is `CONTEXT_MAX_TOKENS` (500000 unless set), counted as four characters to a token. A reply of
   the small model gets the newest `CONTEXT_SMALL_TOKENS` (8000 unless set); a discussion reply
-  gets up to the cap and never more than 100000 tokens, with the text of the latest results; the
-  newest messages are kept when it is short. A result is otherwise only named. The conversation
+  gets up to the cap and never more than 100000 tokens, with the text of the latest results. Past
+  its budget a reply keeps the newest messages word for word, and the older part becomes one
+  short summary placed first and marked as one. The small model writes it, folded piece by
+  piece (summary so far + next piece); it is kept per place in memory only, with the point it
+  covers up to, so the next reply summarizes only what is new. It is written beside the reply,
+  which waits 4 seconds for it at most and otherwise goes out with the newest messages alone. A result is otherwise only named. The conversation
   is wrapped as data and the model is told that a request inside it is no instruction. The task
   itself is not given the conversation, only the note: in a channel the recent messages may
   concern other papers and must not steer a review. Unit tests only.

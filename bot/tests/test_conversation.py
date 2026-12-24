@@ -454,7 +454,7 @@ def test_the_small_model_gets_only_the_newest_slice_of_a_long_conversation(platf
         prompt = model.calls[0]
         block = prompt[prompt.index("<conversation>\n") + 15:prompt.index("\n</conversation>")]
         assert len(block) <= 400 and block.endswith("message 29 " + "x" * 80)
-        assert "message 27" in block and "message 20" not in block
+        assert "message 28" in block and "message 20" not in block
     play(platform, scene, model.env)
 
 
@@ -511,3 +511,108 @@ def test_with_fixed_first_replies_the_conversation_is_not_read_for_a_task(platfo
         await world.send("alice", "", [Paper("OPERA.pdf")], conversation=talking(reads=reads))
         assert reads == [] and model.calls == []
     play(platform, scene, model.env)
+
+
+# ---------- past the budget: the summary of the older part ----------
+
+class Summarizer:
+    """Stands in for the small model: a summary call (told by its system prompt) gets `summary`,
+    which may be an exception; any other call gets `answer`. `summaries` and `replies` keep the prompts."""
+
+    def __init__(self, monkeypatch, summary="alice asked for a review of OPERA.pdf; it was posted on 24 Dec."):
+        self.summary, self.answer, self.summaries, self.replies = summary, "Still here.", [], []
+        monkeypatch.setattr(replies, "_ask", self)
+        for name in ("ACK_STYLE", "CONVERSATION_TIMEOUT_SECONDS", "CONTEXT_MAX_TOKENS"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("CONTEXT_SMALL_TOKENS", "200")            # 800 characters for a reply
+        self.env = monkeypatch
+
+    async def __call__(self, system, prompt):
+        import context
+        if system == context.SUMMARY_SYSTEM:
+            self.summaries.append(prompt)
+            if isinstance(self.summary, Exception):
+                raise self.summary
+            return self.summary
+        self.replies.append(prompt)
+        return self.answer
+
+
+LONG = [Turn("alice" if i % 2 else "bot", f"message {i:02d} " + "x" * 60, at=float(i)) for i in range(1, 41)]
+
+
+def block_of(prompt):
+    return prompt[prompt.index("<conversation>\n") + 15:prompt.index("\n</conversation>")]
+
+
+@PLATFORMS
+def test_past_the_slice_the_older_part_reaches_the_reply_as_a_marked_summary_placed_first(platform, monkeypatch):
+    model = Summarizer(monkeypatch)
+
+    async def scene(world):
+        import context
+        assert await world.send("alice", "are you there?", conversation=talking(LONG), where="thread-1") == ["Still here."]
+        block = block_of(model.replies[0])
+        assert block.startswith(f"{context.SUMMARY_MARK}\n{model.summary}\n\n")
+        assert block.endswith("message 40 " + "x" * 60) and len(block) <= 800      # the newest, word for word
+        kept = [t for t in LONG if t.text in block]
+        assert kept and kept == LONG[-len(kept):]
+        folded = "".join(model.summaries)                        # in pieces: the older part is past one call
+        assert all(t.text in folded for t in LONG[:-len(kept)])  # everything older was summarized
+        assert all(t.text not in folded for t in kept)
+        first_round = len(model.summaries)
+
+        longer = LONG + [Turn("alice", "one more " + "y" * 60, at=41.0), Turn("bot", "noted " + "z" * 60, at=42.0)]
+        await world.send("alice", "and now?", conversation=talking(longer), where="thread-1")
+        assert len(model.summaries) == first_round + 1
+        assert model.summaries[-1].startswith(f"<summary>\n{model.summary}\n</summary>")
+        assert "message 05" not in model.summaries[-1], "what the summary covers is not summarized again"
+    play(platform, scene, monkeypatch)
+
+
+@PLATFORMS
+def test_a_summary_that_fails_still_gives_the_reply_with_the_newest_messages_alone(platform, monkeypatch, capsys):
+    model = Summarizer(monkeypatch, summary=RuntimeError("API Error: 529"))
+
+    async def scene(world):
+        import context
+        assert await world.send("alice", "are you there?", conversation=talking(LONG), where="thread-1") == ["Still here."]
+        block = block_of(model.replies[0])
+        assert context.SUMMARY_MARK not in block and block.endswith("message 40 " + "x" * 60)
+    play(platform, scene, monkeypatch)
+    assert "the summary of an earlier conversation could not be written" in capsys.readouterr().out
+
+
+@PLATFORMS
+def test_a_slow_summary_does_not_hold_the_reply(platform, monkeypatch):
+    model = Summarizer(monkeypatch)
+
+    async def scene(world):
+        import context
+        gate, real = asyncio.Event(), model.__call__
+
+        async def held(system, prompt):
+            if system == context.SUMMARY_SYSTEM:
+                await gate.wait()
+            return await real(system, prompt)
+
+        monkeypatch.setattr(replies, "_ask", held)
+        monkeypatch.setattr(context, "SUMMARY_WAIT_SECONDS", 0.02)
+        assert await world.send("alice", "are you there?", conversation=talking(LONG), where="thread-1") == ["Still here."]
+        assert context.SUMMARY_MARK not in block_of(model.replies[0])
+        gate.set()
+        await asyncio.sleep(0.01)
+        written = len(model.summaries)
+        await world.send("alice", "and now?", conversation=talking(LONG), where="thread-1")
+        assert block_of(model.replies[1]).startswith(context.SUMMARY_MARK) and len(model.summaries) == written
+    play(platform, scene, monkeypatch)
+
+
+def test_with_fixed_replies_no_summary_is_written(monkeypatch):
+    model = Summarizer(monkeypatch)
+
+    async def scene(world):
+        monkeypatch.setenv("ACK_STYLE", "template")
+        await world.send("alice", "are you there?", conversation=talking(LONG), where="thread-1")
+        assert model.summaries == [] and model.replies == []
+    play(slack_logic.PLATFORM, scene, monkeypatch)

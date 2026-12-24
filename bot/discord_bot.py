@@ -475,7 +475,8 @@ class Handler:
                 turns = await self._turns(earlier)
                 name = getattr(msg.author, "display_name", None) or str(msg.author.id)
                 turns.append(discussion.Turn(name, note))
-                reply = await self.discussions.answer(discussion.transcript(turns), get_paper)
+                said = await discussion.told(turns, self.shared.summaries, str(msg.channel.id))
+                reply = await self.discussions.answer(said, get_paper)
         except Exception as e:
             core.log(f"discussion reply failed in Discord channel {msg.channel.id}: {type(e).__name__}: {e}")
             reply = discussion.SORRY
@@ -800,7 +801,7 @@ class Handler:
                                     discuss=discuss, control=control if self.watching is not None else None,
                                     on_link=on_link,
                                     before_fetch=before_fetch, on_access_needed=on_access_needed,
-                                    conversation=conversation)
+                                    conversation=conversation, where=str(msg.channel.id))
 
     async def _send_review(self, msg, place, label: str, result: core.ReviewResult, closing: str = ""):
         """Post the result of the request in msg and return the message that holds it. place is

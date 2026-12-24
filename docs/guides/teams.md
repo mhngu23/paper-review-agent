@@ -211,7 +211,13 @@ before and what it answered. A Teams bot cannot read earlier messages, so it kee
 - How much: at most `CONTEXT_MAX_TOKENS` (500000 unless set), counted by a plain estimate of four
   characters to a token. A conversation reply and a first reply come from the small model and
   get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. When a
-  conversation is longer than that, the newest messages are kept.
+  conversation is longer than that, the newest messages are kept word for word and everything
+  older is replaced by one short summary, placed first and marked as a summary: who asked for
+  what, which papers and results there were, what was decided or left open, deadlines given. The
+  small model writes it, in pieces when the older part is long. The bot keeps it in memory for
+  the place and next time adds only what is new. It is never written to disk; after a restart
+  it is written again when first needed. A reply waits 4 seconds for it at most: if the summary
+  is not there yet, or its call failed, the reply goes out with the newest messages alone.
 - When: the turns are kept in memory only, under the cap, the oldest dropped first. Nothing is written to disk, and a restart forgets them.
 - There is no discussion on Teams.
 - A task itself (the review, the summary) is not given the conversation. It gets your note, as

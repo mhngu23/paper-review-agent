@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 import core  # noqa: E402
 from discuss import MAX_CONVERSATION_CHARS, DiscussionReply, run_discussion  # noqa: E402
 
-__all__ = ["BOT", "conversation_chars", "MAX_CONVERSATION_CHARS", "SORRY", "DiscussFn", "DiscussionReply",
+__all__ = ["BOT", "conversation_chars", "left_out", "told", "MAX_CONVERSATION_CHARS", "SORRY", "DiscussFn", "DiscussionReply",
            "Discussions", "PaperFn", "Turn", "attached", "chat_text", "chunks", "result_text", "run_discussion",
            "transcript"]
 
@@ -74,15 +74,14 @@ def _entry(turn: Turn, room: int) -> str:
     return entry if len(entry) <= room else entry[:max(0, room - len(CUT))].rstrip() + CUT
 
 
-def transcript(turns: Sequence[Turn], limit: int | None = None) -> str:
-    """The conversation as the backend takes it: who said what, oldest first, the message to
-    answer last. One longer than limit (`conversation_chars` when none is given) keeps the message
-    to answer, the latest result and as many of the most recent other messages as fit, each cut
-    when it is very long."""
-    limit = conversation_chars() if limit is None else limit
-    whole = "\n\n".join(_entry(t, limit) for t in turns)
-    if len(whole) <= limit or not turns:
-        return whole[:limit]
+def _kept(turns: Sequence[Turn], limit: int) -> dict[int, str]:
+    """Which turns a transcript of at most limit characters holds, as their entries: all of them
+    when they fit; else the message to answer, the latest result and as many of the most recent
+    other messages as fit, each cut when it is very long."""
+    if not turns:
+        return {}
+    if sum(len(_entry(t, limit)) + 2 for t in turns) - 2 <= limit:
+        return {i: _entry(t, limit) for i, t in enumerate(turns)}
     last = len(turns) - 1
     kept = {last: _entry(turns[last], limit // 4)}
     latest = next((i for i in range(last - 1, -1, -1) if turns[i].result), None)
@@ -96,8 +95,39 @@ def transcript(turns: Sequence[Turn], limit: int | None = None) -> str:
         if len(entry) + 2 > room:
             break
         kept[i], room = entry, room - len(entry) - 2
+    return kept
+
+
+def left_out(turns: Sequence[Turn], limit: int | None = None) -> list[Turn]:
+    """The turns a transcript of the conversation does not hold, oldest first: what a summary
+    of the earlier conversation is written from."""
+    kept = _kept(turns, conversation_chars() if limit is None else limit)
+    return [t for i, t in enumerate(turns) if i not in kept]
+
+
+def transcript(turns: Sequence[Turn], limit: int | None = None, summary: str = "") -> str:
+    """The conversation as the backend takes it: who said what, oldest first, the message to
+    answer last. One longer than limit (`conversation_chars` when none is given) keeps the message
+    to answer, the latest result and as many of the most recent other messages as fit, each cut
+    when it is very long. What was left out is then replaced by summary, marked as a summary of
+    the earlier conversation, or, without one, by a line that says messages are left out."""
+    limit = conversation_chars() if limit is None else limit
+    kept = _kept(turns, limit)
     entries = [kept[i] for i in sorted(kept)]
-    return "\n\n".join(entries if len(kept) == len(turns) else [LEFT_OUT, *entries])
+    if len(kept) == len(turns):
+        return "\n\n".join(entries)[:limit]
+    if summary.strip():
+        return context.with_summary(summary[:max(0, limit // 10)], "\n\n".join(entries))
+    return "\n\n".join([LEFT_OUT, *entries])
+
+
+async def told(turns: Sequence[Turn], summaries: context.Summaries | None = None, where: str | None = None) -> str:
+    """`transcript` for a discussion reply, with the summary of what it leaves out when the
+    conversation is longer than the reply may be given: the one kept for the place `where`,
+    brought up to date, or none when it is not there in time."""
+    older = left_out(turns)
+    summary = await summaries.of(where, older) if older and summaries is not None else ""
+    return transcript(turns, summary=summary)
 
 
 _ROW = re.compile(r"^\s*\|.*\|\s*$")

@@ -119,4 +119,5 @@ class Handler(chat_logic.Handler):
         async def conversation() -> list[context.Turn]:
             return before
 
-        await super().handle(uid, text, files, attachments, say, post, conversation=conversation, **given)
+        await super().handle(uid, text, files, attachments, say, post, conversation=conversation,
+                             where=conversation_id, **given)

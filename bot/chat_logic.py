@@ -488,6 +488,8 @@ class Handler:
         # requester -> (link, note, place) awaiting an invitation; place is where the link was sent
         self.pending: dict[str, tuple[object, str | None, str | None]] = {}
         self.last_review: dict[str, str] = {}         # requester -> text of the last successful review
+        # place -> the summary of the older part of its conversation; in memory only
+        self.summaries = context.Summaries(lambda system, prompt: replies._ask(system, prompt), core.log)
 
     def permits(self, uid: str) -> bool:
         """True if uid may ask for reviews."""
@@ -506,10 +508,10 @@ class Handler:
                      control: ControlFn | None = None,
                      on_link: Callable[[object, str | None], None] | None = None,
                      before_fetch: Callable[[object, str], Awaitable[None]] | None = None,
-                     conversation: ConversationFn | None = None) -> None:
+                     conversation: ConversationFn | None = None, where: str | None = None) -> None:
         """Decide what one message asks for, with what is remembered for its requester, and
         carry that out (`carry_out`, which describes send, deliver, on_state, on_progress,
-        on_link, before_fetch and conversation).
+        on_link, before_fetch, conversation and where).
 
         files have .filename and .content (bytes); one that was refused before its download has
         .declared_size instead of its bytes.
@@ -568,7 +570,7 @@ class Handler:
                              previous=lambda: previous or self.last_review.get(uid),
                              on_state=on_state, on_progress=on_progress, discuss=discuss, control=control,
                              on_link=on_link, before_fetch=before_fetch, on_access_needed=wait_for_invitation,
-                             conversation=conversation)
+                             conversation=conversation, where=where)
 
     async def carry_out(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                         said: str | None, previous: str | Callable[[], str | None] | None = None,
@@ -577,7 +579,7 @@ class Handler:
                         on_link: Callable[[object, str | None], None] | None = None,
                         before_fetch: Callable[[object, str], Awaitable[None]] | None = None,
                         on_access_needed: Callable[[], None] | None = None,
-                        conversation: ConversationFn | None = None) -> None:
+                        conversation: ConversationFn | None = None, where: str | None = None) -> None:
         """Carry out what a message from uid was decided to ask for. `handle` ends here; a front
         end that decides itself, because it looks things up between two asks of `decide`
         (Discord), starts here. Nothing remembered per requester is read or written, except who
@@ -623,7 +625,10 @@ class Handler:
         conversation, if the front end gives one, reads the conversation before the message. It
         is awaited only when the small model writes a reply that uses it (a conversation reply,
         the first reply to a task request), never before the request is marked as seen, and for
-        at most TALK_SECONDS: a conversation that cannot be read, or not in time, is left out."""
+        at most TALK_SECONDS: a conversation that cannot be read, or not in time, is left out.
+        where names the place the conversation is in (a thread, a channel, a chat). When the
+        conversation is longer than the reply's budget, the summary of its older part is kept
+        under that name (`told`); without a name the newest messages are given alone."""
         if action.kind == "control":
             core.report(on_state, core.DROPPED)
             await send(await control(action.word))    # fixed text: no model call
@@ -643,7 +648,7 @@ class Handler:
             elif action.kind == "help":
                 await send(help_text(self.platform, control is not None))
             else:
-                await send(await self._conversation_reply(uid, action, control is not None, conversation))
+                await send(await self._conversation_reply(uid, action, control is not None, conversation, where))
             return
 
         core.report(on_state, core.RECEIVED)
@@ -669,7 +674,7 @@ class Handler:
         if job is None:
             return
         label, ahead, previous = job
-        said_before, _ = context.newest(await talk, context.small_tokens())
+        said_before = await self.told(where, await talk, context.small_tokens())
         first = await replies.ack(label, ahead, followup=previous is not None, note=action.note, task=action.task,
                                   context=said_before)
         if action.no_previous:
@@ -690,8 +695,18 @@ class Handler:
             core.log(f"the conversation could not be read for a reply: {type(e).__name__}: {e}")
             return []
 
+    async def told(self, where: str | None, turns: Sequence[context.Turn], budget: int) -> str:
+        """The conversation as a reply with a budget of that many tokens is given it: all of it
+        when it fits; else the newest turns word for word, after the summary of the older ones
+        that is kept for the place `where` (context.Summaries), when there is one in time."""
+        text, older = context.fitted(turns, budget)
+        if not older or not replies.model_written():
+            return text
+        summary = await self.summaries.of(where, older)
+        return context.with_summary(summary[:context.summary_room(budget) * context.CHARS_PER_TOKEN], text)
+
     async def _conversation_reply(self, uid: str, action: Action, watching: bool,
-                                  conversation: ConversationFn | None = None) -> str:
+                                  conversation: ConversationFn | None = None, where: str | None = None) -> str:
         """The conversation reply to a message of uid that starts no task. A bare mention gets
         fixed text where it can: where uid's task stands, or the help text when nothing was said
         in the place before. Anything else is answered by the small model from the fact sheet,
@@ -708,7 +723,7 @@ class Handler:
         fallback = stands or self.platform.how
         if standing and action.note and STOP_ASKED.search(action.note):
             fallback = f"{CANT_STOP} {stands}"
-        said_before, _ = context.newest(turns, context.small_tokens())
+        said_before = await self.told(where, turns, context.small_tokens())
         return await replies.conversation(action.note, facts=fact_sheet(self.platform, watching),
                                           standing=stands, fallback=fallback, context=said_before)
 

@@ -385,7 +385,8 @@ class Front:
             try:
                 turns = await self._turns(before, bot_id, results[-RESULTS_READ:])
                 turns.append(discussion.Turn(uid, note))
-                reply = await self.discussions.answer(discussion.transcript(turns), get_paper)
+                said = await discussion.told(turns, self.handler.summaries, f"{channel}:{root}")
+                reply = await self.discussions.answer(said, get_paper)
             except Exception as e:
                 core.log(f"discussion reply failed in Slack channel {channel}: {type(e).__name__}: {e}")
                 reply = discussion.SORRY
@@ -566,7 +567,8 @@ class Front:
                                   earlier=from_thread, place=channel, on_state=on_state,
                                   on_progress=on_progress, discuss=discuss,
                                   control=control if self.watching is not None else None,
-                                  on_link=on_link, before_fetch=before_fetch, conversation=conversation)
+                                  on_link=on_link, before_fetch=before_fetch, conversation=conversation,
+                                  where=f"{channel}:{event.get('thread_ts') or ''}")
 
     def _watching_on(self, channel: str, private: bool = False) -> bool:
         """True where the owner turned watching on. Never in a direct message, whatever the setting says."""
