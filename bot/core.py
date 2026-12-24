@@ -40,16 +40,30 @@ DONE_WORDS = re.compile(r"\b(done|invited|added you|try again)\b", re.IGNORECASE
 ReviewFn = Callable[[Path], Awaitable[ReviewResult]]
 ReplyFn = Callable[[ReviewResult], Awaitable[None]]
 
-# The states a job reports to the callback given at submit, in the order they can occur:
-# SUBMITTED, then QUEUED only if another job is ahead, then STARTED, then FINISHED or FAILED.
-SUBMITTED = "submitted"    # the queue took the job
-QUEUED = "queued"          # it waits behind another job
+# The states of a request, reported to a state callback in the order they can occur. A front
+# end's handler reports the first two: RECEIVED when it sees that a message asks for a task, and
+# DROPPED if the request then ends without a job (an access request, a paper that could not be
+# fetched, a refusal by the queue). The queue reports the rest for a job it took: QUEUED only if
+# another job is ahead, then STARTED, then FINISHED or FAILED.
+RECEIVED = "received"      # the message is a task request
+DROPPED = "dropped"        # the request ended without a job
+QUEUED = "queued"          # the job waits behind another job
 STARTED = "started"        # its task is running
 FINISHED = "finished"      # its result was posted
 FAILED = "failed"          # the task failed or stopped early, or its result could not be posted
 # Called from the event loop and never awaited, so it must return at once: a front end that
 # has to call its chat platform starts that as its own asyncio task.
 StateFn = Callable[[str], None]
+
+
+def report(on_state: StateFn | None, state: str) -> None:
+    """Tell a state callback, if there is one. It must never stop a request or a job."""
+    if on_state is None:
+        return
+    try:
+        on_state(state)
+    except Exception as e:
+        print(f"state callback failed at {state!r}: {e!r}", file=sys.stderr)
 
 
 def id_set(env_name: str) -> set[str]:
@@ -110,8 +124,8 @@ class ReviewQueue:
 
     def submit(self, job: Job, on_state: StateFn | None = None) -> int:
         """Queue a job; return how many reviews are ahead of it. on_state, if given, is called
-        with each state the job reaches (SUBMITTED, QUEUED, ...); a job that is refused here
-        reports nothing."""
+        with each state the job reaches (QUEUED if another job is ahead, STARTED, ...); a job that
+        is refused here reports nothing."""
         if job.requester in self._pending:
             _rmtree(job.paper.parent)
             raise AlreadyQueued
@@ -123,26 +137,15 @@ class ReviewQueue:
         behind_another = bool(self._pending)    # a job is running or waiting
         self._pending.add(job.requester)
         job.on_state = on_state
-        self._report(job, SUBMITTED)
         if behind_another:
-            self._report(job, QUEUED)
+            report(on_state, QUEUED)
         return self._queue.qsize() - 1          # as before: the running job is not counted
-
-    @staticmethod
-    def _report(job: Job, state: str) -> None:
-        """Tell the job's state callback, which must never stop the job."""
-        if job.on_state is None:
-            return
-        try:
-            job.on_state(state)
-        except Exception as e:
-            print(f"state callback failed at {state!r}: {e!r}", file=sys.stderr)
 
     async def worker(self) -> None:
         while True:
             job: Job = await self._queue.get()
             posted_ok = False
-            self._report(job, STARTED)
+            report(job.on_state, STARTED)
             try:
                 try:
                     result = await self.review_fn(job.paper, task=job.task, note=job.note,
@@ -158,5 +161,5 @@ class ReviewQueue:
             finally:
                 _rmtree(job.paper.parent)   # the paper is never kept
                 self._pending.discard(job.requester)
-                self._report(job, FINISHED if posted_ok else FAILED)
+                report(job.on_state, FINISHED if posted_ok else FAILED)
                 self._queue.task_done()

@@ -137,10 +137,10 @@ def _run_one(review_fn, reply=_no_reply):
     return asyncio.run(go())
 
 
-def test_a_job_with_nothing_ahead_reports_submitted_started_finished():
+def test_a_job_with_nothing_ahead_reports_started_then_finished():
     review = Held()
     review.release.set()
-    assert _run_one(review) == [core.SUBMITTED, core.STARTED, core.FINISHED]
+    assert _run_one(review) == [core.STARTED, core.FINISHED]
 
 
 def test_a_job_behind_another_reports_queued_until_it_starts():
@@ -152,27 +152,27 @@ def test_a_job_behind_another_reports_queued_until_it_starts():
         q.submit(core.Job("u1", _paper(), _no_reply), on_state=first.append)
         await asyncio.sleep(0)                       # the worker takes the first job and is held in it
         q.submit(core.Job("u2", _paper(), _no_reply), on_state=second.append)
-        assert first == [core.SUBMITTED, core.STARTED]
-        assert second == [core.SUBMITTED, core.QUEUED], "the running job is ahead of the second one"
+        assert first == [core.STARTED]
+        assert second == [core.QUEUED], "the running job is ahead of the second one"
         review.release.set()
         await q._queue.join()
         worker.cancel()
-        assert first == [core.SUBMITTED, core.STARTED, core.FINISHED]
-        assert second == [core.SUBMITTED, core.QUEUED, core.STARTED, core.FINISHED]
+        assert first == [core.STARTED, core.FINISHED]
+        assert second == [core.QUEUED, core.STARTED, core.FINISHED]
     asyncio.run(go())
 
 
 def test_a_job_whose_result_is_an_error_reports_failed():
     review = Held(core.ReviewResult("Stopped at the usage cap.", 0.1, 3, True, "error_max_turns"))
     review.release.set()
-    assert _run_one(review) == [core.SUBMITTED, core.STARTED, core.FAILED]
+    assert _run_one(review) == [core.STARTED, core.FAILED]
 
 
 def test_a_job_that_crashes_reports_failed():
     async def boom(p, **kw):
         raise RuntimeError("x")
 
-    assert _run_one(boom) == [core.SUBMITTED, core.STARTED, core.FAILED]
+    assert _run_one(boom) == [core.STARTED, core.FAILED]
 
 
 def test_a_job_whose_result_could_not_be_posted_reports_failed():
@@ -181,7 +181,7 @@ def test_a_job_whose_result_could_not_be_posted_reports_failed():
 
     review = Held()
     review.release.set()
-    assert _run_one(review, reply) == [core.SUBMITTED, core.STARTED, core.FAILED]
+    assert _run_one(review, reply) == [core.STARTED, core.FAILED]
 
 
 def test_the_final_state_is_reported_after_the_result_is_posted():
@@ -198,7 +198,7 @@ def test_the_final_state_is_reported_after_the_result_is_posted():
         q.submit(core.Job("u1", _paper(), reply), on_state=order.append)
         await q._queue.join()
         worker.cancel()
-        assert order == [core.SUBMITTED, core.STARTED, "posted", core.FINISHED]
+        assert order == [core.STARTED, "posted", core.FINISHED]
     asyncio.run(go())
 
 

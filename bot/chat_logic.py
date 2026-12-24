@@ -147,9 +147,11 @@ class Handler:
         waiting on an invitation is retried only where it was sent, so "done" said in a channel
         never brings the review of a link from a direct message into that channel.
 
-        on_state, if the front end gives one, is handed to the review queue, which calls it with
-        each state the job reaches (core.SUBMITTED, ...). It is called only for a message that
-        becomes a task, and first before the first reply is written."""
+        on_state, if the front end gives one, is called with each state of the request: with
+        core.RECEIVED as soon as the message is seen to ask for a task, before a repository is
+        fetched and before any model call, then by the review queue for the job (core.QUEUED, ...),
+        or with core.DROPPED if the request ends without a job. A message that only gets a fixed
+        reply reports nothing."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
@@ -164,6 +166,33 @@ class Handler:
             await send(await replies.natural(action.text, said))
             return
 
+        core.report(on_state, core.RECEIVED)
+        if on_state is not None:
+            await asyncio.sleep(0)    # what the front end started on RECEIVED goes out before anything slow
+        job = None
+        try:
+            job = await self._job(uid, action, waiting, files, send, deliver, previous=previous,
+                                  earlier=earlier, place=place, on_state=on_state)
+        finally:
+            if job is None:
+                core.report(on_state, core.DROPPED)
+        if job is None:
+            return
+        label, ahead, previous, note, task = job
+        first = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
+        if action.no_previous:
+            first += f" {NO_EARLIER_REVIEW}"
+        if uid not in self.greeted:
+            self.greeted.add(uid)
+            first += f"\n\n{CONSENT_NOTE}"
+        await send(first)
+
+    async def _job(self, uid: str, action: Action, waiting, files: Sequence, send: SendFn, deliver: DeliverFn, *,
+                   previous: str | None, earlier: bool, place: str | None, on_state: core.StateFn | None):
+        """Get the paper of a task request and give the job to the review queue. Returns
+        (label, jobs ahead, the review to compare with, note, task), or None when the requester
+        was told why there is no job."""
+        said = action.note
         note, link, task = action.note, action.link, action.task
         if action.kind == "retry":                    # the link asked about earlier, with the task asked then
             link, note = waiting[0], waiting[1]
@@ -191,7 +220,7 @@ class Handler:
                 if isinstance(e, core.AccessNeeded):
                     self.pending[uid] = (link, note, place)
                 await send(await replies.natural(str(e), said))
-                return
+                return None
             except Exception:                         # anything unexpected: still keep no copy
                 core._rmtree(inbox)
                 raise
@@ -211,16 +240,8 @@ class Handler:
         except core.AlreadyQueued:
             await send(await replies.natural("You already have a review in progress. I'll do one paper at a time.",
                                              said))
-            return
+            return None
         except core.QueueFull:
             await send(await replies.natural("The queue is full right now. Please try again later.", said))
-            return
-        if on_state is not None:
-            await asyncio.sleep(0)    # what the front end started on SUBMITTED goes out before the model is asked
-        first = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
-        if action.no_previous:
-            first += f" {NO_EARLIER_REVIEW}"
-        if uid not in self.greeted:
-            self.greeted.add(uid)
-            first += f"\n\n{CONSENT_NOTE}"
-        await send(first)
+            return None
+        return label, ahead, previous, note, task

@@ -16,6 +16,12 @@ writing check or a reference check. "summarize" with nothing attached works like
 the bot finds your latest paper in this chat. Only a review is compared with an earlier
 review, and only files named review-*.md are taken for the bot's earlier reviews.
 
+A message that asks for a task carries one state reaction of the bot (bot/reactions.py): eyes as
+soon as it is seen to be a task request, the hourglass while the task waits behind another, then
+a check mark or a warning; the eyes come off again if no task starts (an access request, a
+paper that could not be fetched). Needs the Add Reactions permission; without it only the
+reaction is lost.
+
 Other bots are ignored, except the test bots listed in DISCORD_TEST_BOT_IDS, which are
 treated like any requester (they still have to be on the allowlist).
 
@@ -41,6 +47,7 @@ from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
+import reactions  # noqa: E402
 import replies  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -58,6 +65,10 @@ NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an
 REREVIEW_WORDS = re.compile(r"\b(re-?review|review|again|re-?check|look)\b", re.IGNORECASE)
 DONE_WORDS = core.DONE_WORDS
 HISTORY_LIMIT = 50
+# Discord's emoji for the state reactions.
+STATE_REACTIONS = {reactions.EYES: "\N{EYES}", reactions.HOURGLASS: "\N{HOURGLASS WITH FLOWING SAND}",
+                   reactions.CHECK: "\N{WHITE HEAVY CHECK MARK}",
+                   reactions.WARNING: "\N{WARNING SIGN}\N{VARIATION SELECTOR-16}"}
 
 
 class Handler:
@@ -73,6 +84,7 @@ class Handler:
         # (channel, requester) -> (the access request's message ID, the message with the link).
         # In memory only: after a restart, "done" falls back to the recent history.
         self.pending: dict[tuple[int, int], tuple[int, object]] = {}
+        self._react_refused: set[int] = set()    # channels where a refused reaction was already logged
 
     # ---------- what is this message about? ----------
 
@@ -188,6 +200,27 @@ class Handler:
             text = await replies.natural(fixed, self._note(msg))
         return await msg.reply(text)
 
+    def _state_reaction(self, msg) -> core.StateFn:
+        """The state callback for the request in msg: it keeps the bot's one state reaction on
+        that message in step with the request. A refusal by Discord (no Add Reactions permission,
+        a deleted message) is logged once per channel and otherwise ignored: it costs the
+        requester only the reaction."""
+        async def change(call) -> None:
+            try:
+                await call
+            except Exception as e:
+                if msg.channel.id not in self._react_refused:
+                    self._react_refused.add(msg.channel.id)
+                    print(f"could not react in Discord channel {msg.channel.id}: {type(e).__name__}: {e}"[:300])
+
+        async def add(emoji: str) -> None:
+            await change(msg.add_reaction(emoji))
+
+        async def remove(emoji: str) -> None:
+            await change(msg.remove_reaction(emoji, self.me))
+
+        return reactions.state_reaction(STATE_REACTIONS, add, remove)
+
     async def handle(self, msg) -> None:
         if self._mine(msg) or (msg.author.bot and str(msg.author.id) not in self.test_bots):
             return
@@ -248,6 +281,31 @@ class Handler:
             await self._say(msg, HELP)
             return
 
+        # msg is a task request: the eyes go on now, before the paper is fetched and before any model call.
+        on_state = self._state_reaction(msg)
+        on_state(core.RECEIVED)
+        await asyncio.sleep(0)
+        job = None
+        try:
+            job = await self._job(msg, key, source_msg, found, note, previous, on_state)
+        finally:
+            if job is None:
+                on_state(core.DROPPED)
+        if job is None:
+            return
+        label, ahead, previous, task = job
+        async with msg.channel.typing():
+            text = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
+        if msg.author.id not in self.greeted:
+            self.greeted.add(msg.author.id)
+            text += f"\n-# {CONSENT_NOTE}"
+        await msg.reply(text)
+
+    async def _job(self, msg, key, source_msg, found, note: str | None, previous: str | None,
+                   on_state: core.StateFn):
+        """Get the paper found for msg's request and give the job to the review queue. Returns
+        (label, jobs ahead, the review to compare with, task), or None when the requester was
+        told why there is no job."""
         self.pending.pop(key, None)
         inbox = core.new_inbox()
         kind, item = found
@@ -267,14 +325,11 @@ class Handler:
                 sent = await self._say(msg, str(e))
                 if isinstance(e, core.AccessNeeded):
                     self.pending[key] = (sent.id, source_msg)
-                return
+                return None
             except Exception:                      # anything unexpected: still keep no copy
                 core._rmtree(inbox)
                 raise
             label = item.label
-        await self._submit(msg, path, label, note=note, previous=previous)
-
-    async def _submit(self, msg, path: Path, label: str, *, note: str | None, previous: str | None) -> None:
         task = core.tasks.choose(note)
         if task != core.tasks.DEFAULT:
             previous = None                        # only a review is compared with an earlier review
@@ -284,19 +339,14 @@ class Handler:
 
         try:
             ahead = self.queue.submit(core.Job(str(msg.author.id), path, reply, note=note,
-                                               previous_review=previous, task=task))
+                                               previous_review=previous, task=task), on_state)
         except core.AlreadyQueued:
             await self._say(msg, "You already have a review in progress. I'll do one paper at a time.")
-            return
+            return None
         except core.QueueFull:
             await self._say(msg, "The queue is full right now. Please try again later.")
-            return
-        async with msg.channel.typing():
-            text = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
-        if msg.author.id not in self.greeted:
-            self.greeted.add(msg.author.id)
-            text += f"\n-# {CONSENT_NOTE}"
-        await msg.reply(text)
+            return None
+        return label, ahead, previous, task
 
     async def _send_review(self, msg, label: str, result: core.ReviewResult) -> None:
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]

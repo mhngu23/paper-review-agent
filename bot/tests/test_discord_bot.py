@@ -1,7 +1,8 @@
 """What the Discord front end does with a message, driven with fake messages.
 
 No Discord connection, no network, no model: the repository fetch and the review are fakes,
-and the small-model call is replaced (or switched off with ACK_STYLE=template).
+and the small-model call is replaced (or switched off with ACK_STYLE=template). A fake message
+records the bot's reactions on it.
 """
 
 import asyncio
@@ -18,7 +19,14 @@ import discord_bot  # noqa: E402
 import replies  # noqa: E402
 
 LINK = "https://github.com/alice/paper"
+EYES, HOURGLASS, CHECK, WARNING = "\U0001F440", "\u23F3", "\u2705", "\u26A0\uFE0F"    # the emoji Discord shows
 _ids = itertools.count(1000)
+
+
+async def settle():
+    """Let the reaction changes the handler has started reach the fake messages."""
+    for _ in range(10):
+        await asyncio.sleep(0)
 
 
 class User:
@@ -58,6 +66,19 @@ class Message:
         self.reference = Reference(reply_to) if reply_to else None
         self.guild = channel.guild
         self.replies: list[Message] = []
+        self.reactions, self.reacted = [], []    # the bot's reactions on this message now; every one it added
+
+    async def add_reaction(self, emoji):
+        if self.channel.react_error:
+            raise self.channel.react_error
+        self.reactions.append(emoji)
+        self.reacted.append(emoji)
+
+    async def remove_reaction(self, emoji, member):
+        if self.channel.react_error:
+            raise self.channel.react_error
+        assert member is BOT, "the bot only ever removes its own reaction"
+        self.reactions.remove(emoji)
 
     async def reply(self, text, file=None):
         atts = [Attachment(file.filename, file.fp.read())] if file else []
@@ -73,10 +94,12 @@ class Message:
 
 
 class Channel:
-    """A server channel (or a DM with dm=True) holding its messages, oldest first."""
+    """A server channel (or a DM with dm=True) holding its messages, oldest first. `react_error`,
+    when set, is raised by every reaction call there, as Discord does without the permission."""
 
     def __init__(self, id=500, dm=False):
         self.id, self.guild, self.messages = id, (None if dm else object()), []
+        self.react_error = None
 
     def post(self, author, content="", *, attachments=(), reply_to=None, mention=True):
         """A message from author; in a server it @mentions the review bot unless mention=False."""
@@ -103,10 +126,12 @@ class GitHub:
     """Stands in for core.fetch_github: repositories are invisible until listed in `visible`."""
 
     def __init__(self):
-        self.visible, self.calls = set(), []
+        self.visible, self.calls, self.before_call = set(), [], None
 
     def __call__(self, link, dest, *, requester_is_owner=False):
         self.calls.append((link.label, requester_is_owner))
+        if self.before_call:
+            self.before_call()
         if f"{link.owner}/{link.repo}" not in self.visible:
             raise core.AccessNeeded(link, "review-bot")
         path = Path(dest) / "repo.zip"
@@ -115,16 +140,23 @@ class GitHub:
 
 
 class World:
-    """A handler wired to a fake GitHub and a fake reviewer; `reviews` lists what was reviewed."""
+    """A handler wired to a fake GitHub and a fake reviewer; `reviews` lists what was reviewed.
+    `watched` are messages whose reactions are noted in `seen_while_running` during each task."""
 
     def __init__(self):
         self.github, self.reviews, self.tasks = GitHub(), [], []
+        self.watched, self.seen_while_running, self.fail_next = [], [], False
         self.handler = discord_bot.Handler(core.ReviewQueue(review_fn=self._review), fetch=self.github)
         self.handler.me = BOT
 
     async def _review(self, paper, *, task="review", note=None, previous_review=None):
+        await settle()
+        self.seen_while_running.append([list(m.reactions) for m in self.watched])
         self.tasks.append(task)
         self.reviews.append({"paper": paper.name, "note": note, "previous": previous_review})
+        if self.fail_next:
+            self.fail_next = False
+            return core.ReviewResult("Stopped at the usage cap.", 0.1, 3, True, "error_max_turns")
         return core.ReviewResult(f"# Review {len(self.reviews)}", 0.1, 3, False, "success")
 
     async def send(self, msg):
@@ -133,6 +165,7 @@ class World:
         worker = asyncio.create_task(self.handler.queue.worker())
         await self.handler.queue._queue.join()
         worker.cancel()
+        await settle()
         return msg
 
 
@@ -577,3 +610,136 @@ def test_a_link_that_waited_on_an_invitation_keeps_its_task(env):
 def test_help_names_the_tasks():
     for word in ("summarize", "check the writing", "check the references"):
         assert word in discord_bot.HELP
+
+
+# ---------- state reactions on the requester's message ----------
+
+def test_a_request_gets_eyes_while_its_task_runs_and_a_check_mark_when_the_result_is_posted(env):
+    async def scene(world, ch):
+        msg = ch.post(ALICE, attachments=[Attachment("p.pdf")])
+        world.watched = [msg]
+        await world.send(msg)
+        assert world.seen_while_running == [[[EYES]]]
+        assert msg.reactions == [CHECK] and msg.reacted == [EYES, CHECK]
+    play(scene)
+
+
+def test_eyes_is_on_a_link_before_the_repository_is_fetched(env):
+    async def scene(world, ch):
+        msg, seen = ch.post(ALICE, LINK), []
+        world.github.visible.add("alice/paper")
+        world.github.before_call = lambda: seen.append(list(msg.reactions))
+        await world.send(msg)
+        assert seen == [[EYES]] and msg.reactions == [CHECK]
+    play(scene)
+
+
+def test_eyes_is_on_the_request_before_the_first_reply_is_asked_of_the_model(env):
+    async def scene(world, ch):
+        msg, seen = ch.post(ALICE, attachments=[Attachment("p.pdf")]), []
+
+        async def fake_ask(system, prompt):
+            seen.append(list(msg.reactions))
+            return ""
+
+        env.setattr(replies, "_ask", fake_ask)
+        env.delenv("ACK_STYLE")
+        await world.send(msg)
+        assert seen == [[EYES]]
+    play(scene)
+
+
+def test_a_request_behind_another_task_gets_the_hourglass_until_its_own_task_starts(env):
+    async def scene(world, ch):
+        first = ch.post(ALICE, attachments=[Attachment("p.pdf")])
+        second = ch.post(OWNER, attachments=[Attachment("q.pdf")])
+        world.watched = [first, second]
+        await world.handler.handle(first)
+        await world.handler.handle(second)
+        await settle()
+        assert (first.reactions, second.reactions) == ([EYES], [HOURGLASS])
+        await world.send(ch.post(ALICE, "hello"))                    # runs both tasks
+        assert world.seen_while_running == [[[EYES], [HOURGLASS]], [[CHECK], [EYES]]]
+        assert (first.reactions, second.reactions) == ([CHECK], [CHECK])
+    play(scene)
+
+
+def test_a_failed_task_leaves_a_warning_on_the_request(env):
+    async def scene(world, ch):
+        world.fail_next = True
+        msg = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert msg.reactions == [WARNING]
+    play(scene)
+
+
+def test_a_message_that_only_gets_a_fixed_reply_gets_no_reaction(env):
+    async def scene(world, ch):
+        sent = [await world.send(ch.post(ALICE, "hi, what can you do?")),                # the help text
+                await world.send(ch.post(STRANGER, attachments=[Attachment("p.pdf")])),  # not on the allowlist
+                await world.send(ch.post(ALICE, attachments=[Attachment("notes.txt")])),
+                await world.send(ch.post(ALICE, "done")),                                # nothing is waiting
+                await world.send(ch.post(ALICE, "re-review"))]                           # no paper to find
+        assert [len(m.said) for m in sent] == [1] * 5 and world.reviews == []
+        assert [m.reacted for m in sent] == [[]] * 5
+    play(scene)
+
+
+def test_a_request_that_ends_in_an_access_request_loses_its_eyes_and_gets_no_other_reaction(env):
+    async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, LINK))
+        assert "`review-bot`" in msg.said[0] and world.reviews == []
+        assert msg.reacted == [EYES] and msg.reactions == []
+    play(scene)
+
+
+def test_a_retried_access_request_reacts_on_the_message_that_said_done(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, LINK))
+        world.github.visible.add("alice/paper")
+        done = await world.send(ch.post(ALICE, "done"))
+        assert len(world.reviews) == 1
+        assert first.reactions == [] and done.reactions == [CHECK]
+    play(scene)
+
+
+def test_a_request_the_queue_refuses_loses_its_eyes(env):
+    async def scene(world, ch):
+        world.handler.queue = core.ReviewQueue(review_fn=world._review, maxsize=1)
+        first = ch.post(ALICE, attachments=[Attachment("p.pdf")])
+        again = ch.post(ALICE, attachments=[Attachment("p.pdf")])     # Alice already has a task under way
+        other = ch.post(OWNER, attachments=[Attachment("q.pdf")])     # the queue is full
+        for msg in (first, again, other):
+            await world.handler.handle(msg)
+        await settle()
+        assert "already" in again.said[0] and "full" in other.said[0]
+        assert (first.reactions, again.reactions, other.reactions) == ([EYES], [], [])
+        assert again.reacted == [EYES] and other.reacted == [EYES]
+    play(scene)
+
+
+def test_a_request_whose_attachment_cannot_be_saved_loses_its_eyes(env):
+    async def scene(world, ch):
+        class Gone(Attachment):
+            async def save(self, path):
+                raise RuntimeError("the message was deleted")
+
+        msg = ch.post(ALICE, attachments=[Gone("p.pdf")])
+        with pytest.raises(RuntimeError):
+            await world.handler.handle(msg)
+        await settle()
+        assert msg.reacted == [EYES] and msg.reactions == []
+    play(scene)
+
+
+def test_a_task_runs_when_discord_refuses_the_reaction_and_that_is_logged_once_per_channel(env, capsys):
+    async def scene(world, ch):
+        other = Channel(id=600)
+        ch.react_error = other.react_error = RuntimeError("403 Forbidden: Missing Permissions")
+        sent = [await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")])),
+                await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")])),
+                await world.send(other.post(ALICE, attachments=[Attachment("p.pdf")]))]
+        assert [m.replies[-1].attachments[0].filename for m in sent] == ["review-p.md"] * 3
+        assert [m.reactions for m in sent] == [[]] * 3
+    play(scene)
+    lines = [line for line in capsys.readouterr().out.splitlines() if "react" in line]
+    assert len(lines) == 2 and "500" in lines[0] and "600" in lines[1] and "Forbidden" in lines[0]

@@ -5,8 +5,9 @@ mention format. `Front` turns one Slack event (a dict) into a call to `Handler`:
 events that are not for the bot, handles a message once even when Slack sends it as both
 `app_mention` and `message`, refuses strangers before any download, downloads the one paper,
 and posts first replies and the result in a thread on the requester's message. A message that
-becomes a task carries one state reaction of the bot: eyes, the hourglass while the task waits
-behind another, then a check mark or a warning. When
+asks for a task carries one state reaction of the bot (bot/reactions.py): eyes as soon as it is
+seen to be a task request, the hourglass while the task waits behind another, then a check mark
+or a warning; the eyes come off again if no task starts. When
 "re-review" is said inside a thread, it reads that thread for the most recent paper an
 allowlisted member sent there and the bot's most recent complete review in it, so co-authors
 in a thread can ask about each other's paper. Another task named in a thread without a paper
@@ -18,7 +19,6 @@ remove a reaction.
 
 from __future__ import annotations
 
-import asyncio
 import html
 import re
 import urllib.parse
@@ -29,6 +29,7 @@ from typing import Awaitable, Callable, Mapping, Sequence
 
 import chat_logic
 import core
+import reactions
 from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 
 # The shared wording is re-exported so the adapter and the tests only import this module.
@@ -60,10 +61,9 @@ ThreadFn = Callable[[str, str], Awaitable[Sequence[Mapping]]]
 # (channel, the message's ts, emoji name) -> adds or removes the bot's reaction; raises if Slack refuses.
 ReactFn = Callable[[str, str, str], Awaitable[object]]
 
-# The state reaction a requester's message carries for each state of its job. A job that
-# starts after waiting gets the eyes back, so the hourglass is there only while it waits.
-STATE_REACTIONS = {core.SUBMITTED: "eyes", core.QUEUED: "hourglass_flowing_sand", core.STARTED: "eyes",
-                   core.FINISHED: "white_check_mark", core.FAILED: "warning"}
+# Slack's names for the state reactions.
+STATE_REACTIONS = {reactions.EYES: "eyes", reactions.HOURGLASS: "hourglass_flowing_sand",
+                   reactions.CHECK: "white_check_mark", reactions.WARNING: "warning"}
 
 
 def plain(text: str | None) -> str:
@@ -168,7 +168,6 @@ class Front:
                  unreact: ReactFn | None = None) -> None:
         self.handler, self.download, self.post, self.upload = handler, download, post, upload
         self.thread, self.react, self.unreact = thread, react, unreact
-        self._reacting: set[asyncio.Task] = set()    # reaction changes under way, kept so they are not dropped
         self._react_refused: set[str] = set()        # channels where a refused reaction was already logged
         self._seen: deque[tuple[str, str]] = deque(maxlen=500)   # (channel, ts) of the messages handled
         # Member IDs of test bots: the only bots answered, and they still have to be on the allowlist.
@@ -272,36 +271,18 @@ class Front:
                 print(f"could not react in Slack channel {channel}: {type(e).__name__}: {e}"[:300])
 
     def _state_reaction(self, channel: str, ts: str) -> core.StateFn | None:
-        """The state callback for the job of the message at (channel, ts): it keeps the bot's one
-        state reaction on that message in step with the job. None if the front can't react.
-        The callback returns at once; each change waits for the one before it, so the reactions
-        reach Slack in the order of the states."""
+        """The state callback for the request in the message at (channel, ts): it keeps the bot's
+        one state reaction on that message in step with the request. None if the front can't react."""
         if self.react is None:
             return None
-        shown: str | None = None                     # the state reaction on the message now
-        last: asyncio.Task | None = None
 
-        async def change(name: str, after: asyncio.Task | None) -> None:
-            nonlocal shown
-            if after is not None:
-                await after
-            if name == shown:
-                return
-            if shown:
-                await self._reaction(self.unreact, channel, ts, shown)
+        async def add(name: str) -> None:
             await self._reaction(self.react, channel, ts, name)
-            shown = name
 
-        def on_state(state: str) -> None:
-            nonlocal last
-            name = STATE_REACTIONS.get(state)
-            if name is None:
-                return
-            last = asyncio.ensure_future(change(name, last))
-            self._reacting.add(last)
-            last.add_done_callback(self._reacting.discard)
+        async def remove(name: str) -> None:
+            await self._reaction(self.unreact, channel, ts, name)
 
-        return on_state
+        return reactions.state_reaction(STATE_REACTIONS, add, remove)
 
     async def on_event(self, event: Mapping, bot_id: str | None) -> None:
         """Handle one `message` or `app_mention` event. bot_id is the bot's own member ID."""

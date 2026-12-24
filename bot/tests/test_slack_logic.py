@@ -44,10 +44,12 @@ class GitHub:
     """Stands in for core.fetch_github: repositories are invisible until listed in `visible`."""
 
     def __init__(self):
-        self.visible, self.calls = set(), []
+        self.visible, self.calls, self.before_call = set(), [], None
 
     def __call__(self, link, dest, *, requester_is_owner=False):
         self.calls.append((link.label, requester_is_owner))
+        if self.before_call:
+            self.before_call()
         if f"{link.owner}/{link.repo}" not in self.visible:
             raise core.AccessNeeded(link, "review-bot")
         path = Path(dest) / "repo.zip"
@@ -469,9 +471,41 @@ def test_a_message_that_starts_no_task_gets_no_reaction(env):
         await world.get(dm(text="hi, what can you do?", ts="1.1"))               # the help text
         await world.get(dm(user="U9", files=[pdf()], ts="1.2"))                  # not on the allowlist
         await world.get(dm(files=[pdf("big.pdf", core.MAX_FILE_BYTES + 1)], ts="1.3"))
-        await world.get(dm(text=LINK, ts="1.4"))                                 # an access request
+        await world.get(dm(text="done", ts="1.4"))                               # nothing is waiting
         assert len(world.posts) == 4 and world.reviews == []
         assert world.reacted == [] and world.reactions == {}
+    play(scene)
+
+
+def test_eyes_is_on_a_link_before_the_repository_is_fetched(env):
+    async def scene(world):
+        seen = []
+        world.github.visible.add("alice/paper")
+        world.github.before_call = lambda: seen.append({at: list(names) for at, names in world.reactions.items()})
+        await world.get(dm(text=LINK))
+        assert seen == [{("D1", "100.1"): [EYES]}]
+        assert world.reactions == {("D1", "100.1"): [CHECK]}
+    play(scene)
+
+
+def test_a_request_that_ends_in_an_access_request_loses_its_eyes_and_gets_no_other_reaction(env):
+    async def scene(world):
+        await world.get(dm(text=LINK))
+        assert "review-bot" in world.posts[-1][2] and world.reviews == []
+        assert world.reacted == [("D1", "100.1", EYES)]
+        assert world.reactions == {("D1", "100.1"): []}
+    play(scene)
+
+
+def test_a_request_whose_repository_cannot_be_fetched_loses_its_eyes(env):
+    async def scene(world):
+        def broken(link, dest, *, requester_is_owner=False):
+            raise core.SourceError("That repository has no paper in it.")
+
+        world.handler.fetch = broken
+        await world.get(dm(text=LINK))
+        assert world.reviews == [] and world.reacted == [("D1", "100.1", EYES)]
+        assert world.reactions == {("D1", "100.1"): []}
     play(scene)
 
 
@@ -481,7 +515,19 @@ def test_a_request_refused_because_the_requester_has_a_task_under_way_gets_no_re
         await world.front.on_event(dm(files=[pdf()], ts="1.2"), BOT)
         await settle()
         assert "already" in world.posts[-1][2]
-        assert world.reactions == {("D1", "1.1"): [EYES]}
+        assert world.reactions == {("D1", "1.1"): [EYES], ("D1", "1.2"): []}
+        assert world.reacted == [("D1", "1.1", EYES), ("D1", "1.2", EYES)]
+    play(scene)
+
+
+def test_a_request_refused_because_the_queue_is_full_loses_its_eyes(env):
+    async def scene(world):
+        world.handler.queue = core.ReviewQueue(review_fn=world._review, maxsize=1)
+        await world.front.on_event(dm(user="U1", files=[pdf()], ts="1.1"), BOT)
+        await world.front.on_event(dm(user="U2", files=[pdf()], ts="1.2"), BOT)
+        await settle()
+        assert "full" in world.posts[-1][2]
+        assert world.reactions == {("D1", "1.1"): [EYES], ("D1", "1.2"): []}
     play(scene)
 
 
@@ -491,7 +537,7 @@ def test_a_retried_access_request_reacts_on_the_message_that_said_done(env):
         world.github.visible.add("alice/paper")
         await world.get(dm(text="done", ts="1.2"))
         assert len(world.reviews) == 1
-        assert world.reactions == {("D1", "1.2"): [CHECK]}
+        assert world.reactions == {("D1", "1.1"): [], ("D1", "1.2"): [CHECK]}
     play(scene)
 
 
