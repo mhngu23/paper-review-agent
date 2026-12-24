@@ -102,8 +102,8 @@ HELP_LINES = ("In a channel where this bot's owner turned it on, a paper I revie
               're-review in its thread when its repository changes, "deadline <date>" there sets a deadline I remind '
               'you of, and on Monday I post a digest of the watched papers that changed. "stop watching" ends it.')
 # The answers to "deadline <date>" and "stop watching" that `set_deadline` does not give.
-WATCHING_OFF = ("Watching is off in this channel, so I did not save a deadline. The owner of this bot has to turn "
-                "it on here first.")
+WATCHING_OFF = ("Watching is off here, so I did not save a deadline. The owner of this bot has to turn it on for "
+                "the channel first; a direct message is never watched.")
 NOT_WATCHED = "No paper is watched in this thread, so there is nothing to stop."
 STOPPED = ("I've stopped watching the paper of this thread: no more offers, reminders or digest entries for it. "
            "A new review of it here starts it again.")

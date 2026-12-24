@@ -11,6 +11,7 @@ import contextlib
 import itertools
 import sys
 import types
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ import core  # noqa: E402
 import discord_bot  # noqa: E402
 import discussion  # noqa: E402
 import replies  # noqa: E402
+import watching  # noqa: E402
 
 LINK = "https://github.com/alice/paper"
 EYES, HOURGLASS, CHECK, WARNING = "\U0001F440", "\u23F3", "\u2705", "\u26A0\uFE0F"    # the emoji Discord shows
@@ -64,6 +66,7 @@ class Reference:
 class Message:
     def __init__(self, channel, author, content="", attachments=(), reply_to=None, mentions=()):
         self.id = next(_ids)
+        self.jump_url = f"https://discord.test/{channel.id}/{self.id}"
         self.channel, self.author, self.content = channel, author, content
         self.attachments, self.mentions = list(attachments), list(mentions)
         self.reference = Reference(reply_to) if reply_to else None
@@ -225,16 +228,19 @@ class World:
     `discussed` lists what each discussion reply was written from: the conversation and the paper
     (its name and bytes, None without one); `answer` is the reply, `discuss_error` what the
     discussion raises instead; `typing_seen` is how many typing indicators were on in `typing_in`
-    during each. `held`, when set to an asyncio.Event, keeps each review running until it is set."""
+    during each. `held`, when set to an asyncio.Event, keeps each review running until it is set.
+    `watching`, when given, is the handler's watched papers and `at` the time it goes by; `tick`
+    posts what is due into the places it is given, as the client's timer would."""
 
-    def __init__(self):
+    def __init__(self, watching=None):
+        self.at = None
         self.github, self.reviews, self.tasks = GitHub(), [], []
         self.watched, self.seen_while_running, self.fail_next = [], [], False
         self.stages, self.now = [], 0.0          # (seconds since the one before, stage) of each task; the clock
         queue = core.ReviewQueue(review_fn=self._review, clock=lambda: self.now, later=lambda delay, fn: None)
         self.discussed, self.answer, self.discuss_error, self.held = [], "Section 4 has it.", None, None
         self.typing_in, self.typing_seen = None, []
-        self.handler = discord_bot.Handler(queue, fetch=self.github,
+        self.handler = discord_bot.Handler(queue, fetch=self.github, watching=watching, clock=lambda: self.at,
                                            discussions=discussion.Discussions(self._discuss))
         self.handler.me = BOT
 
@@ -261,6 +267,20 @@ class World:
             self.fail_next = False
             return core.ReviewResult("Stopped at the usage cap.", 0.1, 3, True, "error_max_turns")
         return core.ReviewResult(f"# Review {len(self.reviews)}", 0.1, 3, False, "success")
+
+    async def tick(self, *places):
+        """One round of the timer. What is due is sent to the one of `places` (channels and
+        threads) it is for; anything for another place is listed in `lost`."""
+        self.lost = []
+
+        async def send(place_id, text):
+            place = next((p for p in places if p.id == place_id), None)
+            if place is None:
+                self.lost.append((place_id, text))
+                raise Refused("404 Not Found: Unknown Channel", code=10003)
+            await place.send(text)
+
+        await self.handler.tick(send)
 
     async def send(self, msg):
         """Deliver msg to the bot and let any review it started finish."""
@@ -1438,3 +1458,331 @@ def test_only_the_latest_results_of_a_conversation_are_read(env):
     ("again, I disagree with the point about baselines in the second section", False)])
 def test_talking_about_the_review_is_not_asking_for_a_re_review(said, asks):
     assert bool(discord_bot.REREVIEW_WORDS.search(said)) is asks
+
+
+# ---------- watched papers ----------
+
+TZ = timezone(timedelta(hours=7))
+THU = datetime(2026, 12, 24, 10, 0, tzinfo=TZ)      # a Thursday
+
+
+class Commits:
+    """Stands in for both GitHub lookups of `Watching`: `head` maps a repository to its latest commit."""
+
+    def __init__(self):
+        self.head, self.asked = {"alice/paper": "aaa"}, []
+
+    def latest(self, repository, branch):
+        self.asked.append((repository, branch))
+        return self.head[repository]
+
+    def since(self, repository, base, head):
+        return 2
+
+
+@pytest.fixture
+def watch(env, tmp_path):
+    """Watching is on in channel 500 (and, wrongly, named for the DM channel 700). Calling it
+    gives a World whose handler has watched papers in a temporary file; every World it gives
+    reads the same file, as after a restart. `watch.commits` is the fake GitHub."""
+    env.setenv("DISCORD_WATCH_CHANNEL_IDS", "500, 700")
+    commits = Commits()
+
+    def world():
+        w = World(watching.Watching(tmp_path / "watched.json", latest_commit=commits.latest,
+                                    commits_since=commits.since, log=lambda line: None))
+        w.at = THU
+        w.github.visible.add("alice/paper")
+        return w
+
+    world.commits = commits
+    return world
+
+
+def run(scene):
+    return asyncio.run(scene())
+
+
+def is_watched(world, channel, thread):
+    return world.handler.watching.is_watched("discord", str(channel.id), str(thread.id))
+
+
+def offers(place):
+    return [t for t in place.texts if "has new commits" in t]
+
+
+def test_a_review_in_a_channel_with_watching_on_ends_with_the_watched_line_and_an_offer_follows_new_commits(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, f"{LINK}/tree/main/paper"))
+        assert first.result.content.startswith(f"{ALICE.mention} Review ready")
+        assert first.result.content.endswith(watching.WATCHED_LINE)
+        assert watch.commits.asked == [("alice/paper", "main")]
+        await world.tick(ch, first.thread)
+        assert offers(first.thread) == []
+
+        watch.commits.head["alice/paper"] = "bbb"
+        world.at = THU + timedelta(days=1)
+        await world.tick(ch, first.thread)
+        assert first.thread.texts[-1] == watching.OFFER_TEXT.format(name="alice/paper@main/paper", date="24 Dec 2026")
+        assert offers(ch) == [] and len(world.reviews) == 1, "an offer starts nothing"
+    run(scene)
+
+
+def test_a_paper_sent_as_a_file_is_watched_without_a_repository(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("draft.pdf")]))
+        assert first.result.content.endswith(watching.WATCHED_LINE)
+        world.at = THU + timedelta(days=1)
+        await world.tick(ch, first.thread)
+        assert watch.commits.asked == []
+        said = (await world.send(first.thread.post(ALICE, "deadline 15 Jan"))).said
+        assert said == ["Deadline for `draft.pdf`: Friday 15 January 2027. I'll post a reminder in this thread "
+                        "7 and 2 days before."]
+    run(scene)
+
+
+def test_a_summary_or_an_incomplete_review_is_not_watched_and_says_nothing_about_it(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        summary = await world.send(ch.post(ALICE, "summarize", attachments=[Attachment("p.pdf")]))
+        world.fail_next = True
+        failed = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert summary.result.content == f"{ALICE.mention} Summary ready for `p.pdf`."
+        assert "watch" not in failed.result.content
+        assert not is_watched(world, ch, summary.thread) and not is_watched(world, ch, failed.thread)
+    run(scene)
+
+
+def test_where_watching_is_off_the_first_review_result_of_a_channel_says_once_that_it_exists(watch):
+    async def scene():
+        world, other = watch(), Channel(id=600)
+        first = await world.send(other.post(ALICE, attachments=[Attachment("p.pdf")]))
+        told = first.result.content
+        second = await world.send(first.thread.post(ALICE, "re-review"))
+        third = await watch().send(other.post(ALICE, attachments=[Attachment("p.pdf")]))
+        plain = f"{ALICE.mention} Review ready for `p.pdf`."
+        assert told.startswith(plain) and told.endswith(watching.EXISTS_LINE)
+        assert second.result.content == plain and third.result.content == plain
+        assert not is_watched(world, other, first.thread)
+    run(scene)
+
+
+def test_a_dm_is_never_watched_even_when_the_setting_names_it(watch):
+    async def scene():
+        world, dm = watch(), Channel(id=700, dm=True)
+        first = await world.send(dm.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert first.result.content == f"{ALICE.mention} Review ready for `p.pdf`."
+        assert not is_watched(world, dm, dm)
+        assert (await world.send(dm.post(ALICE, "deadline 15 Jan"))).said == [watching.WATCHING_OFF]
+    run(scene)
+
+
+def test_deadline_in_the_thread_of_a_watched_paper_is_read_back_with_no_model_run_and_no_reaction(watch, model):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, LINK))
+        calls = len(model.calls)
+        asked = await world.send(first.thread.post(ALICE, "deadline 15 Jan"))
+        assert asked.said == ["Deadline for `alice/paper`: Friday 15 January 2027. I'll post a reminder in this "
+                              "thread 7 and 2 days before."]
+        again = await world.send(first.thread.post(ALICE, "Deadline: 2027-01-20"))
+        assert "Wednesday 20 January 2027 (it was 15 Jan 2027)" in again.said[0]
+        unread = await world.send(first.thread.post(ALICE, "deadline soonish"))
+        assert "`15 Jan`" in unread.said[0]
+        assert len(model.calls) == calls and asked.reacted == [] and world.discussed == [] and len(world.reviews) == 1
+    run(scene)
+
+
+def test_stop_watching_from_the_owner_ends_the_offers(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, LINK))
+        stop = await world.send(first.thread.post(OWNER, "stop watching"))
+        assert stop.said == [watching.STOPPED] and stop.reacted == [] and world.discussed == []
+        watch.commits.head["alice/paper"] = "bbb"
+        world.at = THU + timedelta(days=1)
+        await world.tick(ch, first.thread)
+        assert offers(first.thread) == []
+        assert (await world.send(first.thread.post(ALICE, "stop watching"))).said == [watching.NOT_WATCHED]
+    run(scene)
+
+
+def test_a_stranger_cannot_use_the_control_words(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, LINK))
+        said = (await world.send(first.thread.post(STRANGER, "stop watching"))).said
+        assert "allowlist" in said[0] and is_watched(world, ch, first.thread)
+    run(scene)
+
+
+def test_a_control_word_said_in_the_channel_as_a_reply_acts_on_the_paper_of_that_thread(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, LINK))
+        to_request = await world.send(ch.post(ALICE, "deadline 15 Jan", reply_to=first))
+        assert to_request.said[0].startswith("Deadline for `alice/paper`: Friday 15 January 2027")
+        to_bot = await world.send(ch.post(ALICE, "stop watching", reply_to=first.replies[0]))
+        assert to_bot.said == [watching.STOPPED] and not is_watched(world, ch, first.thread)
+        assert len(world.reviews) == 1 and ch.thread_attempts == ["alice/paper"]
+    run(scene)
+
+
+def test_deadline_where_watching_is_off_says_the_owner_has_to_turn_it_on(watch):
+    async def scene():
+        world, other = watch(), Channel(id=600)
+        first = await world.send(other.post(ALICE, attachments=[Attachment("p.pdf")]))
+        asked = await world.send(first.thread.post(ALICE, "deadline 15 Jan"))
+        assert asked.said == [watching.WATCHING_OFF] and world.discussed == []
+    run(scene)
+
+
+def test_deadline_in_a_thread_without_a_watched_paper_says_so(watch):
+    async def scene():
+        ch = Channel()
+        first = await World().send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))    # before watching was on
+        world = watch()
+        asked = await world.send(first.thread.post(ALICE, "deadline 15 Jan"))
+        assert asked.said == ["No paper is watched in this thread, so there is no deadline to set."]
+        assert world.discussed == []
+    run(scene)
+
+
+def test_a_handler_without_watched_papers_treats_the_control_words_as_before(env):
+    async def scene(world, ch):
+        env.setenv("DISCORD_WATCH_CHANNEL_IDS", "500")
+        assert (await world.send(ch.post(ALICE, "deadline 15 Jan"))).said == [discord_bot.HELP]
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert first.result.content == f"{ALICE.mention} Review ready for `p.pdf`."
+        assert (await world.send(first.thread.post(ALICE, "stop watching"))).said == ["Section 4 has it."]
+        await world.tick(ch)
+        assert world.lost == []
+    play(scene)
+
+
+def test_the_first_tick_introduces_watching_once_in_each_channel_that_has_it_on(watch, capsys):
+    async def scene():
+        world, ch = watch(), Channel()
+        await world.tick(ch)
+        assert ch.texts == [watching.INTRODUCTION_TEXT]
+        assert world.lost == [(700, watching.INTRODUCTION_TEXT)], "the client refuses a DM channel"
+        await world.tick(ch)
+        await watch().tick(ch)
+        assert ch.texts == [watching.INTRODUCTION_TEXT]
+    run(scene)
+    assert capsys.readouterr().out.count("could not post the introduction") == 1
+
+
+def test_a_reminder_goes_in_the_papers_thread_and_the_monday_digest_in_the_channel(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, LINK))
+        review = first.result
+        await world.tick(ch, first.thread)                               # the introduction
+        await world.send(first.thread.post(ALICE, "deadline 4 Jan"))
+        world.at = datetime(2026, 12, 28, 9, 0, tzinfo=TZ)               # Monday 09:00, 7 days before
+        await world.tick(ch, first.thread)
+        assert first.thread.texts[-1].startswith("`alice/paper` is due in 7 days")
+        assert ch.texts[-1].startswith("Watched papers this week:")
+        assert f"review: {review.jump_url}" in ch.texts[-1]
+    run(scene)
+
+
+def test_a_post_that_fails_is_logged_and_the_other_messages_still_go_out(watch, capsys):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, LINK))
+        await world.send(first.thread.post(ALICE, "deadline 4 Jan"))
+        world.at = datetime(2026, 12, 28, 9, 0, tzinfo=TZ)
+        first.thread.send_error = Refused("403 Forbidden: Missing Access")
+        await world.tick(ch, first.thread)
+        assert ch.texts[-2] == watching.INTRODUCTION_TEXT and ch.texts[-1].startswith("Watched papers this week:")
+    run(scene)
+    out = capsys.readouterr().out
+    assert "could not post the reminder in Discord channel 500" in out and "Missing Access" in out
+
+
+def test_only_messages_for_discord_channels_with_watching_on_are_posted(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        for platform, channel in (("slack", "500"), ("discord", "600")):
+            world.handler.watching.record_review(platform=platform, channel=channel, thread="900", name="alice/paper",
+                                                 review="", link="x", now=THU, repository="alice/paper", commit="000")
+        await world.tick(ch)
+        assert ch.texts == [watching.INTRODUCTION_TEXT] and [place for place, _ in world.lost] == [700]
+    run(scene)
+
+
+def test_when_no_thread_could_be_opened_the_paper_is_watched_in_the_channel(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        ch.thread_error = Refused("403 Forbidden: Missing Permissions")
+        first = await world.send(ch.post(ALICE, LINK))
+        assert first.result.content.endswith(watching.WATCHED_LINE) and is_watched(world, ch, ch)
+        watch.commits.head["alice/paper"] = "bbb"
+        world.at = THU + timedelta(days=1)
+        await world.tick(ch)
+        assert len(offers(ch)) == 1
+    run(scene)
+
+
+async def offered(watch, world, ch):
+    """A reviewed repository whose thread now ends with the bot's offer; returns (request, offer)."""
+    first = await world.send(ch.post(ALICE, LINK))
+    watch.commits.head["alice/paper"] = "bbb"
+    world.at = THU + timedelta(days=1)
+    await world.tick(ch, first.thread)
+    assert offers(first.thread) == [first.thread.texts[-1]]
+    return first, first.thread.messages[-1]
+
+
+@pytest.mark.parametrize("as_reply", [True, False])
+def test_an_offer_is_accepted_by_saying_re_review_to_the_bot_in_its_thread(watch, as_reply):
+    async def scene():
+        world, ch = watch(), Channel()
+        first, offer = await offered(watch, world, ch)
+        again = await world.send(first.thread.post(ALICE, "re-review", reply_to=offer if as_reply else None))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("repo.zip", None), ("repo.zip", "# Review 1")]
+        assert again.result.channel is first.thread and again.result.content.endswith(watching.WATCHED_LINE)
+
+        watch.commits.head["alice/paper"] = "ccc"                         # the re-review cleared the offer
+        world.at = THU + timedelta(days=2)
+        await world.tick(ch, first.thread)
+        assert "since my review of 25 Dec 2026" in first.thread.texts[-1] and len(offers(first.thread)) == 2
+    run(scene)
+
+
+def test_a_reminder_as_the_latest_message_does_not_stand_in_for_the_paper_or_the_review(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, LINK))
+        await world.send(first.thread.post(ALICE, "deadline 31 Dec"))
+        world.at = datetime(2026, 12, 29, 9, 0, tzinfo=TZ)               # 2 days before
+        await world.tick(ch, first.thread)
+        reminder = first.thread.messages[-1]
+        assert reminder.content.startswith("`alice/paper` is due in 2 days")
+        await world.send(first.thread.post(ALICE, "re-review", reply_to=reminder))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("repo.zip", None), ("repo.zip", "# Review 1")]
+    run(scene)
+
+
+def test_the_bots_own_unprompted_messages_never_start_anything_and_are_the_bots_in_a_discussion(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first, offer = await offered(watch, world, ch)
+        assert ch.texts[-1] == watching.INTRODUCTION_TEXT
+        for own in (offer, ch.messages[-1], first.thread.post(BOT, "re-review")):
+            await world.send(own)
+            assert own.said == [] and own.reacted == []
+        assert len(world.reviews) == 1 and world.discussed == []
+        asked = await world.send(first.thread.post(ALICE, "why do you say there is no ablation?"))
+        assert asked.said == ["Section 4 has it."]
+        assert f"\n\nbot: {offer.content}\n\n" in world.discussed[0]["conversation"]
+    run(scene)
+
+
+def test_help_mentions_watched_papers_deadlines_stop_watching_and_the_digest():
+    for words in ("watched paper", '"deadline <date>"', '"stop watching"', "Monday", "digest"):
+        assert words in discord_bot.HELP

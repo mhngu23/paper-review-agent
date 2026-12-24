@@ -45,6 +45,19 @@ from the conversation alone, never an access request. The reply is a reply to th
 when it is long, with typing shown meanwhile; no reaction, no first reply, no progress updates,
 and it does not wait behind a review. A failed one is one fixed apology.
 
+Watched papers (bot/watching.py), for a `Handler` that was given a `Watching`: in a channel named
+in DISCORD_WATCH_CHANNEL_IDS (a thread belongs to its parent channel) a complete review or
+re-review makes its paper a watched paper of the thread the result is in (of the channel, when
+no thread could be opened), and the message with the result ends with the line that says so. In
+any other server channel the first review result ends, once, with the line that watching
+exists. A DM is never watched. "deadline <date>" and "stop watching" are answered with fixed
+text, before discussion, with no model call, no typing and no reaction: in the paper's thread,
+or in the channel as a reply to the request or to the bot's message about it. `Handler.tick`,
+which the client's timer calls at start and every 6 hours, sends what is due: an offer or a
+reminder in the paper's thread, the digest and the one introduction in the channel. A message
+that cannot be sent is logged and the others still go out. All of these are the bot's own
+messages: they start nothing.
+
 Other bots are ignored, except the test bots listed in DISCORD_TEST_BOT_IDS, which are
 treated like any requester (they still have to be on the allowlist).
 
@@ -64,7 +77,9 @@ import io
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
+from typing import Awaitable, Callable
 
 import discord
 from dotenv import load_dotenv
@@ -74,6 +89,7 @@ import core  # noqa: E402
 import discussion  # noqa: E402
 import reactions  # noqa: E402
 import replies  # noqa: E402
+import watching as watched  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
@@ -83,7 +99,7 @@ HELP = ("Send me a paper in a DM, or @mention me with it: attach a .pdf, .docx, 
         "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "
         "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
         "To review something again, reply to it "
-        f"(or to my review) and mention me, or just say \"re-review\". {CONSENT_NOTE}")
+        f"(or to my review) and mention me, or just say \"re-review\". {watched.HELP_LINES} {CONSENT_NOTE}")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")
@@ -98,6 +114,8 @@ HISTORY_LIMIT = 50
 THREAD_NAME_LIMIT = 100          # Discord's limit on a thread's name
 TEXT_LIMIT = 2000                # Discord's limit on a message's text
 RESULTS_READ = 3                 # the latest results of a conversation whose files are read for a discussion
+WATCH_SETTING = "DISCORD_WATCH_CHANNEL_IDS"   # the channel IDs where watching is on; empty = nowhere
+WATCH_PLATFORM = "discord"                    # how this front end's watched papers are marked
 HAS_THREAD = 160004              # Discord's error code: "a thread has already been created for this message"
 # Discord's emoji for the state reactions.
 STATE_REACTIONS = {reactions.EYES: "\N{EYES}", reactions.HOURGLASS: "\N{HOURGLASS WITH FLOWING SAND}",
@@ -109,8 +127,13 @@ class Handler:
     """What the bot does with one message. `me` is the bot's own user, set once logged in."""
 
     def __init__(self, queue: core.ReviewQueue, *, fetch=core.fetch_github,
-                 discussions: discussion.Discussions | None = None) -> None:
+                 discussions: discussion.Discussions | None = None, watching: watched.Watching | None = None,
+                 clock: Callable[[], datetime] | None = None) -> None:
         self.queue, self.fetch, self.me = queue, fetch, None
+        # Watched papers: none unless the client gives a Watching. The time is the owner's local time.
+        self.watching = watching
+        self.clock = clock or (lambda: datetime.now().astimezone())
+        self.watch_channels = core.id_set(WATCH_SETTING)
         self.discussions = discussions or discussion.Discussions()   # a fake discussion function in tests
         self.allowed_users = core.id_set("DISCORD_ALLOWED_USER_IDS")
         self.allowed_channels = core.id_set("DISCORD_ALLOWED_CHANNEL_IDS")
@@ -423,6 +446,88 @@ class Handler:
             print(f"could not post a discussion reply in Discord channel {msg.channel.id}: "
                   f"{type(e).__name__}: {e}"[:300])
 
+    # ---------- watched papers ----------
+
+    @staticmethod
+    def _watch_key(place) -> tuple[str, str]:
+        """(channel, thread) a watched paper is kept under for a result posted in place. A thread
+        belongs to its parent channel; a result in the channel itself has the channel as both."""
+        return str(getattr(place, "parent_id", None) or place.id), str(place.id)
+
+    def _watching_on(self, msg) -> bool:
+        """True where the owner turned watching on. Never in a DM, whatever the setting says."""
+        return (self.watching is not None and msg.guild is not None
+                and self._watch_key(msg.channel)[0] in self.watch_channels)
+
+    async def _closing(self, msg, result: core.ReviewResult) -> tuple[str, bool]:
+        """(the line the result's message ends with, whether its paper becomes a watched paper).
+        Only a complete review counts, and never in a DM. Where watching is off the line that it
+        exists is given once per channel."""
+        if (self.watching is None or msg.guild is None or result.is_error
+                or result.task != core.tasks.DEFAULT):
+            return "", False
+        if self._watching_on(msg):
+            return watched.WATCHED_LINE, True
+        try:
+            first = await asyncio.to_thread(self.watching.once, WATCH_PLATFORM, self._watch_key(msg.channel)[0],
+                                            watched.TOLD)
+        except Exception as e:
+            print(f"could not use the watched papers for Discord channel {msg.channel.id}: "
+                  f"{type(e).__name__}: {e}"[:300])
+            first = False
+        return (watched.EXISTS_LINE if first else ""), False
+
+    async def _record(self, msg, sent, label: str, result: core.ReviewResult, link) -> None:
+        """The review in the message `sent` makes its paper a watched paper of the place it was
+        sent in. Never raises: the review is posted already."""
+        try:
+            channel, thread = self._watch_key(sent.channel)
+            await asyncio.to_thread(
+                self.watching.record_review, platform=WATCH_PLATFORM, channel=channel, thread=thread, name=label,
+                review=result.text, link=getattr(sent, "jump_url", "") or "", now=self.clock(),
+                repository=f"{link.owner}/{link.repo}" if link is not None else None,
+                branch=link.ref if link is not None else None)
+        except Exception as e:
+            print(f"could not record the review in Discord channel {msg.channel.id} as a watched paper: "
+                  f"{type(e).__name__}: {e}"[:300])
+
+    async def _control(self, msg, referenced, word: tuple[str, str]) -> None:
+        """Carry out "deadline <date>" or "stop watching" and reply with the fixed answer. The
+        paper is that of the thread msg is in; for a message in a server channel, that of the
+        thread on the message it replies to (or on the request the bot's message there answered),
+        else that of the channel."""
+        places = [msg.channel]
+        if msg.guild is not None and getattr(msg.channel, "parent_id", None) is None and referenced is not None:
+            for anchor in (referenced, await self._request_of(referenced) if self._mine(referenced) else None):
+                thread = await self._thread_of(anchor) if anchor is not None else None
+                if thread is not None:
+                    places.insert(0, thread)
+                    break
+        keys = [self._watch_key(place) for place in places]
+        channel, thread = next((key for key in keys if self.watching.is_watched(WATCH_PLATFORM, *key)), keys[0])
+        answer = await asyncio.to_thread(self.watching.control, WATCH_PLATFORM, channel, thread, word,
+                                         self.clock(), on=self._watching_on(msg))
+        await msg.reply(answer)                    # fixed text: no model call
+        replies.reply_sent()
+
+    async def tick(self, send: Callable[[int, str], Awaitable[object]]) -> None:
+        """Send what is due for the watched papers now: the introduction of each channel that
+        has not had it, then what `Watching.tick` returns. Only for Discord channels that have
+        watching on. send(place ID, text) posts in a channel or a thread; one that fails is
+        logged and the others still go out."""
+        if self.watching is None:
+            return
+        due = await asyncio.to_thread(self.watching.introductions, WATCH_PLATFORM, self.watch_channels)
+        due += await asyncio.to_thread(self.watching.tick, self.clock())
+        for message in due:
+            if message.platform != WATCH_PLATFORM or message.channel not in self.watch_channels:
+                continue
+            try:
+                await send(int(message.thread or message.channel), message.text)
+            except Exception as e:
+                print(f"could not post the {message.kind} in Discord channel {message.channel}: "
+                      f"{type(e).__name__}: {e}"[:300])
+
     # ---------- handling ----------
 
     async def _say(self, msg, fixed: str):
@@ -520,11 +625,18 @@ class Handler:
                     await begin()                          # it brings its own paper: before anything is looked up
                 referenced = await self._referenced(msg)
                 retry = bool(waiting) and (referenced.id == waiting[0] if referenced else says_done)
+                names_task = bool(note and (REREVIEW_WORDS.search(note)
+                                            or core.tasks.choose(note) != core.tasks.DEFAULT))
+                # "deadline <date>" and "stop watching": after every way to start a task, before discussion.
+                word = watched.control_word(note) if self.watching is not None else None
+                if (word and not found and not retry and not names_task
+                        and not core.has_overleaf_link(msg.content or "")):
+                    await self._control(msg, referenced, word)
+                    return
                 # A message that says something and names no task can be a discussion. "done"
                 # is first looked up as the invitation for a link from before a restart.
                 restart_link = talk = None
-                if (not found and not retry and note and not core.has_overleaf_link(msg.content or "")
-                        and not REREVIEW_WORDS.search(note) and core.tasks.choose(note) == core.tasks.DEFAULT):
+                if not found and not retry and note and not core.has_overleaf_link(msg.content or "") and not names_task:
                     if says_done and referenced is None:
                         restart_link = await self._unreviewed_link_msg(msg)
                     if restart_link is None:
@@ -643,7 +755,10 @@ class Handler:
         async def reply(result: core.ReviewResult) -> None:
             if posting:
                 await asyncio.wait(posting)        # the result is the last message of the task
-            await self._send_review(msg, await place, label, result)
+            closing, watch = await self._closing(msg, result)
+            sent = await self._send_review(msg, await place, label, result, closing)
+            if watch:
+                await self._record(msg, sent, label, result, item if kind == "gh" else None)
 
         try:
             ahead = self.queue.submit(core.Job(str(msg.author.id), path, reply, note=note,
@@ -659,13 +774,16 @@ class Handler:
         place = asyncio.ensure_future(self._place(msg, label))
         return label, ahead, previous, task
 
-    async def _send_review(self, msg, place, label: str, result: core.ReviewResult):
+    async def _send_review(self, msg, place, label: str, result: core.ReviewResult, closing: str = ""):
         """Post the result of the request in msg and return the message that holds it. place is
         what _place gave: in the thread the bot opened the result is a message that mentions the
         requester; anywhere else it is a reply to msg. If the thread refuses it (no Send Messages
-        in Threads permission), it is a reply in the channel: the result is never lost."""
+        in Threads permission), it is a reply in the channel: the result is never lost. closing,
+        if any, is the line about watched papers that the message ends with."""
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]
         head = f"{msg.author.mention} {core.tasks.status(result.task, not result.is_error)} for `{label}`."
+        if closing:
+            head += f"\n-# {closing}"
 
         async def send(to):
             if len(result.text) <= 1800 and result.is_error:
@@ -700,13 +818,28 @@ class ReviewBot(discord.Client):
         # @everyone, @here or a role. The requester's own mention in a review still works.
         super().__init__(intents=discord.Intents.default(),
                          allowed_mentions=discord.AllowedMentions(everyone=False, roles=False))
-        self.handler = Handler(core.ReviewQueue())
+        self.handler = Handler(core.ReviewQueue(),
+                               watching=watched.Watching(watched.state_path(WATCH_PLATFORM)))
 
     async def setup_hook(self) -> None:
         swept = core.sweep_work_root()
         if swept:
             print(f"deleted {swept} paper copies left by an earlier run")
+        print(watched.opt_in_line(WATCH_SETTING, self.handler.watch_channels))
         self.loop.create_task(self.handler.queue.worker())
+        self.loop.create_task(self._watch())
+
+    async def _watch(self) -> None:
+        """The timer of the watched papers: at start and then every 6 hours."""
+        await self.wait_until_ready()
+        await watched.run_timer(lambda: self.handler.tick(self._send_due))
+
+    async def _send_due(self, place_id: int, text: str) -> None:
+        """Send an offer, reminder, digest or introduction in a server channel or thread."""
+        place = self.get_channel(place_id) or await self.fetch_channel(place_id)   # an archived thread is fetched
+        if getattr(place, "guild", None) is None:
+            raise RuntimeError(f"{place_id} is not a server channel (a DM is never watched)")
+        await place.send(text)
 
     async def on_ready(self) -> None:
         self.handler.me = self.user
