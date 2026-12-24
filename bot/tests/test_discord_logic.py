@@ -229,6 +229,32 @@ def test_a_reply_that_is_no_discussion_needs_the_paper_of_the_message_it_points_
         assert needs(decide(text, [], reply_to=REVIEW)) == EARLIER_PAPER
 
 
+def test_a_question_as_a_reply_to_a_paper_is_a_discussion_when_that_paper_has_a_result():
+    # The front end reports the result of the paper pointed at as earlier_result (EARLIER_RESULT).
+    said = "why did you say the baseline is missing?"
+    assert needs(decide(said, [], reply_to=MESSAGE)) == EARLIER_RESULT
+    action = decide(said, [], reply_to=MESSAGE, earlier_result=True, looked_up=[EARLIER_RESULT])
+    assert (action.kind, action.note) == ("discuss", said)
+    # No paper is looked up for it, and a link that waits elsewhere in the channel changes nothing.
+    assert decide(said, [], reply_to=MESSAGE, earlier_result=True, pending=True).kind == "discuss"
+
+
+def test_the_same_reply_to_a_paper_that_has_no_result_yet_starts_the_task_with_the_words_as_the_note():
+    said, looked = "why did you say the baseline is missing?", [EARLIER_RESULT]
+    assert needs(decide(said, [], reply_to=MESSAGE, looked_up=looked)) == EARLIER_PAPER
+    action = decide(said, [PDF], earlier_file=True, reply_to=MESSAGE, looked_up=looked + [EARLIER_PAPER])
+    assert (action.kind, action.file, action.note, action.task) == ("review", 0, said, "review")
+
+
+@pytest.mark.parametrize("text", ["", "summarize it", "check the references", "re-review", "check it again",
+                                  "look at this once more", "re-review, the baseline is in Table 2 now"])
+def test_a_reply_to_a_paper_with_no_words_a_task_word_or_a_re_review_command_is_the_task_whatever_result_it_has(text):
+    # Nothing to discuss, so the front end is not even asked whether the paper has a result.
+    assert needs(decide(text, [], reply_to=MESSAGE)) == EARLIER_PAPER
+    action = decide(text, [PDF], earlier_file=True, reply_to=MESSAGE, earlier_result=True, looked_up=[EARLIER_PAPER])
+    assert action.kind == "review"
+
+
 def test_a_reply_to_a_paper_starts_the_task_on_it_with_the_words_as_the_note():
     looked = [EARLIER_RESULT, EARLIER_PAPER]
     link = decide("focus on the method section", [], reply_to=MESSAGE, earlier_link=REPO, looked_up=looked)

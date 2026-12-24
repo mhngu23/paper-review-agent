@@ -162,9 +162,44 @@ def test_a_reply_to_a_paper_reads_no_more_than_before(seen):
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         del seen[:]
-        await world.send(ch.post(ALICE, "focus on the method", reply_to=first))
+        await world.send(ch.post(ALICE, "look at this once more", reply_to=first))
         assert world.reviews[1]["previous"] == "# Review 1"
         assert reads(seen) == {"history": 1, "read": 1}
+    play(scene)
+
+
+def test_a_question_as_a_reply_to_a_paper_that_has_a_result_reads_its_thread_once(seen):
+    # Until ticket 06 this message ("focus on the method" as a reply to the paper) started a
+    # re-review, which read the same: the thread once for the review, and the review's file.
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        del seen[:]
+        ask = await world.send(ch.post(ALICE, "focus on the method", reply_to=first))
+        assert ask.said == ["Section 4 has it."] and len(world.reviews) == 1
+        assert reads(seen) == {"history": 1, "read": 1}      # the thread on the paper, and the result in it
+    play(scene)
+
+
+def test_a_reply_with_words_to_a_paper_that_has_no_thread_reads_no_more_than_before(seen):
+    async def scene(world, ch):
+        paper = ch.post(ALICE, attachments=[Attachment("q.pdf")], mention=False)
+        await world.send(ch.post(ALICE, "focus on the method", reply_to=paper))
+        assert len(world.reviews) == 1
+        assert reads(seen) == {"history": 1}     # for an earlier review; none to look for a result in
+    play(scene)
+
+
+def test_a_reply_with_words_to_a_paper_whose_thread_holds_no_result_reads_that_thread_once_more(seen):
+    # The one case that reads more since ticket 06: the thread on the paper is read to see
+    # whether the paper has a result (it has only a failed one), then again for an earlier
+    # review, as before. Before ticket 06 (6694bd9) it read {"history": 3}.
+    async def scene(world, ch):
+        world.fail_next = True
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        del seen[:]
+        await world.send(ch.post(ALICE, "focus on the method", reply_to=first))
+        assert len(world.reviews) == 2
+        assert reads(seen) == {"history": 4}
     play(scene)
 
 

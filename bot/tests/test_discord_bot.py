@@ -1322,11 +1322,80 @@ def test_a_reply_to_a_result_of_the_bot_inside_its_thread_is_about_that_thread(e
     play(scene)
 
 
-def test_a_reply_in_the_channel_to_the_request_is_no_discussion(env):
+def test_a_question_as_a_reply_in_the_channel_to_a_paper_that_has_a_result_is_a_discussion_about_its_thread(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("old.pdf")]))
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        world.typing_in = ch
+        ask = await world.send(ch.post(ALICE, "why did you say the baseline is missing?", reply_to=first))
+        assert ask.said == ["Section 4 has it."] and ask.replies[0].channel is ch
+        talk, = world.discussed
+        assert talk["conversation"] == (
+            "user11: [attached: old.pdf]\n\n"
+            f"bot: {ALICE.mention} Review ready for `old.pdf`.\n\n# Review 1\n\n"
+            "user11: why did you say the baseline is missing?")
+        assert talk["paper"] == ("old.pdf", b"%PDF-1.4 test")
+        assert len(world.reviews) == 2 and ask.reacted == [] and ask.thread is None
+        assert world.typing_seen == [1] and ch.thread_attempts == ["old.pdf", "p.pdf"]
+    play(scene)
+
+
+def test_a_reply_in_the_channel_to_the_request_is_a_discussion_once_its_thread_holds_a_result(env):
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
-        await world.send(ch.post(ALICE, "focus on the proofs", reply_to=first))     # "review this", as before
-        assert world.discussed == [] and [r["previous"] for r in world.reviews] == [None, "# Review 1"]
+        ask = await world.send(ch.post(ALICE, "focus on the proofs", reply_to=first))
+        assert ask.said == ["Section 4 has it."] and len(world.reviews) == 1
+    play(scene)
+
+
+def test_a_question_as_a_reply_to_a_paper_whose_thread_is_archived_is_a_discussion_too(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        first.archive()
+        ask = await world.send(ch.post(ALICE, "what did issue 1 mean?", reply_to=first))
+        assert ask.said == ["Section 4 has it."] and "# Review 1" in world.discussed[0]["conversation"]
+    play(scene)
+
+
+def test_a_co_author_who_asks_as_a_reply_to_a_colleagues_paper_gets_a_discussion_about_its_result(env):
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        first = await world.send(ch.post(ALICE, LINK))
+        ask = await world.send(ch.post(OWNER, "is issue 2 about the ablation?", reply_to=first))
+        assert ask.said == ["Section 4 has it."] and len(world.reviews) == 1
+        assert world.discussed[0]["conversation"].endswith("user12: is issue 2 about the ablation?")
+        assert world.discussed[0]["paper"][0] == "repo.zip"
+    play(scene)
+
+
+def test_a_question_as_a_reply_to_a_request_that_named_no_paper_is_about_the_result_in_its_thread(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        again = await world.send(ch.post(ALICE, "re-review"))        # its result is in the thread on it
+        ask = await world.send(ch.post(ALICE, "what changed in issue 1?", reply_to=again))
+        assert ask.said == ["Section 4 has it."] and len(world.reviews) == 2
+        assert "# Review 2" in world.discussed[0]["conversation"] and world.discussed[0]["paper"][0] == "p.pdf"
+    play(scene)
+
+
+def test_a_reply_to_a_paper_whose_thread_holds_only_a_failed_result_starts_the_task_again(env):
+    async def scene(world, ch):
+        world.fail_next = True
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))    # the review stopped early
+        await world.send(ch.post(ALICE, "why did you say the baseline is missing?", reply_to=first))
+        assert world.discussed == []
+        assert world.reviews[1] == {"paper": "p.pdf", "note": "why did you say the baseline is missing?",
+                                    "previous": None}
+    play(scene)
+
+
+def test_a_reply_to_a_paper_that_names_a_task_or_is_a_re_review_command_starts_it_where_a_result_is(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        for said in ("summarize it", "check it again", "re-review, the baseline is in Table 2 now", ""):
+            await world.send(ch.post(ALICE, said, reply_to=first))
+        assert world.tasks == ["review", "summarize", "review", "review", "review"] and world.discussed == []
+        assert [r["previous"] for r in world.reviews[1:]] == [None, "# Review 1", "# Review 1", "# Review 1"]
     play(scene)
 
 

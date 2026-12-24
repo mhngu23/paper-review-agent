@@ -245,7 +245,7 @@ bot read the chat, so it can find the earlier paper and review itself. The ways 
 |---|---|---|
 | Reply to the bot's review, with a new version attached or linked | The new version | The review you replied to |
 | Reply to the bot's review, with no paper | The paper that review was about, fetched again | The review you replied to |
-| Reply to your earlier message that has the paper | That paper, fetched again | The bot's latest review addressed to you in the last 50 messages, if there is one |
+| Reply to your earlier message that has the paper, with no words or a short command such as "check it again" | That paper, fetched again | The bot's latest review addressed to you in the last 50 messages, if there is one |
 | Say "re-review" or "review it again" with no paper | Your latest paper in the last 50 messages | The bot's latest review addressed to you in the last 50 messages, if there is one |
 
 In a server, each of these needs a mention of the bot. For a repository link, "fetched again"
@@ -263,14 +263,16 @@ Things to know:
 - Where a result is already posted, a message is a re-review only when it has no words, says
   "re-review" or "re-check", or is as a whole a short command such as "review this", "check it
   again", "look at this once more" or "try again" ("please" and a full stop are fine). A longer
-  sentence or any question starts a discussion.
+  sentence or any question starts a discussion. That holds for a reply in the channel to the
+  message with the paper too, once the thread on that message holds a result. Before that, a
+  reply with words to a paper starts a review of it, with the words as your note.
 
 ### Discuss a result
 
 Once the bot has posted a result, you can talk to it about it: ask what a finding meant,
 disagree with one, or ask how to fix an issue. Mention the bot in the thread of the result and
-write your question. A reply to the bot's message with the result works too, as long as the
-reply's mention is left on.
+write your question. A reply to the bot's message with the result works too, and so does a
+reply in the channel to your message with the paper, as long as the reply's mention is left on.
 
 A message starts a discussion when it has words, no paper, no link, no task word and no
 re-review word, and it is in one of these places:
@@ -278,10 +280,14 @@ re-review word, and it is in one of these places:
 - a thread that holds a complete result of the bot;
 - a DM whose last 50 messages hold one;
 - anywhere, as a reply to the bot's message with a result (in a server channel that is a result
-  posted there because the bot could not open a thread).
+  posted there because the bot could not open a thread);
+- a server channel, as a reply to a message whose thread holds a complete result: your message
+  with the paper, or a colleague's. The discussion is about that thread, and the bot's reply is
+  a reply to your message in the channel.
 
-Any other message in a server channel is not a discussion: with no paper and no task it gets
-the help text.
+A reply to a paper that has no complete result yet (no thread, or only a failed task in it)
+starts the task instead. Any other message in a server channel is not a discussion: with no
+paper and no task it gets the help text.
 
 What the bot does:
 

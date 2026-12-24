@@ -141,7 +141,9 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     front end found one, used for a "re-review" or another task that has no paper of its own.
     earlier_result: the conversation holds an earlier result of the bot. A message there that
     says something and is no task, no "done" for a waiting link and gets no other fixed reply is
-    a discussion. A message with no words (a bare mention) gets the help text.
+    a discussion. A message with no words (a bare mention) gets the help text. For a reply
+    (reply_to) the conversation is that of what it points at, so the paper pointed at has a
+    result already: a question written as a reply to a paper is then a discussion, not a task.
     watching: the front end has watched papers. A message there that starts no task and begins
     with "deadline" or "stop watching" is a control word, whatever else is known.
 
@@ -150,7 +152,9 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     link: the link is retried whatever the note says), REVIEW (one of the bot's reviews: a review
     is compared with it, re-review word or not) or MESSAGE (anything else). A reply without a
     paper of its own is about the earlier paper found from the message it points at, also with
-    no words, unless it is a control word or a discussion.
+    no words, unless it is a control word or a discussion. With words that name no task and are
+    no re-review command it is the task only when that paper has no result yet (earlier_result),
+    the words being the note.
     earlier_file: the one file in `files` is the earlier paper the front end found, not sent with
     this message.
     looked_up: what the front end has looked up already (WAITING_LINK, EARLIER_RESULT,

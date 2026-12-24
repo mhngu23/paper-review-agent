@@ -7,7 +7,8 @@ Triggers (DM, or a message that @mentions the bot in an allowed channel):
   request: the bot fetches the earlier link again and reviews it as a normal review;
 - a *reply* to an earlier message: the bot reviews the paper in that message. If the
   message replied to is one of the bot's reviews, it re-reviews the original paper and
-  says what changed since that review;
+  says what changed since that review. (A reply that says something and names no task is a
+  discussion once that paper has a result: see below);
 - "re-review" / "review it again" with nothing attached: the bot finds your latest paper
   in this chat (and its latest review, if any) and reviews it again.
 Any other text in the message ("focus on the method section") is passed to the reviewer.
@@ -37,9 +38,11 @@ message the thread hangs off.
 Discussion (bot/discussion.py): a message that says something, with no paper, no task word and
 none of the re-review words, gets a discussion reply instead of the help text when it is in a
 thread or a DM that holds an earlier complete result of the bot, or is a reply to one of the
-bot's results. A plain message in a server channel never is one: it gets the help text. The
-conversation is the thread or the last messages of the DM (for a reply to a result posted in a
-server channel, the last messages there). The bot hands over who said what there
+bot's results, or is a reply in a server channel to a message whose thread holds one (a question
+written as a reply to the paper). A plain message in a server channel never is one: it gets the
+help text. The conversation is the thread or the last messages of the DM (for a reply to a
+result posted in a server channel, the last messages there; for a reply to a message with a
+thread, that message and its thread). The bot hands over who said what there
 (allowlisted members and itself, its latest results read from their files), fetches the paper
 again as a re-review would and deletes it after the reply; a paper it cannot get means a reply
 from the conversation alone, never an access request. The reply is a reply to the message, split
@@ -349,11 +352,13 @@ class Handler:
             return False
         return str(msg.author.id) in self.allowed_users
 
-    async def _messages_of(self, place, before=None) -> list:
+    async def _messages_of(self, place, before=None, *, starter: bool = True) -> list:
         """The last messages of a channel, thread or DM, oldest first, up to `before`. For a
-        thread the message it hangs off comes first."""
+        thread the message it hangs off comes first, unless the caller holds it (starter=False)."""
         found = [h async for h in place.history(before=before, limit=HISTORY_LIMIT)]
         found.reverse()
+        if not starter:
+            return found
         starter = await self._starter(place)
         return ([starter] if starter is not None else []) + found
 
@@ -362,14 +367,23 @@ class Handler:
         look for its paper from), when msg can be part of a discussion. That is: msg is in a
         thread or a DM that holds a result of the bot, or msg is a reply to one of the bot's
         results (in a server channel that is a result posted there because no thread could be
-        opened). None otherwise, and when the conversation cannot be read. A plain message in a
-        server channel is never one, whatever threads hang there: it gets the help text."""
+        opened), or msg is a reply in a server channel to a message whose thread holds a result:
+        the paper pointed at has a result already, and the conversation is that thread. None
+        otherwise, and when the conversation cannot be read. A plain message in a server channel
+        is never one, whatever threads hang there: it gets the help text."""
         in_channel = msg.guild is not None and getattr(msg.channel, "parent_id", None) is None
-        if in_channel and not (referenced is not None and self._is_result(referenced)):
+        if in_channel and referenced is None:
             return None
         try:
-            here = await self._messages_of(msg.channel, msg)
-            return (here, msg) if any(self._is_result(m) for m in here) else None
+            if in_channel and not self._is_result(referenced):
+                # A request's result is in the thread on it, which msg is not in.
+                thread = await self._thread_of(referenced)
+                if thread is None:
+                    return None
+                talk, anchor = [referenced] + (await self._messages_of(thread, starter=False)), referenced
+            else:
+                talk, anchor = await self._messages_of(msg.channel, msg), msg
+            return (talk, anchor) if any(self._is_result(m) for m in talk) else None
         except Exception as e:                     # then the message is handled as before discussion
             core.log(f"could not read the Discord conversation for a discussion: {type(e).__name__}: {e}")
             return None
