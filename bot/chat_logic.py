@@ -133,7 +133,8 @@ class Handler:
     async def handle(self, uid: str, text: str | None, files: Sequence, attachments: Sequence[str],
                      send: SendFn, deliver: DeliverFn, *, bot_name: str | None = None,
                      previous: str | None = None, earlier_link: object = None, earlier: bool = False,
-                     place: str | None = None, on_state: core.StateFn | None = None) -> None:
+                     place: str | None = None, on_state: core.StateFn | None = None,
+                     on_progress: core.ProgressFn | None = None) -> None:
         """files have .filename and .content (bytes); one that was refused before its download has
         .declared_size instead of its bytes. send posts a first reply now; deliver(label, result)
         posts the review later and must work after this call has returned.
@@ -153,7 +154,10 @@ class Handler:
         or with core.DROPPED if the request ends without a job. A front end that can tell earlier
         that a message asks for a task (Slack, before it downloads the file) may report
         core.RECEIVED itself first; a message that then only gets a fixed reply is reported as
-        core.DROPPED."""
+        core.DROPPED.
+
+        on_progress, if the front end gives one, is called by the review queue with the text of
+        each progress update while the task runs (bot/progress.py); the front end posts it."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
@@ -175,7 +179,7 @@ class Handler:
         job = None
         try:
             job = await self._job(uid, action, waiting, files, send, deliver, previous=previous,
-                                  earlier=earlier, place=place, on_state=on_state)
+                                  earlier=earlier, place=place, on_state=on_state, on_progress=on_progress)
         finally:
             if job is None:
                 core.report(on_state, core.DROPPED)
@@ -191,7 +195,8 @@ class Handler:
         await send(first)
 
     async def _job(self, uid: str, action: Action, waiting, files: Sequence, send: SendFn, deliver: DeliverFn, *,
-                   previous: str | None, earlier: bool, place: str | None, on_state: core.StateFn | None):
+                   previous: str | None, earlier: bool, place: str | None, on_state: core.StateFn | None,
+                   on_progress: core.ProgressFn | None = None):
         """Get the paper of a task request and give the job to the review queue. Returns
         (label, jobs ahead, the review to compare with, note, task), or None when the requester
         was told why there is no job."""
@@ -239,7 +244,7 @@ class Handler:
 
         try:
             ahead = self.queue.submit(core.Job(uid, path, reply, note=note, previous_review=previous, task=task),
-                                      on_state)
+                                      on_state, on_progress)
         except core.AlreadyQueued:
             await send(await replies.natural("You already have a review in progress. I'll do one paper at a time.",
                                              said))

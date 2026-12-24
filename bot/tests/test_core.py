@@ -4,6 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import core  # noqa: E402
+import progress  # noqa: E402
 
 
 def _paper(name="p.pdf"):
@@ -236,4 +237,168 @@ def test_a_state_callback_that_raises_does_not_stop_the_job():
         await q._queue.join()
         worker.cancel()
         assert replies == ["# Review"] and not p.parent.exists()
+    asyncio.run(go())
+
+
+# ---------- progress updates: the stages of a running task, and their limits ----------
+
+class Clock:
+    """Stands in for time.monotonic and for the event loop's call_later: time moves only when a
+    test moves it, and `timers` holds what was asked to run later as [delay, function, cancelled]."""
+
+    def __init__(self):
+        self.now, self.timers = 1000.0, []
+
+    def __call__(self):
+        return self.now
+
+    def later(self, delay, fn):
+        timer = [delay, fn, False]
+        self.timers.append(timer)
+
+        class Handle:
+            def cancel(self):
+                timer[2] = True
+        return Handle()
+
+
+def _staged(clock, steps, hold=None):
+    """A review function that reaches stages: steps are (seconds since the one before, stage).
+    With hold (an asyncio.Event) it then waits for it, so a test can act while the task runs."""
+    async def review(p, *, on_stage=None, **kw):
+        for wait, stage in steps:
+            clock.now += wait
+            on_stage(stage)
+        if hold:
+            await hold.wait()
+        return core.ReviewResult("# Review", 0.1, 3, False, "success")
+    return review
+
+
+def _updates(clock, steps, task="review"):
+    """The progress updates of one job whose task goes through steps, and the result's text."""
+    async def go():
+        updates, results = [], []
+
+        async def reply(result):
+            results.append(result.text)
+
+        q = core.ReviewQueue(review_fn=_staged(clock, steps), clock=clock, later=clock.later)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), reply, task=task), on_progress=updates.append)
+        await q._queue.join()
+        worker.cancel()
+        return updates, results
+    return asyncio.run(go())
+
+
+READING, WRITING = core.Stage(core.stages.READING), core.Stage(core.stages.WRITING)
+
+
+def checking(n=None):
+    return core.Stage(core.stages.REFERENCES, n)
+
+
+def test_the_quiet_period_is_a_minute_and_the_cap_is_four():
+    assert (progress.QUIET_SECONDS, progress.MAX_UPDATES) == (60, 4)
+
+
+def test_a_stage_reached_after_the_first_minute_is_a_progress_update_in_plain_words():
+    updates, results = _updates(Clock(), [(61, READING), (200, checking(74)), (100, WRITING)])
+    assert updates == ["Now reading the paper.", "Now checking 74 references.", "Now writing the review."]
+    assert results == ["# Review"]
+
+
+def test_the_progress_update_names_the_result_of_the_task_that_runs():
+    updates, _ = _updates(Clock(), [(90, WRITING)], task="summarize")
+    assert updates == ["Now writing the summary."]
+
+
+def test_a_task_that_finishes_within_a_minute_gets_no_progress_update():
+    clock = Clock()
+    updates, results = _updates(clock, [(5, READING), (30, checking()), (24, WRITING)])
+    assert updates == [] and results == ["# Review"]
+    assert all(cancelled for _, _, cancelled in clock.timers)
+    for _, fire, _ in clock.timers:         # even a timer that fires late says nothing once the task is over
+        fire()
+    assert updates == []
+
+
+def test_a_task_still_at_an_early_stage_when_the_minute_is_over_says_so_then():
+    async def go():
+        clock, updates, hold = Clock(), [], asyncio.Event()
+        q = core.ReviewQueue(review_fn=_staged(clock, [(10, READING), (20, checking(3))], hold), clock=clock,
+                             later=clock.later)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), _no_reply), on_progress=updates.append)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert updates == [], "nothing in the first minute"
+        assert [delay for delay, _, _ in clock.timers] == [50], "one timer, for the end of the minute"
+        clock.now += 50
+        clock.timers[0][1]()
+        assert updates == ["Now checking 3 references."], "the stage the task is at, not the ones it passed"
+        hold.set()
+        await q._queue.join()
+        worker.cancel()
+        assert updates == ["Now checking 3 references."]
+    asyncio.run(go())
+
+
+def test_a_task_gets_at_most_four_progress_updates():
+    updates, _ = _updates(Clock(), [(61, READING)] + [(30, checking(n)) for n in range(1, 7)])
+    assert updates == ["Now reading the paper.", "Now checking 1 reference.", "Now checking 2 references.",
+                       "Now checking 3 references."]
+
+
+def test_each_task_has_its_own_minute_and_its_own_four():
+    async def go():
+        clock, first, second = Clock(), [], []
+        steps = [(61, READING)] + [(30, checking(n)) for n in range(1, 7)]
+        q = core.ReviewQueue(review_fn=_staged(clock, steps), clock=clock, later=clock.later)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), _no_reply), on_progress=first.append)
+        q.submit(core.Job("u2", _paper(), _no_reply), on_progress=second.append)
+        await q._queue.join()
+        worker.cancel()
+        assert len(first) == 4 and second == first, "the wait in the queue is not part of the run"
+    asyncio.run(go())
+
+
+def test_a_progress_callback_that_raises_does_not_stop_the_task():
+    async def go():
+        clock, states, results = Clock(), [], []
+
+        def broken(text):
+            raise RuntimeError("the chat platform refused")
+
+        async def reply(result):
+            results.append(result.text)
+
+        q = core.ReviewQueue(review_fn=_staged(clock, [(61, READING), (61, WRITING)]), clock=clock,
+                             later=clock.later)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), reply), on_state=states.append, on_progress=broken)
+        await q._queue.join()
+        worker.cancel()
+        assert results == ["# Review"] and states == [core.STARTED, core.FINISHED]
+    asyncio.run(go())
+
+
+def test_a_job_without_a_progress_callback_runs_a_review_function_that_knows_no_stages():
+    async def go():
+        results = []
+
+        async def review(p, *, task, note, previous_review):
+            return core.ReviewResult("# Review", 0.1, 3, False, "success")
+
+        async def reply(result):
+            results.append(result.text)
+
+        q = core.ReviewQueue(review_fn=review)
+        worker = asyncio.create_task(q.worker())
+        q.submit(core.Job("u1", _paper(), reply))
+        await q._queue.join()
+        worker.cancel()
+        assert results == ["# Review"]
     asyncio.run(go())

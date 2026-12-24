@@ -5,7 +5,8 @@ folder from `new_inbox()`, then calls `ReviewQueue.submit()`. The queue runs one
 job at a time, whatever its task (a review, a summary, ...: backend/tasks.py), so a burst
 of requests doesn't burn through the subscription, and deletes the inbox folder once the
 job is done or fails. A caller that wants to show where a job stands gives `submit()` a
-state callback.
+state callback; one that wants progress updates while the task runs gives it a progress
+callback, which gets the texts to post, already limited (bot/progress.py).
 """
 
 from __future__ import annotations
@@ -17,27 +18,33 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+import progress  # noqa: E402
+import stages  # noqa: E402
 import tasks  # noqa: E402
 from review import ACCEPTED, WORK_ROOT, ReviewResult, run_review, sweep_work_root  # noqa: E402
 from sources import (OVERLEAF_HELP, AccessNeeded, SourceError, download_github, fetch_github,  # noqa: E402,F401
                      find_github_link, has_overleaf_link, without_github_link)
+from stages import Stage  # noqa: E402
 
 # Re-exported so the front ends only import this module.
-__all__ = ["ACCEPTED", "OVERLEAF_HELP", "AccessNeeded", "ReviewResult", "SourceError", "download_github",
-           "fetch_github", "find_github_link", "has_overleaf_link", "run_review", "sweep_work_root",
-           "tasks", "without_github_link"]
+__all__ = ["ACCEPTED", "OVERLEAF_HELP", "AccessNeeded", "ReviewResult", "SourceError", "Stage",
+           "download_github", "fetch_github", "find_github_link", "has_overleaf_link", "run_review",
+           "stages", "sweep_work_root", "tasks", "without_github_link"]
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 # What a requester says once the bot account has been invited: the only words that retry a
 # repository link that is waiting on an invitation. Every front end uses this one list.
 DONE_WORDS = re.compile(r"\b(done|invited|added you|try again)\b", re.IGNORECASE)
 
-ReviewFn = Callable[[Path], Awaitable[ReviewResult]]
+# (paper, task=, note=, previous_review=) and, only for a job with a progress callback, on_stage=:
+# a callable the review function gives each stages.Stage the run reaches.
+ReviewFn = Callable[..., Awaitable[ReviewResult]]
 ReplyFn = Callable[[ReviewResult], Awaitable[None]]
 
 # The states of a request, reported to a state callback in the order they can occur. A front
@@ -54,6 +61,8 @@ FAILED = "failed"          # the task failed or stopped early, or its result cou
 # Called from the event loop and never awaited, so it must return at once: a front end that
 # has to call its chat platform starts that as its own asyncio task.
 StateFn = Callable[[str], None]
+# Gets the text of each progress update of a job, under the same rule: never awaited.
+ProgressFn = progress.ProgressFn
 
 
 def report(on_state: StateFn | None, state: str) -> None:
@@ -110,22 +119,27 @@ class Job:
     previous_review: str | None = None  # set for a re-review
     task: str = tasks.DEFAULT           # a name from tasks.NAMES
     on_state: StateFn | None = None     # set by ReviewQueue.submit
+    on_progress: ProgressFn | None = None   # set by ReviewQueue.submit
 
 
 @dataclass
 class ReviewQueue:
     review_fn: ReviewFn = run_review
     maxsize: int = 5
+    clock: progress.ClockFn = time.monotonic      # with `later`, what the limits on progress updates
+    later: progress.LaterFn | None = None         # are timed by; None = the event loop's call_later
     _queue: asyncio.Queue = field(init=False)
     _pending: set[str] = field(default_factory=set, init=False)
 
     def __post_init__(self) -> None:
         self._queue = asyncio.Queue(maxsize=self.maxsize)
 
-    def submit(self, job: Job, on_state: StateFn | None = None) -> int:
+    def submit(self, job: Job, on_state: StateFn | None = None, on_progress: ProgressFn | None = None) -> int:
         """Queue a job; return how many reviews are ahead of it. on_state, if given, is called
         with each state the job reaches (QUEUED if another job is ahead, STARTED, ...); a job that
-        is refused here reports nothing."""
+        is refused here reports nothing. on_progress, if given, is called with the text of each
+        progress update while the job's task runs: one per stage the task reaches, within the
+        limits of bot/progress.py, and none once the task has ended."""
         if job.requester in self._pending:
             _rmtree(job.paper.parent)
             raise AlreadyQueued
@@ -136,7 +150,7 @@ class ReviewQueue:
             raise QueueFull from None
         behind_another = bool(self._pending)    # a job is running or waiting
         self._pending.add(job.requester)
-        job.on_state = on_state
+        job.on_state, job.on_progress = on_state, on_progress
         if behind_another:
             report(on_state, QUEUED)
         return self._queue.qsize() - 1          # as before: the running job is not counted
@@ -146,13 +160,20 @@ class ReviewQueue:
             job: Job = await self._queue.get()
             posted_ok = False
             report(job.on_state, STARTED)
+            staged, limiter = {}, None
+            if job.on_progress is not None:     # only then is the review function asked for stages
+                limiter = progress.Limiter(job.on_progress, job.task, clock=self.clock, later=self.later)
+                staged = {"on_stage": limiter}
             try:
                 try:
                     result = await self.review_fn(job.paper, task=job.task, note=job.note,
-                                                  previous_review=job.previous_review)
+                                                  previous_review=job.previous_review, **staged)
                 except Exception as e:  # report, keep the worker alive
                     result = ReviewResult(f"The {tasks.get(job.task).noun} failed: {type(e).__name__}: {e}",
                                           None, 0, True, "exception")
+                finally:
+                    if limiter is not None:
+                        limiter.close()         # no progress update after the task has ended
                 result = replace(result, task=job.task)   # the reply names the task that was asked for
                 await job.reply(result)
                 posted_ok = not result.is_error

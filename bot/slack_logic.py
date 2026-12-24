@@ -8,7 +8,9 @@ and posts first replies and the result in a thread on the requester's message. A
 asks for a task carries one state reaction of the bot (bot/reactions.py): eyes as soon as it is
 seen to be a task request (for a message that brings one acceptable file or a GitHub link that
 is before the file is downloaded), the hourglass while the task waits behind another, then a
-check mark or a warning; the eyes come off again if no task starts. Each first reply is timed
+check mark or a warning; the eyes come off again if no task starts. While the task runs, its
+progress updates (bot/progress.py, which holds their limits) are posted in the same thread, before
+the result; one that Slack refuses is ignored. Each first reply is timed
 (replies.start_timing) and one line is printed for it. When
 "re-review" is said inside a thread, it reads that thread for the most recent paper an
 allowlisted member sent there and the bot's most recent complete review in it, so co-authors
@@ -173,6 +175,7 @@ class Front:
         self.handler, self.download, self.post, self.upload = handler, download, post, upload
         self.thread, self.react, self.unreact = thread, react, unreact
         self._react_refused: set[str] = set()        # channels where a refused reaction was already logged
+        self._progress_refused: set[str] = set()     # the same for a refused progress update
         self._seen: deque[tuple[str, str]] = deque(maxlen=500)   # (channel, ts) of the messages handled
         # Member IDs of test bots: the only bots answered, and they still have to be on the allowlist.
         self.test_bots = core.id_set("SLACK_TEST_BOT_IDS")
@@ -288,6 +291,33 @@ class Front:
 
         return reactions.state_reaction(STATE_REACTIONS, add, remove)
 
+    def _progress(self, channel: str, thread: str) -> tuple[core.ProgressFn, Callable[[], Awaitable[None]]]:
+        """The progress callback for a request answered in thread, and a call that waits until
+        the progress updates given to it so far have reached Slack. The callback returns at once;
+        the updates are posted one after the other. A post that fails is logged once per channel
+        and otherwise ignored: it never stops the task."""
+        posting: list[asyncio.Task] = []
+
+        async def post(text: str, after: asyncio.Task | None) -> None:
+            if after is not None:
+                await after
+            try:
+                await self.post(channel, thread, quiet(text))
+            except Exception as e:
+                if channel not in self._progress_refused:
+                    self._progress_refused.add(channel)
+                    print(f"could not post a progress update in Slack channel {channel}: "
+                          f"{type(e).__name__}: {e}"[:300])
+
+        def on_progress(text: str) -> None:
+            posting.append(asyncio.ensure_future(post(text, posting[-1] if posting else None)))
+
+        async def posted() -> None:
+            if posting:
+                await asyncio.wait(posting)
+
+        return on_progress, posted
+
     @staticmethod
     def _brings_a_paper(shared: Sequence[Mapping], text: str) -> bool:
         """True if a message is a task request by what it carries alone, before any download:
@@ -312,7 +342,10 @@ class Front:
             await self.post(channel, thread, to_mrkdwn(text))
             timing.sent()
 
+        on_progress, progress_posted = self._progress(channel, thread)
+
         async def deliver(label: str, result: core.ReviewResult) -> None:
+            await progress_posted()                  # the result is the last message of the task
             await self._send_review(channel, thread, uid, label, result)
 
         if not self.handler.permits(uid):            # before any download
@@ -334,7 +367,8 @@ class Front:
         from_thread = bool(found.files or found.failed or found.link)
         await self.handler.handle(uid, text, files or found.files, failed or found.failed, send, deliver,
                                   bot_name=bot_id, previous=found.previous, earlier_link=found.link,
-                                  earlier=from_thread, place=channel, on_state=on_state)
+                                  earlier=from_thread, place=channel, on_state=on_state,
+                                  on_progress=on_progress)
 
     async def _send_review(self, channel: str, thread: str, uid: str, label: str,
                            result: core.ReviewResult) -> None:

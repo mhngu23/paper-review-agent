@@ -72,7 +72,10 @@ class World:
     `threads` maps (channel, root ts) to the messages Slack would return for that thread.
     `reactions` maps (channel, ts) to the bot's reactions on that message now, `reacted` lists
     every (channel, ts, name) it added, `seen_while_running` what `reactions` was during each task.
-    `react_error`, when set, is raised by every reaction call, as Slack does without the scope."""
+    `react_error`, when set, is raised by every reaction call, as Slack does without the scope.
+    `stages` is what each task goes through: (seconds since the one before, stage); `now` is the
+    time the limits on progress updates go by, moved only by those seconds. `progress_error`,
+    when set, is raised by every post of a progress update. `order` lists what reached Slack."""
 
     def __init__(self):
         self.github, self.reviews, self.posts, self.uploads, self.downloads = GitHub(), [], [], [], []
@@ -83,7 +86,9 @@ class World:
         self.fail_next = self.upload_fails = False
         self.reactions, self.reacted, self.seen_while_running, self.react_error = {}, [], [], None
         self.seen_at_download = []          # what `reactions` was at each download
-        self.handler = slack_logic.Handler(core.ReviewQueue(review_fn=self._review), fetch=self.github)
+        self.stages, self.now, self.progress_error, self.order = [], 0.0, None, []
+        queue = core.ReviewQueue(review_fn=self._review, clock=lambda: self.now, later=lambda delay, fn: None)
+        self.handler = slack_logic.Handler(queue, fetch=self.github)
         self.front = slack_logic.Front(self.handler, download=self._download, post=self._post, upload=self._upload,
                                        thread=self._thread, react=self._react, unreact=self._unreact)
 
@@ -98,8 +103,11 @@ class World:
             raise self.react_error
         self.reactions[(channel, ts)].remove(name)
 
-    async def _review(self, paper, *, task="review", note=None, previous_review=None):
+    async def _review(self, paper, *, task="review", note=None, previous_review=None, on_stage=None):
         await settle()
+        for seconds, stage in self.stages:
+            self.now += seconds
+            on_stage(stage)
         self.seen_while_running.append({at: list(names) for at, names in self.reactions.items()})
         self.tasks.append(task)
         self.reviews.append({"paper": paper.name, "note": note, "previous": previous_review,
@@ -128,12 +136,17 @@ class World:
                 "files": [{"name": name, "size": len(text), "url_private_download": url}]}
 
     async def _post(self, channel, thread, text):
+        if self.progress_error and text.startswith("Now "):
+            raise self.progress_error
+        await asyncio.sleep(0)              # Slack takes a moment
         self.posts.append((channel, thread, text))
+        self.order.append(text)
 
     async def _upload(self, channel, thread, filename, content, comment):
         if self.upload_fails:
             raise RuntimeError("missing_scope")
         self.uploads.append((channel, thread, filename, content, comment))
+        self.order.append(filename)
 
     async def get(self, event):
         """Deliver an event, let any review it started finish; return the texts posted meanwhile."""
@@ -1141,3 +1154,73 @@ def test_a_slow_model_call_is_cut_off_and_the_fixed_text_is_the_first_reply(env,
         assert "`p.pdf`" in said[0] and len(world.reviews) == 1
     play(scene)
     assert first_reply_lines(capsys)[0].endswith("(fixed text: the model call timed out)")
+
+
+# ---------- progress updates ----------
+
+READING, WRITING = core.Stage(core.stages.READING), core.Stage(core.stages.WRITING)
+LONG = [(90, READING), (240, core.Stage(core.stages.REFERENCES, 74)), (200, WRITING)]
+
+
+def test_a_long_review_posts_a_progress_update_for_each_stage_in_the_thread_of_the_request(env):
+    async def scene(world):
+        world.stages = LONG
+        said = await world.get(mention(files=[pdf()], ts="200.1"))
+        assert said[1:] == ["Now reading the paper.", "Now checking 74 references.", "Now writing the review."]
+        assert {(channel, thread) for channel, thread, _ in world.posts} == {("C1", "200.1")}
+        assert world.order[1:] == said[1:] + ["review-p.md"], "the result comes after the last progress update"
+    play(scene)
+
+
+def test_progress_updates_of_a_request_made_inside_a_thread_stay_in_that_thread(env):
+    async def scene(world):
+        world.stages = LONG
+        await world.get(mention(files=[pdf()], ts="300.5", thread_ts="300.1"))
+        assert ("C1", "300.1", "Now checking 74 references.") in world.posts
+        assert {thread for _, thread, _ in world.posts} == {"300.1"}
+    play(scene)
+
+
+def test_a_task_that_finishes_within_a_minute_is_one_first_reply_and_one_result(env):
+    async def scene(world):
+        world.stages = [(5, READING), (40, WRITING)]
+        said = await world.get(dm(text="summarize", files=[pdf()]))
+        assert len(said) == 1 and not said[0].startswith("Now ")
+        assert [u[2] for u in world.uploads] == ["summary-p.md"]
+    play(scene)
+
+
+def test_a_progress_update_names_the_result_of_the_task_asked_for(env):
+    async def scene(world):
+        world.stages = [(70, READING), (60, WRITING)]
+        said = await world.get(dm(text="summarize", files=[pdf()]))
+        assert said[1:] == ["Now reading the paper.", "Now writing the summary."]
+    play(scene)
+
+
+def test_a_thread_gets_at_most_four_progress_updates_for_one_task(env):
+    async def scene(world):
+        world.stages = [(70, READING)] + [(30, core.Stage(core.stages.REFERENCES, n)) for n in range(2, 9)]
+        said = await world.get(dm(files=[pdf()]))
+        assert len(said[1:]) == 4
+    play(scene)
+
+
+def test_a_progress_update_that_slack_refuses_is_ignored_and_the_result_still_arrives(env, capsys):
+    async def scene(world):
+        world.stages, world.progress_error = LONG, RuntimeError("channel_not_found")
+        said = await world.get(dm(files=[pdf()]))
+        assert len(said) == 1, "only the first reply"
+        assert [u[2] for u in world.uploads] == ["review-p.md"]
+        assert world.reactions == {("D1", "100.1"): [CHECK]}
+    play(scene)
+    assert capsys.readouterr().out.count("could not post a progress update in Slack channel D1") == 1
+
+
+def test_a_request_that_starts_no_task_gets_no_progress_update(env):
+    async def scene(world):
+        world.stages = LONG
+        assert len(await world.get(dm(text="hello"))) == 1
+        assert len(await world.get(dm(text=LINK, ts="100.2"))) == 1     # an access request
+        assert world.reviews == []
+    play(scene)
