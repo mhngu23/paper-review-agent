@@ -4,7 +4,13 @@ The skills in `skills/default/` are other people's work, bundled here unchanged 
 License so that the agent runs from a fresh clone. Thank you to their authors.
 
 The skills in `skills/own/` were written for this repository and are covered by its own
-[LICENSE](../LICENSE).
+[LICENSE](../LICENSE). One file in them adapts third-party code:
+`skills/own/citation-lookup/scripts/lookup.py` takes its statuses, its two title thresholds and
+parts of the way a record is compared with a reference (normalising a title, the first
+author's surname, the year within one, reading a Crossref, DataCite, OpenAlex or arXiv record)
+from `verify_citations.py` of the `citation-verification` skill in
+[KalarisLabs/research-agent-skills](https://github.com/KalarisLabs/research-agent-skills),
+© 2026 Kalaris Labs, MIT License (the licence text is below). The file's header says so too.
 
 | Bundled skill | Upstream skill | Source | Copyright |
 |---|---|---|---|

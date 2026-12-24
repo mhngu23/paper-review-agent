@@ -22,13 +22,18 @@ Checking references with the bundled scripts:
   printed, nothing corrected or completed from memory.
 - To look each entry up in Crossref, DataCite, OpenAlex and arXiv, run (one command, with the .bib path):
   python .claude/skills/citation-lookup/scripts/lookup.py scratch/refs.bib
-  It runs verify_citations.py of kalaris-citation-verification on each entry, a few at a time, with a time
-  limit, and prints one report in the order of the file. Add --json scratch/citations.json to keep the full
-  report. Never pass --annotate: it rewrites the file.
+  It asks the four services about each entry, a few entries at a time, with a time limit, and prints one
+  report in the order of the file; the citation-lookup skill says how to read each line. Add
+  --json scratch/citations.json to keep the full report. Never pass --annotate: nothing may rewrite the file.
 - Run the lookup once, in the foreground, and wait for it. An entry it lists as "N/C ... could not be
-  checked" was not reached in time or its lookup broke: report it as "could not be checked", with that reason.
-  That says nothing about the reference. Do not run it again, on the same list or on a part of it, and never
-  in the background.
+  checked" was not reached in time or no service answered for it: report it as "could not be checked", with
+  that reason. That says nothing about the reference. Do not run it again, on the same list or on a part of
+  it, and never in the background.
+- When the report ends with a line that a service refused requests or did not answer, the entries were
+  checked against the other services. Say so once, in a sentence, where you say how the references were
+  checked. An entry marked "??" with "could not be asked" is not a bad reference: say it was not confirmed.
+- A line "~ venue: ..." under an entry shows the entry's venue next to the record's. Compare them yourself:
+  an abbreviation or a preprint server is not a mismatch; a different journal or conference is.
 - To find duplicates and malformed entries without the network, run:
   python .claude/skills/bibtex-hygiene/scripts/bib_lint.py scratch/refs.bib
 - Any file a script writes (--json, --fix, -o) goes under scratch/.
@@ -74,7 +79,7 @@ _TASKS = {t.name: t for t in (
 ## References (what was checked, how, and what failed or could not be checked)
 ## Questions for the authors""",
         skills=("peer-review", "scientific-critical-thinking", "claim-audit", "unslop-academic-writing",
-                "kalaris-citation-verification", "citation-lookup", "bibtex-hygiene"),
+                "citation-lookup", "bibtex-hygiene"),
     ),
     Task(
         name="summarize", noun="summary", prefix="summary",
@@ -152,7 +157,7 @@ This task is a reference check only.
 ## Duplicates and malformed entries
 ## Cited in the text but missing from the list, and listed but never cited
 ## What could not be checked""",
-        skills=("kalaris-citation-verification", "citation-lookup", "bibtex-hygiene"),
+        skills=("citation-lookup", "bibtex-hygiene"),
     ),
 )}
 NAMES = tuple(_TASKS)

@@ -102,11 +102,10 @@ def test_an_unknown_task_name_is_refused():
 def test_each_task_loads_only_its_own_skills():
     assert set(tasks.get("review").skills) == {
         "peer-review", "scientific-critical-thinking", "claim-audit", "unslop-academic-writing",
-        "kalaris-citation-verification", "citation-lookup", "bibtex-hygiene"}
+        "citation-lookup", "bibtex-hygiene"}
     assert tasks.get("summarize").skills == ("paper-summary",)
     assert set(tasks.get("writing").skills) == {"unslop-academic-writing", "abstract-and-title"}
-    assert set(tasks.get("references").skills) == {"kalaris-citation-verification", "citation-lookup",
-                                                   "bibtex-hygiene"}
+    assert set(tasks.get("references").skills) == {"citation-lookup", "bibtex-hygiene"}
 
 
 def test_every_skill_a_task_loads_is_a_default_or_one_of_our_own():

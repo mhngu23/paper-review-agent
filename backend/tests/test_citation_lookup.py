@@ -1,12 +1,14 @@
-"""The citation lookup has a time limit of its own: skills/own/citation-lookup/scripts/lookup.py
-runs the pinned lookup script on one entry at a time, a few side by side, stops at a deadline and
-prints one report in the list's order. Driven as the agent runs it, a command
-in a workspace, with a fake script in place of the pinned one: no network."""
+"""The citation lookup of the own skill (skills/own/citation-lookup/scripts/lookup.py) asks
+Crossref, DataCite, OpenAlex and arXiv about each entry of a .bib file itself: a few entries side
+by side, a short wait per request, one deadline for the run, and a service that refuses or keeps
+failing is left out for the rest of the run and named. Driven through `main`, as the command
+does, with a stand-in for the one function that sends a request: no network."""
 
-import os
+import json
 import subprocess
 import sys
-import time
+import threading
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -18,215 +20,7 @@ import skillset  # noqa: E402
 LOOKUP = skillset.OWN_DIR / "citation-lookup" / "scripts" / "lookup.py"
 COMMAND = "python .claude/skills/citation-lookup/scripts/lookup.py"
 STOPPED_CODE = 3
-
-# A stand-in for the pinned script: the same arguments, the same lines, no network. What it does
-# for an entry is told by the entry's key: "slow2" takes 2 seconds, "fake..." is not found,
-# "add..." is found with a DOI to add, "crash..." ends the script with a traceback, "silent..."
-# ends it without a line, anything else is verified. What it starts and ends is noted under ran/.
-FAKE = r"""
-import argparse, json, os, pathlib, re, sys, time
-def note(what):          # one file per note: several scripts run at once
-    os.makedirs("ran", exist_ok=True)
-    with open(os.path.join("ran", f"{time.time():.6f} {os.getpid()} {what.replace('/', '_')}"), "w"):
-        pass
-ap = argparse.ArgumentParser()
-ap.add_argument("bib", nargs="?")
-ap.add_argument("--doi", nargs="+", default=[])
-ap.add_argument("--keys")
-ap.add_argument("--json")
-ap.add_argument("--delay", type=float, default=0.2)
-a = ap.parse_args()
-if not a.bib and not a.doi:
-    ap.error("give a .bib file or --doi")
-keys = list(a.doi)
-if a.bib:
-    listed = re.findall(r"@\w+\{([^,\s]+),", pathlib.Path(a.bib).read_text(encoding="utf-8"))
-    wanted = set(a.keys.split(",")) if a.keys else None
-    keys += [k for k in listed if wanted is None or k in wanted]
-report = []
-for k in keys:
-    note(k)
-    name = k.rsplit("/", 1)[-1]
-    if name.startswith("slow"):
-        time.sleep(float(name[4:].rstrip("abcd")))
-        note(k + " ended")
-    if name.startswith("crash"):
-        raise RuntimeError("the service sent nonsense")
-    if name.startswith("silent"):
-        sys.exit(0)
-    if name.startswith("fake"):
-        status, problems = "not-found", ["no matching record in Crossref, OpenAlex or arXiv"]
-        print(f"FAIL {k}: not-found")
-    elif name.startswith("add"):
-        status, problems = "found-add-doi", []
-        print(f"DOI+ {k}: found-add-doi")
-    else:
-        status, problems = "verified", []
-        print(f"OK   {k}: verified")
-    for p in problems:
-        print(f"       - {p}")
-    if status == "found-add-doi":
-        print("       + add doi = {10.1/x}")
-    report.append({"key": k, "status": status, "problems": problems, "suggestion": None})
-if a.json:
-    json.dump(report, open(a.json, "w", encoding="utf-8"))
-bad = [r for r in report if r["status"] not in ("verified", "found-add-doi")]
-print(f"\n{len(report)} checked: {len(report) - len(bad)} verified, {len(bad)} need attention")
-sys.exit(1 if bad else 0)
-"""
-SETTINGS = ("REVIEW_CITATION_SECONDS", "REVIEW_CITATION_PARALLEL")
-
-
-def bib(*keys):
-    return "@string{icml = {ICML}}\n\n" + "\n".join(
-        f"@article{{{key},\n  title = {{About {key}}},\n  note = {{write to a@b.org}},\n  year = 2020\n}}\n"
-        for key in keys)
-
-
-@pytest.fixture
-def workspace(tmp_path):
-    """run(keys, *args, seconds=, parallel=) -> the finished command, run as the agent runs it in
-    a workspace laid out like a review's: the lookup and the pinned script are two skills side by
-    side, and scratch/refs.bib lists the keys. run.root is the workspace."""
-    skills = tmp_path / ".claude" / "skills"
-    (skills / "citation-lookup" / "scripts").mkdir(parents=True)
-    (skills / "citation-lookup" / "scripts" / "lookup.py").write_bytes(LOOKUP.read_bytes())
-    pinned = skills / "kalaris-citation-verification" / "scripts"
-    pinned.mkdir(parents=True)
-    (tmp_path / "scratch").mkdir()
-
-    def run(keys, *args, seconds=None, parallel=None, fake=FAKE):
-        if fake is not None:
-            (pinned / "verify_citations.py").write_text(fake, encoding="utf-8")
-        if keys is not None:
-            (tmp_path / "scratch" / "refs.bib").write_text(bib(*keys), encoding="utf-8")
-            args = ("scratch/refs.bib", *args)
-        env = {k: v for k, v in os.environ.items() if k not in SETTINGS}
-        for name, value in zip(SETTINGS, (seconds, parallel)):
-            if value is not None:
-                env[name] = str(value)
-        return subprocess.run([sys.executable, ".claude/skills/citation-lookup/scripts/lookup.py", *args],
-                              cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
-    run.root = tmp_path
-    return run
-
-
-def ran(workspace):
-    """What the stand-in script started and ended, in that order."""
-    return [note.name.split(" ", 2)[2] for note in sorted((workspace.root / "ran").glob("*"))]
-
-
-def test_every_entry_is_looked_up_and_the_report_is_one_list_in_the_order_of_the_file(workspace):
-    done = workspace(["vaswani2017", "fake2021", "kingma2015", "add2016", "devlin2019"])
-    assert done.stdout.splitlines() == [
-        "OK   vaswani2017: verified",
-        "FAIL fake2021: not-found",
-        "       - no matching record in Crossref, OpenAlex or arXiv",
-        "OK   kingma2015: verified",
-        "DOI+ add2016: found-add-doi",
-        "       + add doi = {10.1/x}",
-        "OK   devlin2019: verified",
-        "",
-        "5 checked: 4 verified, 1 need attention"]
-    assert done.returncode == 1                                          # as the pinned script: some need attention
-    assert sorted(ran(workspace)) == ["add2016", "devlin2019", "fake2021", "kingma2015", "vaswani2017"]
-    assert workspace(["a", "b"]).returncode == 0                         # all verified
-
-
-def test_entries_are_looked_up_side_by_side(workspace):
-    """Four entries that take two seconds each end well inside a deadline that one after the
-    other they would miss."""
-    began = time.monotonic()
-    done = workspace(["slow2a", "slow2b", "slow2c", "slow2d"], seconds=6)
-    assert done.returncode == 0 and time.monotonic() - began < 7.5
-    assert done.stdout.splitlines()[-1] == "4 checked: 4 verified, 0 need attention"
-
-
-def test_no_more_entries_are_looked_up_at_once_than_the_setting_allows(workspace):
-    done = workspace(["slow1a", "slow1b", "slow1c"], parallel=1, seconds=20)
-    assert done.returncode == 0
-    assert ran(workspace) == ["slow1a", "slow1a ended", "slow1b", "slow1b ended", "slow1c", "slow1c ended"]
-
-
-def test_an_entry_that_hangs_does_not_keep_the_others_from_being_checked(workspace):
-    """The serial script stopped at the first slow entry. Here the others are reached, the
-    report keeps the list's order, and the one that was not reached is named."""
-    began = time.monotonic()
-    done = workspace(["a", "slow60", "b", "fake1", "c", "d"], parallel=2, seconds=4)
-    assert time.monotonic() - began < 12 and done.returncode == STOPPED_CODE
-    assert done.stdout.splitlines() == [
-        "OK   a: verified",
-        "N/C  slow60: could not be checked (the lookup ran out of time)",
-        "OK   b: verified",
-        "FAIL fake1: not-found",
-        "       - no matching record in Crossref, OpenAlex or arXiv",
-        "OK   c: verified",
-        "OK   d: verified",
-        "",
-        "5 checked: 4 verified, 1 need attention",
-        "1 of 6 could not be checked: slow60",
-        "stopped after 4 s",
-        'Report each of them as "could not be checked": that is no sign that a reference is wrong or '
-        "missing. Do not run the lookup again."]
-
-
-def test_a_lookup_that_is_stopped_leaves_nothing_running(workspace):
-    began = time.monotonic()
-    done = workspace(["slow4", "b"], seconds=1.5)
-    assert done.returncode == STOPPED_CODE and time.monotonic() - began < 4
-    assert "N/C  slow4: could not be checked" in done.stdout and "OK   b: verified" in done.stdout
-    time.sleep(max(0.0, 5.5 - (time.monotonic() - began)))        # past the moment it would have ended
-    assert "slow4 ended" not in ran(workspace)                    # it was stopped, not left behind
-
-
-def test_an_entry_whose_lookup_breaks_could_not_be_checked_and_the_rest_stands(workspace):
-    done = workspace(["a", "crash1", "silent1", "b"])
-    lines = done.stdout.splitlines()
-    assert lines[:4] == ["OK   a: verified",
-                         "N/C  crash1: could not be checked (the lookup failed for this entry)",
-                         "N/C  silent1: could not be checked (the lookup failed for this entry)",
-                         "OK   b: verified"]
-    assert lines[5:7] == ["2 checked: 2 verified, 0 need attention", "2 of 4 could not be checked: crash1, silent1"]
-    assert "no sign that a reference is wrong" in lines[-1] and "stopped after" not in done.stdout
-    assert done.returncode == STOPPED_CODE        # not 0: the list was not checked in full
-
-
-def test_the_report_file_holds_every_entry_also_one_that_was_not_reached(workspace):
-    import json
-    done = workspace(["a", "slow60", "fake1"], "--json", "scratch/citations.json", seconds=3)
-    assert done.returncode == STOPPED_CODE
-    report = json.loads((workspace.root / "scratch" / "citations.json").read_text(encoding="utf-8"))
-    assert [(r["key"], r["status"]) for r in report] == [("a", "verified"), ("slow60", "could-not-be-checked"),
-                                                          ("fake1", "not-found")]
-    assert "ran out of time" in report[1]["problems"][0]
-    assert not list(workspace.root.glob("scratch/*.part*"))       # nothing else is left in the workspace
-
-
-def test_dois_are_looked_up_the_same_way_and_a_subset_of_keys_is_kept(workspace):
-    done = workspace(None, "--doi", "10.1/ok", "10.1/fake2")
-    assert done.stdout.splitlines()[:2] == ["OK   10.1/ok: verified", "FAIL 10.1/fake2: not-found"]
-    assert done.stdout.splitlines()[-1] == "2 checked: 1 verified, 1 need attention" and done.returncode == 1
-    done = workspace(["a", "b", "c"], "--keys", "c,a")
-    assert done.stdout.splitlines() == ["OK   a: verified", "OK   c: verified", "", "2 checked: 2 verified, 0 need attention"]
-
-
-def test_a_list_with_no_entries_or_a_file_that_is_not_there_is_said_plainly(workspace):
-    assert workspace([]).stdout.splitlines()[-1] == "0 checked: 0 verified, 0 need attention"
-    missing = workspace(None, "scratch/nothing.bib")
-    assert missing.returncode == 2 and "cannot read scratch/nothing.bib" in missing.stderr
-
-
-def test_what_the_file_holds_besides_entries_is_not_taken_for_one(workspace):
-    """@string and @comment are no entries, and an @ inside a field starts none."""
-    done = workspace(["a"])
-    assert done.stdout.splitlines() == ["OK   a: verified", "", "1 checked: 1 verified, 0 need attention"]
-
-
-def test_a_key_listed_twice_is_looked_up_once_and_both_lines_are_shown(workspace):
-    done = workspace(["a", "dup", "dup"])
-    assert done.stdout.splitlines()[:3] == ["OK   a: verified", "OK   dup: verified", "OK   dup: verified"]
-    assert done.stdout.splitlines()[-1] == "3 checked: 3 verified, 0 need attention"
-    assert sorted(ran(workspace)) == ["a", "dup", "dup"]
+SETTINGS = ("REVIEW_CITATION_SECONDS", "REVIEW_CITATION_PARALLEL", "CITATION_CONTACT_EMAIL")
 
 
 def load_lookup():
@@ -238,10 +32,411 @@ def load_lookup():
     return lookup
 
 
+lookup = load_lookup()
+
+# The works the stand-in services know. `at`: which services hold the record.
+WORKS = [
+    dict(doi="10.1000/attention", title="Attention Is All You Need", family="Vaswani", given="Ashish", year=2017,
+         venue="Advances in Neural Information Processing Systems", at=("crossref", "openalex")),
+    dict(doi="10.1000/deep", title="Deep Learning", family="LeCun", given="Yann", year=2015, venue="Nature",
+         at=("crossref", "openalex")),
+    dict(doi="10.48550/arXiv.1412.6980", title="Adam: A Method for Stochastic Optimization", family="Kingma",
+         given="Diederik P.", year=2014, venue="arXiv", at=("datacite", "arxiv")),
+    dict(doi="10.5281/zenodo.123", title="A Dataset of Irregular Time Series", family="Rubanova", given="Yulia",
+         year=2019, venue="Zenodo", at=("datacite",)),
+    dict(doi="10.1000/retracted", title="A Finding That Did Not Hold", family="Doe", given="Jane", year=2012,
+         venue="Journal of Results", at=("crossref", "openalex"), retracted=True),
+]
+ENTRIES = {
+    "vaswani2017": "title = {Attention Is All You Need}, author = {Vaswani, Ashish and Shazeer, Noam}, "
+                   "year = {2017}, doi = {10.1000/attention}",
+    "vaswani_nodoi": "title = {Attention is all you need}, author = {Ashish Vaswani and Noam Shazeer}, year = 2017",
+    "lecun2015": "title = {Deep Learning}, author = {LeCun, Yann and Bengio, Yoshua}, year = {2015}, "
+                 "journal = {Nature}, doi = {https://doi.org/10.1000/deep}",
+    "lecun_wrong_year": "title = {Deep Learning}, author = {LeCun, Yann}, year = {2019}, doi = {10.1000/deep}",
+    "lecun_wrong_year_nodoi": "title = {Deep Learning}, author = {LeCun, Yann}, year = {2019}",
+    "lecun_wrong_author": "title = {Deep Learning}, author = {Hinton, Geoffrey}, year = {2015}, doi = {10.1000/deep}",
+    "lecun_wrong_venue": "title = {Deep Learning}, author = {LeCun, Yann}, year = {2015}, "
+                         "journal = {Journal of Machine Learning Research}, doi = {10.1000/deep}",
+    "wrong_doi": "title = {Graph Networks for Weather}, author = {Lam, Remi}, year = {2015}, doi = {10.1000/deep}",
+    "kingma2015": "title = {Adam: A Method for Stochastic Optimization}, author = {Kingma, Diederik P. and Ba, Jimmy}, "
+                  "year = {2015}",
+    "dataset": "title = {A Dataset of Irregular Time Series}, author = {Rubanova, Yulia}, year = {2019}, "
+               "doi = {10.5281/zenodo.123}",
+    "invented": "title = {Temporal Fusion Kernels for Sparse Clinical Forecasting}, author = {Nguyen, An}, year = {2023}",
+    "invented_doi": "title = {Temporal Fusion Kernels}, author = {Nguyen, An}, year = {2023}, doi = {10.9999/nothing}",
+    "retracted": "title = {A Finding That Did Not Hold}, author = {Doe, Jane}, year = {2012}, doi = {10.1000/retracted}",
+    "empty": "note = {personal communication}",
+}
+
+
+def bib(*keys):
+    return "@string{icml = {ICML}}\n@comment{write to a@b.org}\n\n" + "\n".join(
+        f"@article{{{key},\n  {ENTRIES[key.rstrip('0123456789') if key.rstrip('0123456789') in ENTRIES else key]}\n}}\n"
+        for key in keys)
+
+
+class Services:
+    """Stand-ins for the four public services: the same addresses, answers in each one's own
+    format. refusing: service -> the HTTP status it answers every request with, or that and the
+    seconds it asks the client to wait. failing: the services
+    that never answer in time. held: an event a request for a title holding "Deep" waits on."""
+
+    def __init__(self, refusing=None, failing=(), held=None):
+        self.refusing, self.failing, self.held = dict(refusing or {}), set(failing), held
+        self.asked = []             # (service, url), in the order they were sent
+        self.lock = threading.Lock()
+
+    def count(self, service):
+        return sum(1 for s, _ in self.asked if s == service)
+
+    def __call__(self, url, timeout, headers):
+        parts = urllib.parse.urlsplit(url)
+        service = {"api.crossref.org": "crossref", "api.datacite.org": "datacite",
+                   "api.openalex.org": "openalex", "export.arxiv.org": "arxiv"}[parts.netloc]
+        with self.lock:
+            self.asked.append((service, url))
+            self.headers = headers
+        assert 0 < timeout <= 10                     # every request has a short wait
+        if service in self.refusing:
+            refusal = self.refusing[service]
+            raise lookup.Status(*refusal) if isinstance(refusal, tuple) else lookup.Status(refusal)
+        if service in self.failing:
+            raise TimeoutError("timed out")
+        query = urllib.parse.parse_qs(parts.query)
+        path = urllib.parse.unquote(parts.path)
+        said = " ".join(sum(query.values(), [])) + " " + path
+        if self.held is not None and "deep" in said.lower() and not self.held.wait(timeout):
+            raise TimeoutError("timed out")
+        known = [w for w in WORKS if service in w["at"]]
+        if service == "arxiv":
+            wanted = lookup.norm(query["search_query"][0].split('"')[1])
+            return self._atom([w for w in known if lookup.norm(w["title"]).startswith(wanted)])
+        by_doi = path.split("/works/doi:")[-1] if "/works/doi:" in path else \
+            path.split("/works/")[-1] if "/works/" in path else path.split("/dois/")[-1] if "/dois/" in path else None
+        if by_doi is not None:
+            found = [w for w in known if w["doi"].lower() == by_doi.lower()]
+            if not found:
+                raise lookup.Status(404)
+            return json.dumps(self._one(service, found[0])).encode()
+        text = lookup.norm((query.get("query.bibliographic") or query.get("search"))[0])
+        found = [w for w in known if lookup.norm(w["title"]) in text or text in lookup.norm(w["title"])]
+        if service == "crossref":
+            return json.dumps({"message": {"items": [self._crossref(w) for w in found]}}).encode()
+        return json.dumps({"results": [self._openalex(w) for w in found]}).encode()
+
+    def _one(self, service, w):
+        if service == "crossref":
+            return {"message": self._crossref(w)}
+        if service == "openalex":
+            return self._openalex(w)
+        return {"data": {"attributes": {"doi": w["doi"], "titles": [{"title": w["title"]}],
+                                        "publicationYear": w["year"], "publisher": w["venue"],
+                                        "creators": [{"familyName": w["family"], "name": f"{w['family']}, {w['given']}"}]}}}
+
+    @staticmethod
+    def _crossref(w):
+        return {"DOI": w["doi"], "title": [w["title"]], "author": [{"family": w["family"], "given": w["given"]}],
+                "issued": {"date-parts": [[w["year"]]]}, "container-title": [w["venue"]],
+                "updated-by": [{"type": "retraction", "DOI": "10.1000/notice", "source": "retraction-watch"}]
+                if w.get("retracted") else []}
+
+    @staticmethod
+    def _openalex(w):
+        return {"doi": "https://doi.org/" + w["doi"], "title": w["title"], "publication_year": w["year"],
+                "authorships": [{"author": {"display_name": f"{w['given']} {w['family']}"}}],
+                "is_retracted": bool(w.get("retracted"))}
+
+    @staticmethod
+    def _atom(works):
+        entries = "".join(
+            f"<entry><id>http://arxiv.org/abs/{w['doi'].split('arXiv.')[-1]}v2</id><title>{w['title']}</title>"
+            f"<published>{w['year']}-12-22T00:00:00Z</published><author><name>{w['given']} {w['family']}</name>"
+            "</author></entry>" for w in works)
+        return f'<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>'.encode()
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch, capsys):
+    """run(keys, *args, services=, seconds=, parallel=) -> (exit code, the lines printed). The
+    list is written to refs.bib; nothing waits between two requests to arXiv."""
+    for name in SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(lookup, "ARXIV_GAP", 0.0)
+    monkeypatch.setattr(lookup, "REFUSED_PAUSE", 0.0)
+    monkeypatch.chdir(tmp_path)
+
+    def go(keys, *args, services=None, seconds=None, parallel=None):
+        services = services or Services()
+        if keys is not None:
+            (tmp_path / "refs.bib").write_text(bib(*keys), encoding="utf-8")
+            args = ("refs.bib", *args)
+        if seconds is not None:
+            monkeypatch.setenv("REVIEW_CITATION_SECONDS", str(seconds))
+        if parallel is not None:
+            monkeypatch.setenv("REVIEW_CITATION_PARALLEL", str(parallel))
+        capsys.readouterr()
+        code = lookup.main(list(args), fetch=services)
+        go.err = (out := capsys.readouterr()).err
+        return code, out.out.splitlines()
+    go.root = tmp_path
+    return go
+
+
+def test_with_every_service_up_each_entry_is_matched_and_the_report_keeps_the_order_of_the_file(run):
+    code, lines = run(["vaswani2017", "lecun2015", "kingma2015", "dataset", "vaswani_nodoi"])
+    assert lines == [
+        "OK   vaswani2017: verified",
+        "       = matched in Crossref by its DOI",
+        "OK   lecun2015: verified",
+        "       = matched in Crossref by its DOI",
+        "DOI+ kingma2015: found-add-doi",
+        "       = matched in arXiv by title, first author and year",
+        "       + add doi = {10.48550/arXiv.1412.6980}",
+        "OK   dataset: verified",
+        "       = matched in DataCite by its DOI",
+        "DOI+ vaswani_nodoi: found-add-doi",
+        "       = matched in Crossref by title, first author and year",
+        "       + add doi = {10.1000/attention}",
+        "",
+        "5 checked: 5 verified, 0 need attention"]
+    assert code == 0
+
+
+def test_a_reference_nobody_knows_is_not_found_only_when_every_service_was_asked(run):
+    services = Services()
+    code, lines = run(["invented", "invented_doi"], services=services)
+    assert lines[:4] == [
+        "FAIL invented: not-found",
+        "       - no matching record in Crossref, OpenAlex or arXiv (possibly invented, or grey literature)",
+        "FAIL invented_doi: doi-not-found",
+        "       - DOI 10.9999/nothing is not known to Crossref, DataCite or OpenAlex"]
+    assert code == 1 and lines[-1] == "2 checked: 0 verified, 2 need attention"
+    assert {s for s, _ in services.asked} == {"crossref", "datacite", "openalex", "arxiv"}
+
+
+def test_a_real_reference_with_a_wrong_field_says_which_field_differs(run):
+    code, lines = run(["lecun_wrong_year", "lecun_wrong_author", "wrong_doi", "lecun_wrong_year_nodoi"])
+    assert "       = the DOI resolves to a record in Crossref" in lines
+    assert [line for line in lines if not line.startswith("       =")][:9] == [
+        "FAIL lecun_wrong_year: mismatch",
+        "       - year 2019 but the record says 2015",
+        "FAIL lecun_wrong_author: mismatch",
+        "       - first author 'hinton' but the record says 'lecun'",
+        "FAIL wrong_doi: mismatch",
+        "       - the DOI points to a different work: 'Deep Learning' (similarity 0.26)",
+        "       - first author 'lam' but the record says 'lecun'",
+        "??   lecun_wrong_year_nodoi: uncertain",
+        "       - the title matches a record in Crossref, but year 2019 against the record's 2015"]
+    assert code == 1
+
+
+def test_a_venue_that_differs_from_the_record_is_shown_and_left_to_the_reader(run):
+    code, lines = run(["lecun_wrong_venue", "lecun2015"])
+    assert lines[:5] == [
+        "OK   lecun_wrong_venue: verified",
+        "       = matched in Crossref by its DOI",
+        "       ~ venue: the entry says 'Journal of Machine Learning Research', the record says 'Nature'",
+        "OK   lecun2015: verified",
+        "       = matched in Crossref by its DOI"]
+    assert code == 0                    # a hint to compare by hand, not a verdict
+
+
+def test_a_retracted_work_is_reported_as_retracted(run):
+    code, lines = run(["retracted"])
+    assert lines[0] == "RETR retracted: retracted" and "retraction notice" in lines[2]
+    assert code == 1
+
+
+def test_a_service_that_refuses_is_asked_once_and_named_and_the_others_still_answer(run):
+    """OpenAlex answers 429 with a wait of hours to some networks. One such refusal is enough: it
+    is left out for the rest of the run, nothing waits for it, and nothing is held against an
+    entry. Its searches and its answers for a DOI are refused apart, so each is asked once."""
+    services = Services(refusing={"openalex": (429, 16013)})
+    code, lines = run(["vaswani_nodoi", "kingma2015", "lecun2015", "dataset", "vaswani2017"], services=services,
+                      parallel=1)
+    assert services.count("openalex") == 2
+    assert [line for line in lines if line[:4].strip()] == [
+        "DOI+ vaswani_nodoi: found-add-doi", "DOI+ kingma2015: found-add-doi", "OK   lecun2015: verified",
+        "OK   dataset: verified", "OK   vaswani2017: verified",
+        "5 checked: 5 verified, 0 need attention",
+        "OpenAlex refused requests (HTTP 429); entries were checked against the other services.",
+        "OpenAlex search refused requests (HTTP 429); entries were checked against the other services."]
+    assert code == 0
+
+
+def test_one_refusal_that_names_no_long_wait_is_tried_once_more(run):
+    """Crossref answers 429 to a second request at the same moment. That is not a service that is
+    out: the request is sent once more, and nothing is left out."""
+    class Once(Services):
+        def __call__(self, url, timeout, headers):
+            if "crossref" in url and not self.count("crossref"):
+                with self.lock:
+                    self.asked.append(("crossref", url))
+                raise lookup.Status(429)
+            return super().__call__(url, timeout, headers)
+    services = Once()
+    code, lines = run(["lecun2015", "vaswani2017"], services=services, parallel=1)
+    assert [line for line in lines if line[:4].strip()] == [
+        "OK   lecun2015: verified", "OK   vaswani2017: verified", "2 checked: 2 verified, 0 need attention"]
+    assert services.count("crossref") == 3 and code == 0
+
+
+def test_a_service_that_keeps_refusing_is_left_out_after_the_second_try(run):
+    services = Services(refusing={"crossref": 429})
+    code, lines = run(["lecun2015", "vaswani2017", "dataset"], services=services, parallel=1)
+    assert services.count("crossref") == 2 and code == 0
+    assert lines[-1] == "Crossref refused requests (HTTP 429); entries were checked against the other services."
+
+
+def test_no_match_while_a_service_was_out_is_not_held_against_the_reference(run):
+    code, lines = run(["invented", "invented_doi"], services=Services(refusing={"openalex": 403}), parallel=1)
+    assert lines[:4] == [
+        "??   invented: uncertain",
+        "       - no match in Crossref or arXiv, and OpenAlex could not be asked: this is no sign that the "
+        "reference is wrong",
+        "??   invented_doi: uncertain",
+        "       - DOI 10.9999/nothing is not known to Crossref or DataCite, and OpenAlex could not be asked: "
+        "this is no sign that the reference is wrong"]
+    assert code == 1 and "OpenAlex refused requests (HTTP 403)" in lines[-2]
+
+
+def test_a_slow_service_is_given_up_after_two_tries(run):
+    services = Services(failing={"crossref"})
+    code, lines = run(["lecun2015", "vaswani2017", "dataset", "kingma2015"], services=services, parallel=1)
+    assert services.count("crossref") == 2
+    assert [line for line in lines if line[:4].strip()] == [
+        "OK   lecun2015: verified", "OK   vaswani2017: verified", "OK   dataset: verified",
+        "DOI+ kingma2015: found-add-doi",
+        "4 checked: 4 verified, 0 need attention",
+        "Crossref did not answer (2 tries); entries were checked against the other services."]
+    assert "       = matched in OpenAlex by its DOI" in lines
+    assert code == 0
+
+
+def test_an_entry_no_service_answered_for_could_not_be_checked(run):
+    services = Services(refusing={"crossref": 429, "openalex": 429, "datacite": 403, "arxiv": 403})
+    code, lines = run(["lecun2015", "kingma2015"], services=services)
+    assert lines[:2] == ["N/C  lecun2015: could not be checked (no service answered)",
+                         "N/C  kingma2015: could not be checked (no service answered)"]
+    assert lines[3:5] == ["0 checked: 0 verified, 0 need attention", "2 of 2 could not be checked: lecun2015, kingma2015"]
+    assert "no sign that a reference is wrong" in lines[-1] and "Do not run the lookup again" in lines[-1]
+    assert code == STOPPED_CODE
+
+
+def test_when_the_time_is_up_the_entries_left_could_not_be_checked(run):
+    """One request hangs past the deadline. What was checked before stands, the entries that were
+    not reached are named, and the run ends at the deadline."""
+    held = threading.Event()
+    try:
+        code, lines = run(["vaswani2017", "dataset", "lecun2015", "invented"], "--json", "report.json",
+                          services=Services(held=held), seconds=1.5, parallel=1)
+    finally:
+        held.set()
+    assert [line for line in lines if line[:4].strip()] == [
+        "OK   vaswani2017: verified",
+        "OK   dataset: verified",
+        "N/C  lecun2015: could not be checked (the lookup ran out of time)",
+        "N/C  invented: could not be checked (the lookup ran out of time)",
+        "2 checked: 2 verified, 0 need attention",
+        "2 of 4 could not be checked: lecun2015, invented",
+        "stopped after 1.5 s",
+        'Report each of them as "could not be checked": that is no sign that a reference is wrong or '
+        "missing. Do not run the lookup again."]
+    assert code == STOPPED_CODE
+    report = json.loads((run.root / "report.json").read_text(encoding="utf-8"))
+    assert [(r["key"], r["status"]) for r in report] == [
+        ("vaswani2017", "verified"), ("dataset", "verified"), ("lecun2015", "could-not-be-checked"),
+        ("invented", "could-not-be-checked")]
+    assert "ran out of time" in report[2]["problems"][0]
+
+
+def test_no_more_entries_are_looked_up_at_once_than_the_setting_allows(run):
+    class Counting(Services):
+        now = most = 0
+
+        def __call__(self, url, timeout, headers):
+            with self.lock:
+                self.now += 1
+                self.most = max(self.most, self.now)
+            try:
+                threading.Event().wait(0.05)
+                return super().__call__(url, timeout, headers)
+            finally:
+                with self.lock:
+                    self.now -= 1
+    services = Counting()
+    code, _ = run([f"vaswani_nodoi{i}" for i in range(8)], services=services, parallel=2)
+    assert code in (0, 1) and services.most == 2
+
+
+def test_an_entry_whose_lookup_breaks_could_not_be_checked_and_the_rest_stands(run):
+    class Nonsense(Services):
+        def __call__(self, url, timeout, headers):
+            if "attention" in url:
+                super().__call__(url, timeout, headers)
+                return b"<html>maintenance</html>"
+            return super().__call__(url, timeout, headers)
+    code, lines = run(["lecun2015", "vaswani2017", "dataset"], services=Nonsense(), parallel=1)
+    assert [line for line in lines if line[:4].strip()][:3] == [
+        "OK   lecun2015: verified", "??   vaswani2017: uncertain", "OK   dataset: verified"]
+    assert "Crossref and OpenAlex could not be asked: this is no sign that the reference is wrong" in "\n".join(lines)
+    assert code == 1
+
+
+def test_dois_are_looked_up_the_same_way_and_a_subset_of_keys_is_kept(run):
+    code, lines = run(None, "--doi", "10.1000/deep", "10.9999/nothing")
+    assert [line for line in lines if line[:4].strip()] == [
+        "OK   10.1000/deep: verified", "FAIL 10.9999/nothing: doi-not-found", "2 checked: 1 verified, 1 need attention"]
+    assert code == 1
+    code, lines = run(["vaswani2017", "invented", "lecun2015"], "--keys", "lecun2015,vaswani2017")
+    assert [line for line in lines if line[:4].strip()] == [
+        "OK   vaswani2017: verified", "OK   lecun2015: verified", "2 checked: 2 verified, 0 need attention"]
+
+
+def test_what_cannot_be_looked_up_or_read_is_said_plainly(run):
+    code, lines = run(["empty"])
+    assert lines[:2] == ["??   empty: unverifiable", "       - no DOI and no title"] and code == 1
+    assert run([])[1][-1] == "0 checked: 0 verified, 0 need attention"
+    assert run(None, "nothing.bib")[0] == 2 and "cannot read nothing.bib" in run.err
+    assert run(None)[0] == 2 and "give a .bib file or --doi" in run.err
+    assert run(["lecun2015"], "--annotate")[0] == 2 and "nothing is rewritten" in run.err
+
+
+def test_the_list_is_never_rewritten(run):
+    before = bib("lecun_wrong_year", "invented", "kingma2015")
+    run(["lecun_wrong_year", "invented", "kingma2015"])
+    assert (run.root / "refs.bib").read_text(encoding="utf-8") == before
+
+
+def test_requests_carry_a_contact_address_only_when_the_owner_set_one(run, monkeypatch):
+    services = Services()
+    run(["vaswani_nodoi"], services=services)
+    assert "mailto" not in services.headers["User-Agent"] and "@" not in services.headers["User-Agent"]
+    assert not any("mailto" in url for _, url in services.asked)
+    monkeypatch.setenv("CITATION_CONTACT_EMAIL", "owner@lab.example")
+    services = Services()
+    run(["vaswani_nodoi"], services=services)
+    assert "mailto:owner@lab.example" in services.headers["User-Agent"]
+    assert all("mailto=owner%40lab.example" in url for s, url in services.asked if s in ("crossref", "openalex"))
+    assert not any("mailto" in url for s, url in services.asked if s in ("datacite", "arxiv"))
+    monkeypatch.setenv("CITATION_CONTACT_EMAIL", "not an address")
+    services = Services()
+    run(["vaswani_nodoi"], services=services)
+    assert "mailto" not in services.headers["User-Agent"]
+
+
+def test_only_bibliographic_details_of_the_cited_work_are_sent(run):
+    services = Services()
+    run(["kingma2015"], services=services)
+    for _, url in services.asked:
+        said = urllib.parse.unquote_plus(url).lower()
+        assert "kingma2015" not in said and "refs.bib" not in said
+
+
 @pytest.mark.parametrize("setting, places", [(None, 4), ("", 4), ("many", 4), ("0", 4), ("-2", 4), ("1", 1),
                                              ("3", 3), ("8", 8), ("50", 8), ("2.9", 4)])
 def test_the_number_of_lookups_at_once_is_a_setting_kept_to_a_handful(setting, places, monkeypatch):
-    lookup = load_lookup()
     if setting is None:
         monkeypatch.delenv("REVIEW_CITATION_PARALLEL", raising=False)
     else:
@@ -254,7 +449,6 @@ def test_the_number_of_lookups_at_once_is_a_setting_kept_to_a_handful(setting, p
 def test_the_deadline_is_the_setting_within_what_a_foreground_command_is_given(setting, limit, monkeypatch):
     """90 seconds without the setting; never more than 110, since Claude Code stops a foreground
     command at two minutes and that must not be the guard."""
-    lookup = load_lookup()
     if setting is None:
         monkeypatch.delenv("REVIEW_CITATION_SECONDS", raising=False)
     else:
@@ -262,13 +456,7 @@ def test_the_deadline_is_the_setting_within_what_a_foreground_command_is_given(s
     assert lookup.deadline() == limit
 
 
-def test_without_the_pinned_script_the_lookup_says_so(workspace):
-    done = workspace(["a"], fake=None)
-    assert done.returncode == 2 and "verify_citations.py" in done.stderr
-
-
-def test_the_policy_sends_the_lookup_through_the_deadline(tmp_path):
-    """The pinned script has no limit of its own, so it is run only by the lookup that has one."""
+def test_the_policy_allows_the_lookup_and_no_other_way_to_the_services(tmp_path):
     assert policy.decide("Bash", {"command": f"{COMMAND} scratch/refs.bib --json scratch/citations.json"},
                          tmp_path) == (True, "")
     for direct in ("python .claude/skills/kalaris-citation-verification/scripts/verify_citations.py scratch/refs.bib",
@@ -281,15 +469,16 @@ def test_the_policy_sends_the_lookup_through_the_deadline(tmp_path):
 
 
 @pytest.mark.parametrize("task", ["review", "references"])
-def test_in_a_real_workspace_the_lookup_finds_the_pinned_script(task, tmp_path):
-    """The workspace of a task that checks citations holds both skills side by side. Run with
-    no arguments, the pinned script only says what it needs: nothing is looked up."""
+def test_in_a_real_workspace_the_lookup_runs_by_itself(task, tmp_path):
+    """The workspace of a task that checks citations holds the lookup, which needs no other
+    skill's script. Run with no arguments it only says what it needs: nothing is looked up."""
     import review
     paper = tmp_path / "p.tex"
     paper.write_text("\\documentclass{article}", encoding="utf-8")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     review.prepare_workspace(paper, workspace, task)
+    assert not (workspace / ".claude" / "skills" / "kalaris-citation-verification").exists()
     done = subprocess.run([sys.executable, ".claude/skills/citation-lookup/scripts/lookup.py"],
                           cwd=workspace, capture_output=True, text=True, timeout=60)
     assert done.returncode == 2 and "give a .bib file or --doi" in done.stderr

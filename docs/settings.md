@@ -37,6 +37,7 @@ These `.env` settings apply to every connector. Each guide lists its connector's
 | `REVIEW_MAX_TOOL_CALLS` | After this many tool calls the reviewer is told to write the review now. | The turn cap minus 6, and at least 5. |
 | `REVIEW_CITATION_SECONDS` | The longest the online citation lookup of one task may run, in seconds. When the time is up the lookup is stopped and the references it did not get to are reported as "could not be checked". A value above 110 counts as 110, because Claude Code stops a command at two minutes. | 90 |
 | `REVIEW_CITATION_PARALLEL` | How many references the lookup asks the public services about at the same time. One slow reference then holds one place, not the whole list. A value above 8 counts as 8: the services are public and shared. | 4 |
+| `CITATION_CONTACT_EMAIL` | A contact address sent to Crossref and OpenAlex with each citation lookup (in the `User-Agent` and as `mailto`), which is what their "polite pools" ask of automated clients and can mean fewer refused requests. Use an address you are happy for those services to see. | No address is sent. |
 | `REVIEW_MODEL` | Model alias passed to the Agent SDK for reviews and discussion replies. | The Claude Code default. |
 | `DISCUSSION_MAX_BUDGET_USD` | Cap on one discussion reply, as an API-equivalent estimate in dollars. | 2.00 |
 | `DISCUSSION_MAX_TURNS` | Cap on the number of turns in one discussion reply. After this number minus 3 tool calls the reply must be written. | 12 |

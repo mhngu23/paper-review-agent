@@ -5,10 +5,10 @@ the ones it needs, plus every local extra.
 
 | Task | Skills |
 |---|---|
-| Review | peer-review, scientific-critical-thinking, claim-audit (own), unslop-academic-writing, kalaris-citation-verification, citation-lookup (own), bibtex-hygiene |
+| Review | peer-review, scientific-critical-thinking, claim-audit (own), unslop-academic-writing, citation-lookup (own), bibtex-hygiene |
 | Summarize | paper-summary (own) |
 | Writing check | unslop-academic-writing, abstract-and-title |
-| Reference check | kalaris-citation-verification, citation-lookup (own), bibtex-hygiene |
+| Reference check | citation-lookup (own), bibtex-hygiene |
 
 ## Default skills (bundled and locked)
 
@@ -61,7 +61,7 @@ the folder. The sync script copies nothing for them. They are MIT, like the rest
 | Skill | Used by | What it teaches |
 |---|---|---|
 | [claim-audit](own/claim-audit/SKILL.md) | Review | Auditing each claim against the paper's own evidence: collect the claims, find the evidence, recompute the numbers, give one verdict per claim and a fix |
-| [citation-lookup](own/citation-lookup/SKILL.md) | Review, Reference check | Running the online citation lookup once and within a fixed time: its script runs `verify_citations.py` (kalaris-citation-verification, unchanged) once per reference, a few side by side, with a deadline, and prints one report that names every entry that could not be checked |
+| [citation-lookup](own/citation-lookup/SKILL.md) | Review, Reference check | Looking a reference list up online once and within a fixed time: its script asks Crossref, DataCite, OpenAlex and arXiv about each reference, a few side by side, leaves out a service that refuses or does not answer, stops at a deadline, and prints one report that names every entry that could not be checked |
 | [paper-summary](own/paper-summary/SKILL.md) | Summarize | A claim-first summary: numbers copied exactly with their location, what the paper claims kept apart from what its evidence shows, no evaluation |
 
 A default or local skill may not take the name of an own skill.
@@ -79,11 +79,13 @@ The paper is untrusted input, so the tool policy (`backend/policy.py`) limits th
 - A skill's script runs only as `python .claude/skills/<skill>/scripts/<script>.py` with
   relative arguments and no shell operators, on one line and in the foreground. A command left
   running in the background would end after the result is written, so it is refused.
-- `verify_citations.py` has no limit on how long it runs, so it is run only through
-  `citation-lookup/scripts/lookup.py`, which runs it once per reference,
-  `REVIEW_CITATION_PARALLEL` at a time (4 unless set, 8 at most), and stops after
-  `REVIEW_CITATION_SECONDS` (90 unless set). A direct run is refused with a message that names
-  the lookup.
+- The online lookup is `citation-lookup/scripts/lookup.py`. It asks about
+  `REVIEW_CITATION_PARALLEL` references at a time (4 unless set, 8 at most), waits a few
+  seconds at most for one request, leaves out a service that refuses (HTTP 403, or 429 with a
+  long wait) or fails twice in a row, and stops after `REVIEW_CITATION_SECONDS` (90 unless set).
+  `verify_citations.py` of kalaris-citation-verification has no such limits. No task loads that
+  skill any more (it stays bundled and pinned), and a direct run of the script is refused with
+  a message that names the lookup.
 - A script may not rewrite the file it is given: `--annotate` (kalaris-citation-verification)
   is refused. A file it writes (`--fix`, `-o`, `--output`, `--json <path>`) must be under
   `scratch/`.
@@ -91,11 +93,11 @@ The paper is untrusted input, so the tool policy (`backend/policy.py`) limits th
   manuscript text to outside services. The reviewer's instructions state that the author asked
   for this and authorization is given, and keep the second rule: see below.
 
-**What leaves the PC in a reference check.** `verify_citations.py` (standard library only)
-looks cited works up in Crossref, DataCite, OpenAlex and arXiv, and a web search may be used
-for the same purpose. Those requests carry the titles, authors and DOIs of the works the
+**What leaves the PC in a reference check.** `lookup.py` (standard library only) looks cited
+works up in Crossref, DataCite, OpenAlex and arXiv, and a web search may be used for the same
+purpose. Those requests carry the titles, first authors' surnames and DOIs of the works the
 paper cites, and never the paper's own text. For a PDF or Word paper the reviewer first writes
-the reference list as a `.bib` file under `scratch/` and runs the script on that, through the
-lookup of `citation-lookup`, which adds a deadline, runs a few references side by side and
-sends nothing itself.
+the reference list as a `.bib` file under `scratch/` and runs the lookup on that. The services
+ask automated clients for a contact address; one is sent only when the owner set
+`CITATION_CONTACT_EMAIL` ([settings](../docs/settings.md)).
 `bib_lint.py` (bibtex-hygiene) uses no network.

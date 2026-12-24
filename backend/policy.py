@@ -10,7 +10,7 @@ hook, so the rules hold whatever the model is told:
   with no shell operators, no absolute paths and no `..`, and only in the foreground: a command
   left running in the background ends after the result is written, and what the agent says
   about it then is not the result;
-- the online citation lookup only through the own skill's script that gives it a deadline;
+- the online citation lookup only by the own skill's script, which has a deadline;
 - a skill script may not rewrite its input (`--annotate`), and a file it writes
   (`--fix`, `-o`, `--output`, `--json`) must be under `scratch/`;
 - WebSearch allowed (citation checks); WebFetch and everything else denied,
@@ -32,9 +32,10 @@ ALWAYS_ALLOWED = {"Skill", "WebSearch", "TodoWrite"}
 
 # Skill scripts that install packages or otherwise change this machine.
 BLOCKED_SCRIPTS = {"ensure_publication_tooling.py"}
-# Skill scripts with no limit on how long they run, and the own skill's script that runs each of
-# them with a deadline (skills/own/citation-lookup). The agent is sent there: a lookup that hangs
-# on the network must not hold a task.
+# Skill scripts with no limit on how long they run, and the own skill's script that does the same
+# work with a deadline (skills/own/citation-lookup). The agent is sent there: a lookup that hangs
+# on the network must not hold a task. No task loads the skill of verify_citations.py any more;
+# the rule stays for a local extra that brings a copy.
 LOOKUP = "python .claude/skills/citation-lookup/scripts/lookup.py"
 BOUNDED_BY = {"verify_citations.py": LOOKUP}
 
@@ -112,7 +113,7 @@ def _bash_ok(command: str) -> tuple[bool, str]:
     if m["script"] in BLOCKED_SCRIPTS:
         return False, f"{m['script']} installs software and is not allowed here."
     if m["script"] in BOUNDED_BY:
-        return False, (f"{m['script']} has no time limit of its own. Run it through the lookup that has one, "
+        return False, (f"{m['script']} has no time limit of its own. Run the lookup that has one, "
                        f"with the same arguments: {BOUNDED_BY[m['script']]} <args>. Run that once.")
     for arg in m["args"].split():
         value = arg.split("=", 1)[-1]

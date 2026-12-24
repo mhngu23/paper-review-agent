@@ -118,10 +118,10 @@ needs, plus any local extras:
 
 | Task | Selected by | Skills loaded | Output file |
 |---|---|---|---|
-| Review | the default; "re-review" always | peer-review, scientific-critical-thinking, claim-audit (own), unslop-academic-writing, kalaris-citation-verification, citation-lookup (own), bibtex-hygiene | `review-<name>.md` |
+| Review | the default; "re-review" always | peer-review, scientific-critical-thinking, claim-audit (own), unslop-academic-writing, citation-lookup (own), bibtex-hygiene | `review-<name>.md` |
 | Summarize | "summarize", "tl;dr", "give me a summary" | paper-summary (this repo's own, in `skills/own/`) | `summary-<name>.md` |
 | Writing check | "check the writing", "proofread", "does it sound AI-written" | unslop-academic-writing, abstract-and-title | `writing-<name>.md` |
-| Reference check | "check the references", "verify the citations", "reference check" | kalaris-citation-verification, citation-lookup (own), bibtex-hygiene | `references-<name>.md` |
+| Reference check | "check the references", "verify the citations", "reference check" | citation-lookup (own), bibtex-hygiene | `references-<name>.md` |
 
 Mentioning a word is not asking for the task: "focus on the summary of results" stays a
 review. So does a message that also asks for a review, or that names two tasks. The first
@@ -140,20 +140,41 @@ the workspace's `scratch/` folder.
 
 **A lookup that hangs does not hold a task.** The citation script has no limit on a whole run,
 and on 2026-12-24 one connection that never answered held a review for 16 minutes. The script
-is pinned and stays as it is; the reviewer runs it through `lookup.py` of the own skill
-`citation-lookup`, which stops `REVIEW_CITATION_SECONDS` after the start (90 unless set, 110
+is pinned and stays as it is; the reviewer runs `lookup.py` of the own skill
+`citation-lookup` in its place, which stops `REVIEW_CITATION_SECONDS` after the start (90 unless set, 110
 at most). The tool policy refuses a direct run of the script and any command in the
 background, and the reviewer is told to run the lookup once and to report the rest as "could
 not be checked". Unit tests only, with a slow script in place of the network.
 
 **One slow reference does not hold the list.** The script asks about one reference after the
 other and waits up to a minute for one service, so in the live runs of 2026-12-25 the lookup
-reached one of five references in 90 seconds. `lookup.py` now runs the script once per
-reference, `REVIEW_CITATION_PARALLEL` of them side by side (4 unless set, 8 at most), and
+reached one of five references in 90 seconds. `lookup.py` looks up
+`REVIEW_CITATION_PARALLEL` references side by side (4 unless set, 8 at most), and
 prints one report in the order of the list. A reference that was not reached, or whose lookup
 broke, is listed as `N/C  <key>: could not be checked (<why>)` and named again in the last
 lines; that is never a sign that the reference is wrong. Unit tests only, with stand-in scripts
 (slow, failing, fast) in place of the network; tried once by hand on five public references.
+
+**A service that refuses does not hold the list either.** In the live runs of 2026-12-25 the
+lookup still verified 3 of 9 and 4 of 5 references in 90 seconds: OpenAlex answered this PC
+with HTTP 429 and a wait of hours, and the pinned script waited a minute on each such call.
+Since then `lookup.py` sends the requests itself and the pinned script is no longer run or
+loaded (it stays bundled, unchanged). Each request waits 8 seconds at most. A service gets
+no more requests at once than it takes from one client (Crossref: one, or three with a contact
+address), and an entry asks a service that is free before it queues for a busy one. A service
+that answers 403, or 429 with a long wait, or that fails twice in a row, is left out for the
+rest of the run and named in the last lines of the report ("OpenAlex search refused requests
+(HTTP 429); entries were checked against the other services"). A 429 that names no long wait
+is tried once more. The rules of the pinned script are kept: a failed
+lookup is never evidence against a reference ("no match" while a service was out is
+"uncertain", an entry no service answered for is "could not be checked"), "verified" needs a
+record whose title, first author and year agree, a mismatch names the field that differs, and
+the `.bib` file is only read. arXiv is asked one request at a time, three seconds apart, as it
+asks of automated clients. `CITATION_CONTACT_EMAIL`, when set, is sent to the services as the
+contact address their polite pools ask for; without it no address is sent. Unit tests with
+stand-in services (all up, one refusing, one that never answers, the time running out). Tried
+once by hand on 2026-12-25 with nine public references and no contact address: all nine were
+checked in 16 seconds, with OpenAlex's search refusing.
 
 **The result is the task's result.** The run's last message is normally the result. If the run
 writes something after it (a note that a check has ended), the latest message that starts with
