@@ -564,3 +564,25 @@ def test_a_link_that_waited_on_an_invitation_keeps_its_task(env):
 def test_help_names_the_tasks():
     for word in ("summarize", "check the writing", "check the references"):
         assert word in teams_logic.HELP
+
+
+# ---------- the first-reply cutoff ----------
+
+def test_the_first_reply_model_call_gets_twelve_seconds_unless_the_setting_is_given(env):
+    cutoffs = []
+
+    async def timed(system, prompt):
+        cutoffs.append(replies.ack_timeout())           # what the call that is running now is held to
+        return ""
+
+    env.setattr(replies, "_ask", timed)
+    env.delenv("ACK_STYLE")
+    env.delenv("ACK_TIMEOUT_SECONDS", raising=False)
+
+    async def scene(world):
+        await world.send("u1", "hello")
+        await world.send("u1", files=[File("p.pdf")])
+        env.setenv("ACK_TIMEOUT_SECONDS", "3")
+        await world.send("u2", "hello")
+    play(scene)
+    assert cutoffs == [12, 12, 3]

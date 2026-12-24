@@ -73,6 +73,8 @@ class Platform:
     rereview_needs_paper: str
     cant_download: str             # contains {name}
     note_of: Callable[[str | None, str | None], str | None]   # (text, bot name or ID) -> the note
+    # The longest a first-reply model call may take when ACK_TIMEOUT_SECONDS is not given.
+    first_reply_seconds: float = replies.DEFAULT_ACK_TIMEOUT_SECONDS
 
 
 @dataclass
@@ -178,7 +180,8 @@ class Handler:
                      place: str | None = None, on_state: core.StateFn | None = None,
                      on_progress: core.ProgressFn | None = None, discuss: DiscussFn | None = None,
                      control: ControlFn | None = None,
-                     on_link: Callable[[object], None] | None = None) -> None:
+                     on_link: Callable[[object, str | None], None] | None = None,
+                     before_fetch: Callable[[object, str], Awaitable[None]] | None = None) -> None:
         """files have .filename and .content (bytes); one that was refused before its download has
         .declared_size instead of its bytes. send posts a first reply now; deliver(label, result)
         posts the review later and must work after this call has returned.
@@ -211,10 +214,15 @@ class Handler:
         for "deadline <date>" or "stop watching" is answered with what it returns, as it is.
 
         on_link, if given, is called once the paper of a task request is known: with its GitHub
-        link, or None for a paper sent as a file."""
+        link and the commit the fetch named (core.fetched_commit; None when it named none), or
+        with None and None for a paper sent as a file.
+
+        before_fetch, if given, is awaited with the link and the task just before a repository
+        is fetched, so a front end with watched papers can note the commit it is at."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
+        replies.cutoff_without_setting(self.platform.first_reply_seconds)
         sizes = [(f.filename, getattr(f, "declared_size", None) or len(f.content)) for f in files]
         waiting = self.pending.get(uid)
         action = decide(self.platform, text, sizes, attachments=attachments,
@@ -242,7 +250,7 @@ class Handler:
         try:
             job = await self._job(uid, action, waiting, files, send, deliver, previous=previous,
                                   earlier=earlier, place=place, on_state=on_state, on_progress=on_progress,
-                                  on_link=on_link)
+                                  on_link=on_link, before_fetch=before_fetch)
         finally:
             if job is None:
                 core.report(on_state, core.DROPPED)
@@ -259,7 +267,7 @@ class Handler:
 
     async def _job(self, uid: str, action: Action, waiting, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                    previous: str | None, earlier: bool, place: str | None, on_state: core.StateFn | None,
-                   on_progress: core.ProgressFn | None = None, on_link=None):
+                   on_progress: core.ProgressFn | None = None, on_link=None, before_fetch=None):
         """Get the paper of a task request and give the job to the review queue. Returns
         (label, jobs ahead, the review to compare with, note, task), or None when the requester
         was told why there is no job."""
@@ -283,6 +291,8 @@ class Handler:
                 raise
         else:
             try:
+                if before_fetch is not None:
+                    await before_fetch(link, task)
                 path = await asyncio.to_thread(self.fetch, link, inbox, requester_is_owner=uid in self.owners)
             except core.SourceError as e:
                 core._rmtree(inbox)
@@ -296,7 +306,10 @@ class Handler:
             label = link.label
         previous = (previous or self.last_review.get(uid)) if action.rereview else None
         if on_link is not None:
-            on_link(None if action.kind == "review" else link)
+            if action.kind == "review":
+                on_link(None, None)
+            else:
+                on_link(link, core.fetched_commit(path))
 
         async def reply(result: core.ReviewResult) -> None:
             # Only a complete review is remembered: a failed or partial one never replaces a good

@@ -27,7 +27,7 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
 - **First reply.** A small model writes the bot's immediate answer. If that call takes longer
   than `ACK_TIMEOUT_SECONDS` (5 seconds unless set), fixed text is sent instead. Each first
   reply prints one line on the console with the time from message to reply and the part spent
-  in the model call. The cutoff also applies on Teams.
+  in the model call. The cutoff also applies on Teams, where it is 12 seconds unless set.
 - **State reactions.** The queue reports a job's states (waiting, started, finished, failed)
   and the front end shows them as one reaction on the request: 👀 as soon as the message is
   seen to be a task request, before any model call, ⏳ only while it waits behind another task,

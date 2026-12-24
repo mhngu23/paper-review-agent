@@ -120,11 +120,11 @@ class Discussions:
                 try:
                     paper = await get_paper(inbox)
                 except Exception as e:
-                    print(f"no paper for a discussion reply: {type(e).__name__}: {e}"[:300])
+                    core.log(f"no paper for a discussion reply: {type(e).__name__}: {e}")
             reply = await self.reply(conversation, paper)
             return reply.text.strip() or SORRY
         except Exception as e:
-            print(f"discussion reply failed: {type(e).__name__}: {e}"[:300])
+            core.log(f"discussion reply failed: {type(e).__name__}: {e}")
             return SORRY
         finally:
             if inbox is not None:

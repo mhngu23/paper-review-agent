@@ -29,12 +29,12 @@ import stages  # noqa: E402
 import tasks  # noqa: E402
 from review import ACCEPTED, WORK_ROOT, ReviewResult, run_review, sweep_work_root  # noqa: E402
 from sources import (OVERLEAF_HELP, AccessNeeded, SourceError, download_github, fetch_github,  # noqa: E402,F401
-                     find_github_link, has_overleaf_link, without_github_link)
+                     fetched_commit, find_github_link, has_overleaf_link, without_github_link)
 from stages import Stage  # noqa: E402
 
 # Re-exported so the front ends only import this module.
 __all__ = ["ACCEPTED", "OVERLEAF_HELP", "AccessNeeded", "ReviewResult", "SourceError", "Stage",
-           "download_github", "fetch_github", "find_github_link", "has_overleaf_link", "run_review",
+           "download_github", "fetch_github", "fetched_commit", "find_github_link", "has_overleaf_link", "run_review",
            "stages", "sweep_work_root", "tasks", "without_github_link"]
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -73,6 +73,21 @@ def report(on_state: StateFn | None, state: str) -> None:
         on_state(state)
     except Exception as e:
         print(f"state callback failed at {state!r}: {e!r}", file=sys.stderr)
+
+
+LOG_CHARS = 300     # of one log line
+
+
+def log(line: str) -> None:
+    """Print one log line that may carry text from outside: what a chat platform or GitHub
+    answered, an exception's message, a name. The line is cut to LOG_CHARS, and a character the
+    console cannot encode (an arrow, on Windows with the output piped to a file) is written as
+    its escape. Never raises: a log line must not cost a requester the reply."""
+    try:
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+        print(line[:LOG_CHARS].encode(encoding, "backslashreplace").decode(encoding, "replace"))
+    except Exception:
+        pass
 
 
 def id_set(env_name: str) -> set[str]:

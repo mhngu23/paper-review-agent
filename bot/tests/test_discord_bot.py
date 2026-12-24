@@ -11,6 +11,7 @@ import contextlib
 import itertools
 import sys
 import types
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -209,7 +210,7 @@ class GitHub:
     """Stands in for core.fetch_github: repositories are invisible until listed in `visible`."""
 
     def __init__(self):
-        self.visible, self.calls, self.before_call = set(), [], None
+        self.visible, self.calls, self.before_call, self.commit = set(), [], None, None
 
     def __call__(self, link, dest, *, requester_is_owner=False):
         self.calls.append((link.label, requester_is_owner))
@@ -219,6 +220,10 @@ class GitHub:
             raise core.AccessNeeded(link, "review-bot")
         path = Path(dest) / "repo.zip"
         path.write_bytes(b"PK")
+        if self.commit:                          # as GitHub's archive: the commit is the zip's comment
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("main.tex", "x")
+                z.comment = self.commit.encode()
         return path
 
 
@@ -1538,6 +1543,40 @@ def test_a_review_in_a_channel_with_watching_on_ends_with_the_watched_line_and_a
     run(scene)
 
 
+def test_a_commit_pushed_while_the_review_runs_gets_an_offer(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        first = ch.post(ALICE, LINK)
+        await world.handler.handle(first)                     # the repository is fetched at "aaa"
+        watch.commits.head["alice/paper"] = "bbb"             # pushed while the review runs
+        worker = asyncio.create_task(world.handler.queue.worker())
+        await world.handler.queue._queue.join()
+        worker.cancel()
+        assert first.result.content.endswith(watching.WATCHED_LINE)
+        world.at = THU + timedelta(days=1)
+        await world.tick(ch, first.thread)
+        assert len(offers(first.thread)) == 1
+    run(scene)
+
+
+def test_the_commit_the_fetch_reports_is_the_one_reviewed(watch):
+    async def scene():
+        world, ch = watch(), Channel()
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        world.github.commit = sha                             # the archive GitHub sent says so
+        watch.commits.head["alice/paper"] = "bbb"             # the branch had moved on when it was asked
+        first = await world.send(ch.post(ALICE, LINK))
+        watch.commits.head["alice/paper"] = sha
+        world.at = THU + timedelta(days=1)
+        await world.tick(ch, first.thread)
+        assert offers(first.thread) == [], "what was reviewed is the latest commit"
+        watch.commits.head["alice/paper"] = "bbb"
+        world.at = THU + timedelta(days=2)
+        await world.tick(ch, first.thread)
+        assert len(offers(first.thread)) == 1
+    run(scene)
+
+
 def test_a_paper_sent_as_a_file_is_watched_without_a_repository(watch):
     async def scene():
         world, ch = watch(), Channel()
@@ -1850,3 +1889,25 @@ def test_a_sentence_that_only_mentions_reviewing_or_checking_is_a_discussion_not
             assert ask.said == ["Section 4 has it."], said
         assert len(world.reviews) == 1 and len(world.discussed) == 3
     play(scene)
+
+
+# ---------- the first-reply cutoff ----------
+
+def test_the_first_reply_model_call_gets_five_seconds_unless_the_setting_is_given(env):
+    cutoffs = []
+
+    async def timed(system, prompt):
+        cutoffs.append(replies.ack_timeout())           # what the call that is running now is held to
+        return ""
+
+    env.setattr(replies, "_ask", timed)
+    env.delenv("ACK_STYLE")
+    env.delenv("ACK_TIMEOUT_SECONDS", raising=False)
+
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, "hello"))
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        env.setenv("ACK_TIMEOUT_SECONDS", "3")
+        await world.send(ch.post(ALICE, "hello"))
+    play(scene)
+    assert cutoffs == [5, 5, 3]

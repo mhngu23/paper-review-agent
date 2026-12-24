@@ -384,7 +384,7 @@ class Handler:
             here = await self._messages_of(msg.channel, msg)
             return (here, msg) if any(self._is_result(m) for m in here) else None
         except Exception as e:                     # then the message is handled as before discussion
-            print(f"could not read the Discord conversation for a discussion: {type(e).__name__}: {e}"[:300])
+            core.log(f"could not read the Discord conversation for a discussion: {type(e).__name__}: {e}")
             return None
 
     async def _turns(self, messages) -> list[discussion.Turn]:
@@ -440,7 +440,7 @@ class Handler:
                 turns.append(discussion.Turn(name, note))
                 reply = await self.discussions.answer(discussion.transcript(turns), get_paper)
         except Exception as e:
-            print(f"discussion reply failed in Discord channel {msg.channel.id}: {type(e).__name__}: {e}"[:300])
+            core.log(f"discussion reply failed in Discord channel {msg.channel.id}: {type(e).__name__}: {e}")
             reply = discussion.SORRY
         try:
             first, *rest = discussion.chunks(reply, TEXT_LIMIT)
@@ -448,8 +448,8 @@ class Handler:
             for part in rest:
                 await msg.channel.send(part)
         except Exception as e:
-            print(f"could not post a discussion reply in Discord channel {msg.channel.id}: "
-                  f"{type(e).__name__}: {e}"[:300])
+            core.log(f"could not post a discussion reply in Discord channel {msg.channel.id}: "
+                  f"{type(e).__name__}: {e}")
 
     # ---------- watched papers ----------
 
@@ -477,24 +477,25 @@ class Handler:
             first = await asyncio.to_thread(self.watching.once, WATCH_PLATFORM, self._watch_key(msg.channel)[0],
                                             watching.TOLD)
         except Exception as e:
-            print(f"could not use the watched papers for Discord channel {msg.channel.id}: "
-                  f"{type(e).__name__}: {e}"[:300])
+            core.log(f"could not use the watched papers for Discord channel {msg.channel.id}: "
+                  f"{type(e).__name__}: {e}")
             first = False
         return (watching.EXISTS_LINE if first else ""), False
 
-    async def _record(self, msg, sent, label: str, result: core.ReviewResult, link) -> None:
+    async def _record(self, msg, sent, label: str, result: core.ReviewResult, link, commit: str | None) -> None:
         """The review in the message `sent` makes its paper a watched paper of the place it was
-        sent in. Never raises: the review is posted already."""
+        sent in. commit: the commit of the repository that was fetched for it, when known. Never
+        raises: the review is posted already."""
         try:
             channel, thread = self._watch_key(sent.channel)
             await asyncio.to_thread(
                 self.watching.record_review, platform=WATCH_PLATFORM, channel=channel, thread=thread, name=label,
                 review=result.text, link=getattr(sent, "jump_url", "") or "", now=self.clock(),
                 repository=f"{link.owner}/{link.repo}" if link is not None else None,
-                branch=link.ref if link is not None else None)
+                branch=link.ref if link is not None else None, commit=commit)
         except Exception as e:
-            print(f"could not record the review in Discord channel {msg.channel.id} as a watched paper: "
-                  f"{type(e).__name__}: {e}"[:300])
+            core.log(f"could not record the review in Discord channel {msg.channel.id} as a watched paper: "
+                  f"{type(e).__name__}: {e}")
 
     async def _control(self, msg, referenced, word: tuple[str, str]) -> None:
         """Carry out "deadline <date>" or "stop watching" and reply with the fixed answer. The
@@ -536,8 +537,8 @@ class Handler:
             except Exception as e:
                 if failed not in self._due_refused:
                     self._due_refused.add(failed)
-                    print(f"could not post the {message.kind} in Discord channel {message.channel}: "
-                          f"{type(e).__name__}: {e}"[:300])
+                    core.log(f"could not post the {message.kind} in Discord channel {message.channel}: "
+                          f"{type(e).__name__}: {e}")
 
     # ---------- handling ----------
 
@@ -560,7 +561,7 @@ class Handler:
             except Exception as e:
                 if msg.channel.id not in self._react_refused:
                     self._react_refused.add(msg.channel.id)
-                    print(f"could not react in Discord channel {msg.channel.id}: {type(e).__name__}: {e}"[:300])
+                    core.log(f"could not react in Discord channel {msg.channel.id}: {type(e).__name__}: {e}")
 
         async def add(emoji: str) -> None:
             await change(msg.add_reaction(emoji))
@@ -598,7 +599,7 @@ class Handler:
     def _log_once(logged: set[int], channel_id: int, what: str, e: Exception) -> None:
         if channel_id not in logged:
             logged.add(channel_id)
-            print(f"{what} in Discord channel {channel_id}: {type(e).__name__}: {e}"[:300])
+            core.log(f"{what} in Discord channel {channel_id}: {type(e).__name__}: {e}")
 
     async def handle(self, msg) -> None:
         if self._mine(msg) or (msg.author.bot and str(msg.author.id) not in self.test_bots):
@@ -731,6 +732,8 @@ class Handler:
         self.pending.pop(key, None)
         inbox = core.new_inbox()
         kind, item = found
+        task = core.tasks.choose(note)
+        commit = None                              # of a repository whose review will be watched
         if kind == "att":
             path, label = inbox / Path(item.filename).name, item.filename
             try:
@@ -740,8 +743,13 @@ class Handler:
                 raise
         else:
             try:
+                if task == core.tasks.DEFAULT and self._watching_on(msg):
+                    # Asked just before the fetch, so a commit pushed while the review runs is new.
+                    commit = await asyncio.to_thread(self.watching.latest_commit,
+                                                     f"{item.owner}/{item.repo}", item.ref)
                 path = await asyncio.to_thread(self.fetch, item, inbox,
                                                requester_is_owner=str(msg.author.id) in self.owners)
+                commit = core.fetched_commit(path) or commit     # the fetch knows best, when it says
             except core.SourceError as e:
                 core._rmtree(inbox)
                 sent = await self._say(msg, str(e))
@@ -752,7 +760,6 @@ class Handler:
                 core._rmtree(inbox)
                 raise
             label = item.label
-        task = core.tasks.choose(note)
         if task != core.tasks.DEFAULT:
             previous = None                        # only a review is compared with an earlier review
 
@@ -779,7 +786,7 @@ class Handler:
             closing, watch = await self._closing(msg, result)
             sent = await self._send_review(msg, await place, label, result, closing)
             if watch:
-                await self._record(msg, sent, label, result, item if kind == "gh" else None)
+                await self._record(msg, sent, label, result, item if kind == "gh" else None, commit)
 
         try:
             ahead = self.queue.submit(core.Job(str(msg.author.id), path, reply, note=note,
@@ -840,7 +847,7 @@ class ReviewBot(discord.Client):
         super().__init__(intents=discord.Intents.default(),
                          allowed_mentions=discord.AllowedMentions(everyone=False, roles=False))
         self.handler = Handler(core.ReviewQueue(),
-                               watching=watching.Watching(watching.state_path(WATCH_PLATFORM)))
+                               watching=watching.Watching(watching.state_path(WATCH_PLATFORM), log=core.log))
 
     async def setup_hook(self) -> None:
         swept = core.sweep_work_root()
@@ -853,7 +860,7 @@ class ReviewBot(discord.Client):
     async def _watch(self) -> None:
         """The timer of the watched papers: at start and then every 6 hours."""
         await self.wait_until_ready()
-        await watching.run_timer(lambda: self.handler.tick(self._send_due))
+        await watching.run_timer(lambda: self.handler.tick(self._send_due), log=core.log)
 
     async def _send_due(self, place_id: int, text: str) -> None:
         """Send an offer, reminder, digest or introduction in a server channel or thread."""

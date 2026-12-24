@@ -239,6 +239,28 @@ def test_an_api_call_that_times_out_is_a_source_error_without_the_token(monkeypa
     assert "couldn't reach GitHub" in str(e.value) and "secret-token" not in str(e.value)
 
 
+# ---------- the commit that was fetched ----------
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize("comment, commit", [(SHA.encode(), SHA), (b"", None), (b"made by hand", None)])
+def test_a_fetched_repository_tells_which_commit_it_is_when_github_says(monkeypatch, tmp_path, comment, commit):
+    def download(url, raw, token=None):
+        with zipfile.ZipFile(raw, "w") as z:                 # git puts the commit in the archive's comment
+            z.writestr("paper-abc123/main.tex", "x")
+            z.comment = comment
+    monkeypatch.setattr(sources, "_download", download)
+    out = sources.download_github(sources.find_github_link("https://github.com/alice/paper"), tmp_path)
+    assert sources.fetched_commit(out) == commit
+
+
+def test_a_paper_that_is_no_fetched_repository_tells_no_commit(tmp_path):
+    (tmp_path / "p.pdf").write_bytes(b"%PDF-1.4")
+    assert sources.fetched_commit(tmp_path / "p.pdf") is None
+    assert sources.fetched_commit(tmp_path / "gone.zip") is None
+
+
 class Refusing:
     """Stands in for the opener: GitHub answers every call with this HTTP error."""
 

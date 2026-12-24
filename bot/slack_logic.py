@@ -301,7 +301,7 @@ class Front:
             if not has_paper:
                 await self._thread_paper(before, bot_id, found)
         except Exception as e:                       # the request is then handled without the thread
-            print(f"could not use the Slack thread for a re-review: {type(e).__name__}: {e}"[:300])
+            core.log(f"could not use the Slack thread for a re-review: {type(e).__name__}: {e}")
             return Earlier(previous=found.previous)
         return found
 
@@ -336,7 +336,7 @@ class Front:
             before = sorted((m for m in await self.thread(channel, root) if float(m["ts"]) < now),
                             key=lambda m: float(m["ts"]))            # oldest first
         except Exception as e:
-            print(f"could not read the Slack thread for a discussion: {type(e).__name__}: {e}"[:300])
+            core.log(f"could not read the Slack thread for a discussion: {type(e).__name__}: {e}")
             return None
         results = [m for m in before if m.get("user") == bot_id and _RESULT_READY.match(m.get("text") or "")]
         if not results:
@@ -361,13 +361,13 @@ class Front:
                 turns.append(discussion.Turn(uid, note))
                 reply = await self.discussions.answer(discussion.transcript(turns), get_paper)
             except Exception as e:
-                print(f"discussion reply failed in Slack channel {channel}: {type(e).__name__}: {e}"[:300])
+                core.log(f"discussion reply failed in Slack channel {channel}: {type(e).__name__}: {e}")
                 reply = discussion.SORRY
             try:
                 for part in discussion.chunks(to_mrkdwn(reply), TEXT_LIMIT):
                     await self.post(channel, root, part)
             except Exception as e:
-                print(f"could not post a discussion reply in Slack channel {channel}: {type(e).__name__}: {e}"[:300])
+                core.log(f"could not post a discussion reply in Slack channel {channel}: {type(e).__name__}: {e}")
 
         return discuss
 
@@ -410,7 +410,7 @@ class Front:
         except Exception as e:
             if channel not in self._react_refused:
                 self._react_refused.add(channel)
-                print(f"could not react in Slack channel {channel}: {type(e).__name__}: {e}"[:300])
+                core.log(f"could not react in Slack channel {channel}: {type(e).__name__}: {e}")
 
     def _state_reaction(self, channel: str, ts: str) -> core.StateFn | None:
         """The state callback for the request in the message at (channel, ts): it keeps the bot's
@@ -441,8 +441,8 @@ class Front:
             except Exception as e:
                 if channel not in self._progress_refused:
                     self._progress_refused.add(channel)
-                    print(f"could not post a progress update in Slack channel {channel}: "
-                          f"{type(e).__name__}: {e}"[:300])
+                    core.log(f"could not post a progress update in Slack channel {channel}: "
+                          f"{type(e).__name__}: {e}")
 
         def on_progress(text: str) -> None:
             posting.append(asyncio.ensure_future(post(text, posting[-1] if posting else None)))
@@ -479,12 +479,21 @@ class Front:
 
         on_progress, progress_posted = self._progress(channel, thread)
         private = event.get("channel_type") in ("im", "mpim")    # never watched
-        paper_link: list = []                        # the GitHub link of the task's paper, None for a file
+        paper = {"link": None, "commit": None}       # the GitHub link of the task's paper and its commit
+
+        async def before_fetch(link, task: str) -> None:
+            # Asked just before the fetch, so a commit pushed while the review runs is new.
+            if task == core.tasks.DEFAULT and self._watching_on(channel, private):
+                paper["commit"] = await asyncio.to_thread(self.watching.latest_commit,
+                                                          f"{link.owner}/{link.repo}", link.ref)
+
+        def on_link(link, commit: str | None) -> None:
+            paper["link"], paper["commit"] = link, commit or paper["commit"]    # the fetch knows best
 
         async def deliver(label: str, result: core.ReviewResult) -> None:
             await progress_posted()                  # the result is the last message of the task
             await self._send_review(channel, thread, uid, label, result, private=private,
-                                    link=paper_link[-1] if paper_link else None)
+                                    link=paper["link"], commit=paper["commit"])
 
         async def control(word: tuple[str, str]) -> str:
             return await asyncio.to_thread(self.watching.control, WATCH_PLATFORM, channel, thread, word,
@@ -520,7 +529,7 @@ class Front:
                                   earlier=from_thread, place=channel, on_state=on_state,
                                   on_progress=on_progress, discuss=discuss,
                                   control=control if self.watching is not None else None,
-                                  on_link=paper_link.append)
+                                  on_link=on_link, before_fetch=before_fetch)
 
     def _watching_on(self, channel: str, private: bool = False) -> bool:
         """True where the owner turned watching on. Never in a direct message, whatever the setting says."""
@@ -528,7 +537,8 @@ class Front:
                 and not channel.startswith("D"))
 
     async def _send_review(self, channel: str, thread: str, uid: str, label: str,
-                           result: core.ReviewResult, *, private: bool = False, link: object = None) -> None:
+                           result: core.ReviewResult, *, private: bool = False, link: object = None,
+                           commit: str | None = None) -> None:
         """Post a result in its thread. A complete review where watching is on ends with the
         line that says the paper is now watched, and is recorded once it is posted; elsewhere
         the first one of a channel ends with the line that watching exists."""
@@ -550,35 +560,37 @@ class Front:
             for start in range(0, len(result.text), TEXT_LIMIT):
                 await self.post(channel, thread, result.text[start:start + TEXT_LIMIT])
         if watch:
-            await self._record(channel, thread, label, result, link)
+            await self._record(channel, thread, label, result, link, commit)
 
     async def _exists_line(self, channel: str) -> str:
         """The line that watching exists, the first time it is asked for a channel; "" after that."""
         try:
             first = await asyncio.to_thread(self.watching.once, WATCH_PLATFORM, channel, watched.TOLD)
         except Exception as e:
-            print(f"could not use the watched papers for Slack channel {channel}: {type(e).__name__}: {e}"[:300])
+            core.log(f"could not use the watched papers for Slack channel {channel}: {type(e).__name__}: {e}")
             return ""
         return watched.EXISTS_LINE if first else ""
 
-    async def _record(self, channel: str, thread: str, label: str, result: core.ReviewResult, link: object) -> None:
-        """The review posted in thread makes its paper a watched paper. Never raises: the review
-        is posted already."""
+    async def _record(self, channel: str, thread: str, label: str, result: core.ReviewResult, link: object,
+                      commit: str | None) -> None:
+        """The review posted in thread makes its paper a watched paper. commit: the commit of
+        the repository that was fetched for it, when known. Never raises: the review is posted
+        already."""
         try:
             try:
                 url = await self.permalink(channel, thread) if self.permalink else ""
             except Exception as e:
-                print(f"could not get the link to a review in Slack channel {channel}: {type(e).__name__}: {e}"[:300])
+                core.log(f"could not get the link to a review in Slack channel {channel}: {type(e).__name__}: {e}")
                 url = ""
             url = url or f"https://slack.com/archives/{channel}/p{thread.replace('.', '')}"
             await asyncio.to_thread(
                 self.watching.record_review, platform=WATCH_PLATFORM, channel=channel, thread=thread,
                 name=quiet(label), review=result.text, link=url, now=self.clock(),
                 repository=f"{link.owner}/{link.repo}" if link is not None else None,
-                branch=link.ref if link is not None else None)
+                branch=link.ref if link is not None else None, commit=commit)
         except Exception as e:
-            print(f"could not record the review in Slack channel {channel} as a watched paper: "
-                  f"{type(e).__name__}: {e}"[:300])
+            core.log(f"could not record the review in Slack channel {channel} as a watched paper: "
+                  f"{type(e).__name__}: {e}")
 
     async def tick(self) -> None:
         """Post what is due for the watched papers now: the introduction of each channel that
@@ -601,5 +613,5 @@ class Front:
             except Exception as e:
                 if failed not in self._due_refused:
                     self._due_refused.add(failed)
-                    print(f"could not post the {message.kind} in Slack channel {message.channel}: "
-                          f"{type(e).__name__}: {e}"[:300])
+                    core.log(f"could not post the {message.kind} in Slack channel {message.channel}: "
+                          f"{type(e).__name__}: {e}")

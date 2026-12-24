@@ -1571,6 +1571,21 @@ def test_a_review_in_a_channel_with_watching_on_ends_with_the_watched_line_and_a
     run(scene)
 
 
+def test_a_commit_pushed_while_the_review_runs_gets_an_offer(watch):
+    async def scene():
+        world = watch()
+        await world.front.on_event(mention(text=f"<@{BOT}> {LINK}"), BOT)    # the repository is fetched at "aaa"
+        watch.commits.head["alice/paper"] = "bbb"                            # pushed while the review runs
+        worker = asyncio.create_task(world.handler.queue.worker())
+        await world.handler.queue._queue.join()
+        worker.cancel()
+        assert world.uploads[0][4].endswith(watching.WATCHED_LINE)
+        world.at = THU + timedelta(days=1)
+        await world.front.tick()
+        assert len([p for p in world.posts if "has new commits" in p[2]]) == 1
+    run(scene)
+
+
 def test_a_paper_sent_as_a_file_is_watched_without_a_repository(watch):
     async def scene():
         world = watch()
@@ -1854,3 +1869,26 @@ def test_the_bots_own_unprompted_messages_never_start_anything_and_are_the_bots_
 def test_help_mentions_watched_papers_deadlines_stop_watching_and_the_digest():
     for words in ("watched paper", '"deadline <date>"', '"stop watching"', "Monday", "digest"):
         assert words in slack_logic.HELP
+
+
+# ---------- the first-reply cutoff ----------
+
+def test_the_first_reply_model_call_gets_five_seconds_unless_the_setting_is_given(env):
+    cutoffs = []
+
+    async def timed(system, prompt):
+        cutoffs.append(replies.ack_timeout())           # what the call that is running now is held to
+        return ""
+
+    env.setattr(replies, "_ask", timed)
+    env.delenv("ACK_STYLE")
+    env.delenv("ACK_TIMEOUT_SECONDS", raising=False)
+
+    async def scene():
+        world = World()
+        await world.get(dm(text="hello"))
+        await world.get(dm(files=[pdf()], ts="100.2"))
+        env.setenv("ACK_TIMEOUT_SECONDS", "3")
+        await world.get(dm(text="hello", ts="100.3"))
+    asyncio.run(scene())
+    assert cutoffs == [5, 5, 3]

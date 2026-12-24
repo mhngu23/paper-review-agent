@@ -234,3 +234,34 @@ def test_a_reply_that_stopped_at_a_cap_is_posted_as_the_backend_worded_it():
                                           True, "error_max_turns")
 
     assert answer(fake_discuss).startswith("I couldn't finish this reply")
+
+
+def piped_stdout(monkeypatch, encoding="cp1252"):
+    """Stdout as it is on Windows with the output piped to a file: it cannot encode every character."""
+    import io
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding=encoding, write_through=True))
+    return raw
+
+
+def test_a_log_line_the_console_cannot_encode_does_not_cost_the_reply(monkeypatch):
+    raw = piped_stdout(monkeypatch)
+    link = discussion.core.find_github_link(LINK)
+
+    async def get_paper(inbox):
+        raise discussion.core.AccessNeeded(link, "review-bot")       # its text has an arrow in it
+
+    async def fake_discuss(conversation, paper=None):
+        return discussion.DiscussionReply("From the conversation only: yes.", None, 1, False, "success")
+
+    assert "\N{RIGHTWARDS ARROW}" in str(discussion.core.AccessNeeded(link, "review-bot"))
+    assert answer(fake_discuss, get_paper) == "From the conversation only: yes."
+    assert b"no paper for a discussion reply: AccessNeeded" in raw.getvalue()
+
+
+def test_logging_never_raises_whatever_the_text_or_the_console(monkeypatch):
+    raw = piped_stdout(monkeypatch, "ascii")
+    discussion.core.log("could not post in \u2192 #caf\u00e9: " + "x" * 400)
+    assert raw.getvalue().startswith(b"could not post in \\u2192 #caf\\xe9: xxx") and len(raw.getvalue()) < 330
+    sys.stdout.close()
+    discussion.core.log("nobody is listening")                       # a closed console: still no error

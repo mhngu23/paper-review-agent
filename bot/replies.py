@@ -6,7 +6,7 @@ re-review). It always names the task, so a requester can tell when the bot picke
 covers every other first reply (help, access request, a refused file, ...): it rewords a
 fixed message in answer to what the requester wrote, and the result is used only if it
 kept every name, link and command of the fixed message. If the model call fails or takes
-longer than ACK_TIMEOUT_SECONDS (a setting, 5 seconds unless set), the fixed text is sent instead.
+longer than ACK_TIMEOUT_SECONDS (a setting; without it 5 seconds, on Teams 12), the fixed text is sent instead.
 Set ACK_STYLE=template in .env to skip the model calls entirely.
 
 A front end that wants to know how long its first replies take calls `start_timing` when a
@@ -33,16 +33,27 @@ import tasks  # noqa: E402
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, TextBlock, query
 
 DEFAULT_ACK_TIMEOUT_SECONDS = 5.0
+# The cutoff without the setting, for the message being handled in the current asyncio task.
+_own_cutoff: contextvars.ContextVar[float] = contextvars.ContextVar("first_reply_cutoff",
+                                                                    default=DEFAULT_ACK_TIMEOUT_SECONDS)
+
+
+def cutoff_without_setting(seconds: float) -> None:
+    """A front end's own cutoff for the first replies to the message being handled in the
+    current asyncio task, used when ACK_TIMEOUT_SECONDS is not given. Teams keeps the 12
+    seconds it had before the setting existed."""
+    _own_cutoff.set(seconds)
 
 
 def ack_timeout() -> float:
     """The longest a first-reply model call may take, in seconds: the ACK_TIMEOUT_SECONDS
-    setting, or 2 when it is unset or not a number above zero."""
+    setting, or, when it is unset or not a number above zero, the front end's own cutoff
+    (`cutoff_without_setting`), which is 5 unless the front end said otherwise."""
     try:
         seconds = float(os.environ.get("ACK_TIMEOUT_SECONDS") or "")
     except ValueError:
-        return DEFAULT_ACK_TIMEOUT_SECONDS
-    return seconds if math.isfinite(seconds) and seconds > 0 else DEFAULT_ACK_TIMEOUT_SECONDS
+        return _own_cutoff.get()
+    return seconds if math.isfinite(seconds) and seconds > 0 else _own_cutoff.get()
 
 
 MODEL_WRITTEN = "model-written"

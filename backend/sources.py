@@ -88,10 +88,28 @@ def has_overleaf_link(text: str) -> bool:
     return bool(_OVERLEAF.search(text or ""))
 
 
+_COMMIT = re.compile(rb"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def fetched_commit(paper: Path) -> str | None:
+    """The commit of a repository that `fetch_github` or `download_github` returned, when
+    GitHub's archive named it; None when it did not, and for any other paper."""
+    try:
+        with zipfile.ZipFile(paper) as archive:
+            comment = archive.comment
+    except (OSError, zipfile.BadZipFile):
+        return None
+    return comment.decode("ascii") if _COMMIT.fullmatch(comment) else None
+
+
 def _repack(raw: Path, link: GitHubLink, dest_dir: Path) -> Path:
-    """Rewrite GitHub's archive without its top folder, keeping only link.subdir if given."""
+    """Rewrite GitHub's archive without its top folder, keeping only link.subdir if given. The
+    commit the archive was made from, which git writes as the archive's comment, is kept as the
+    comment of the new one (`fetched_commit` reads it)."""
     out_zip = dest_dir / f"{link.repo}.zip"
     with zipfile.ZipFile(raw) as src, zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as dst:
+        if _COMMIT.fullmatch(src.comment):
+            dst.comment = src.comment
         names = src.namelist()
         top = names[0].split("/", 1)[0] + "/" if names else ""
         prefix = top + (link.subdir.rstrip("/") + "/" if link.subdir else "")

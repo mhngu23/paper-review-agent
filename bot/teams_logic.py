@@ -33,6 +33,11 @@ CANT_DOWNLOAD = ("I couldn't download `{name}`. Channel files need extra permiss
                  "1:1 chat.")
 
 
+# The cutoff of a first-reply model call when ACK_TIMEOUT_SECONDS is not given: what Teams had
+# before the setting existed. Discord and Slack use 5 seconds.
+FIRST_REPLY_SECONDS = 12.0
+
+
 def note_of(text: str | None, bot_name: str | None = None) -> str | None:
     """The message text without the bot's <at>mention</at>; None if nothing is left."""
     def swap(m: re.Match) -> str:
@@ -45,7 +50,7 @@ def note_of(text: str | None, bot_name: str | None = None) -> str | None:
 PLATFORM = chat_logic.Platform(
     allowed_env="TEAMS_ALLOWED_USER_IDS", owners_env="TEAMS_OWNER_USER_IDS", empty_allows_anyone=True,
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=REREVIEW_NEEDS_PAPER, cant_download=CANT_DOWNLOAD,
-    note_of=note_of)
+    note_of=note_of, first_reply_seconds=FIRST_REPLY_SECONDS)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

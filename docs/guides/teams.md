@@ -11,7 +11,8 @@ an @mention in a channel or group chat, with one first reply and then the review
 (offers, deadlines, reminders, the digest) that the [Discord](discord.md) and [Slack](slack.md)
 guides describe are not available on Teams. Here the bot works as this guide says: one first
 reply, then the result. One shared setting does apply: `ACK_TIMEOUT_SECONDS`, the longest the
-small model may take over a first reply before fixed text is sent.
+small model may take over a first reply before fixed text is sent. Without the setting that is
+12 seconds on Teams (5 on Discord and Slack).
 
 Other connectors: [Discord](discord.md), [Slack](slack.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).

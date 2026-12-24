@@ -46,8 +46,8 @@ watched papers; a corrupt one is moved aside, logged once, and the bot starts wi
 
 Time is always an argument, an aware datetime in the owner's local zone; nothing here reads a
 clock. The latest-commit lookup is a function given to `Watching`; `github_latest_commit` is the
-real one. It blocks on the network, in `record_review` (once, unless `commit` is given) and in
-`tick` (once per repository and branch), so a front end calls both from a worker thread
+real one. It blocks on the network, in `latest_commit`, in `record_review` (once, unless
+`commit` is given) and in `tick` (once per repository and branch), so a front end calls both from a worker thread
 (`asyncio.to_thread`). The count of commits since a review is a second such function
 (`github_commits_since`), asked in `tick` once for each new latest commit; when it cannot tell,
 a digest says "new commits" without a number. A `Watching` may be used from several threads; no lookup is made while
@@ -355,8 +355,10 @@ class Watching:
                       commit: str | None = None) -> None:
         """A review or re-review of a paper was posted: watch the paper, or refresh it. Clears an
         outstanding offer and restarts the WATCH_DAYS. `review` is read for its major-issue
-        count and not kept. `commit` is the commit that was reviewed, when the caller knows it;
-        otherwise the repository's latest commit is looked up now."""
+        count and not kept. `commit` is the commit that was reviewed: the one the fetch named
+        (core.fetched_commit) or `latest_commit` asked just before the fetch. Only when the
+        caller has neither is the repository's latest commit looked up now, which misses what
+        was pushed while the review ran."""
         reviewed_at = _aware(now).isoformat()
         if repository and not commit:
             commit = self._lookup(repository, branch)
@@ -372,6 +374,15 @@ class Watching:
                 paper.last_message_day = old.last_message_day
             self._papers[paper.key] = paper
             self._save()
+
+    def latest_commit(self, repository: str, branch: str | None) -> str | None:
+        """The commit a repository's branch is at now, or None when it cannot be told. A front
+        end asks just before it fetches a repository for a review that will be watched, and
+        gives `record_review` the answer unless the fetch itself named its commit: what is
+        recorded is then the commit that was reviewed, whatever is pushed while the review runs.
+        Blocks on the network; never raises."""
+        head = self._lookup(repository, branch)
+        return head if isinstance(head, str) else None
 
     def stop(self, platform: str, channel: str, thread: str) -> bool:
         """Stop watching the paper of this thread. False when none was watched there."""

@@ -130,7 +130,8 @@ async def run(bot_token: str, app_token: str) -> None:
 
     front = slack_logic.Front(handler, download=fetch, post=post, upload=upload, thread=thread,
                               react=react, unreact=unreact, permalink=permalink,
-                              watching=watching.Watching(watching.state_path(slack_logic.WATCH_PLATFORM)))
+                              watching=watching.Watching(watching.state_path(slack_logic.WATCH_PLATFORM),
+                                                         log=core.log))
 
     @app.event("message")
     async def on_message(event, context) -> None:
@@ -147,7 +148,7 @@ async def run(bot_token: str, app_token: str) -> None:
         print("WARNING: SLACK_ALLOWED_USER_IDS is empty, so nobody can request reviews.")
     print(watching.opt_in_line(slack_logic.WATCH_SETTING, front.watch_channels))
     worker = asyncio.create_task(handler.queue.worker())
-    timer = asyncio.create_task(watching.run_timer(front.tick))
+    timer = asyncio.create_task(watching.run_timer(front.tick, log=core.log))
     socket = AsyncSocketModeHandler(app, app_token)
     try:
         await socket.start_async()
