@@ -10,8 +10,8 @@ the SDK's estimate at API prices, not a charge: on a subscription nothing is bil
 reviews count against the plan's usage limits. A review that hits a cap is cut short and says
 what it didn't cover.
 
-A discussion reply (an answer to a question about a result, on Discord and Slack) has its own,
-lower caps: `DISCUSSION_MAX_BUDGET_USD` and `DISCUSSION_MAX_TURNS`. Watching a paper uses no
+A discussion reply (an answer to a question about a result, on Discord and Slack) has its own
+caps: `DISCUSSION_MAX_BUDGET_USD` and `DISCUSSION_MAX_TURNS`. Watching a paper uses no
 Claude usage: the bot only asks GitHub for the repository's latest commit.
 
 > [!TIP]

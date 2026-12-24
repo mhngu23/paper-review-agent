@@ -6,8 +6,8 @@ first reply, then the review.
 
 > **Status: verified live on 2026-12-24** by a test bot in a public channel, including a
 > re-review asked for inside a thread. Section 6 lists what was run and what is not verified.
-> The state reactions, progress updates, discussion and watched papers were built after that
-> run and have unit tests only.
+> Progress updates, discussion and the watched line were run live the same day; the state
+> reactions were not, because the installed app did not yet have `reactions:write`.
 
 Other connectors: [Discord](discord.md), [Teams](teams.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
@@ -544,8 +544,10 @@ event means and what the bot answers, are tested without Slack's SDK.
 
 Not verified live:
 
-- the state reactions, progress updates, discussion, and watched papers (offers, deadlines,
-  reminders, the digest): unit tests only, not yet run against Slack;
+- the state reactions (the installed app lacked `reactions:write`; the review ran without
+  them, as it should), and offers, deadlines, reminders and the digest (unit tests only).
+  Progress updates, a discussion reply and the watched line were run on 2026-12-24: see
+  [what has been tested](../tested.md);
 - the summarize, writing check and reference check tasks (unit tests only; not run against a
   model);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit

@@ -10,7 +10,7 @@ WORK_ROOT that holds only a copy of the paper and is deleted when the reply is w
 skills, no settings from disk, and only the tools that read (Read, Glob, Grep), each call
 checked by the tool policy (backend/policy.py). So there is no web access and nothing is
 written. Its own caps on turns and cost are DISCUSSION_MAX_TURNS and
-DISCUSSION_MAX_BUDGET_USD, below a review's.
+DISCUSSION_MAX_BUDGET_USD.
 """
 
 from __future__ import annotations

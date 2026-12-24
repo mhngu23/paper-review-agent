@@ -13,8 +13,8 @@ Setup, settings, usage and troubleshooting for each one are in its guide:
 | `slack_bot.py` | Slack (Socket Mode) | [docs/guides/slack.md](../docs/guides/slack.md) | Verified live in a public channel |
 | `teams_bot.py` | Microsoft Teams | [docs/guides/teams.md](../docs/guides/teams.md) | Unit tests only, not run against a tenant |
 
-The live runs were made before the state reactions, progress updates, discussion and watched
-papers were added. Those four are on Discord and Slack only and have unit tests only.
+The state reactions, progress updates, discussion and watched papers are on Discord and Slack
+only. They were run live on 2026-12-24; [docs/tested.md](../docs/tested.md) says which parts.
 
 The reviewer also runs without a chat platform: [docs/guides/cli.md](../docs/guides/cli.md).
 GitHub links, private repositories and the bot account are described under "GitHub links" in

@@ -412,8 +412,9 @@ bot put results in threads:
 
 Not verified:
 
-- the state reactions, the threads and progress updates, discussion, and watched papers
-  (offers, deadlines, reminders, the digest): unit tests only, not yet run against Discord;
+- the ⏳ and ⚠️ state reactions, "stop watching", reminders and the digest (unit tests only).
+  The rest of the state reactions, the threads and progress updates, discussion, a deadline and
+  an offer were run on 2026-12-24: see [what has been tested](../tested.md);
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - DMs with the current code;
 - `.pdf` and `.docx` through Discord in that session (they have unit tests).

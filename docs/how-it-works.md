@@ -20,8 +20,9 @@ skills. Each run gets a fresh temporary folder that is deleted afterwards.
 
 ## Around a task, on Discord and Slack
 
-These parts are built and have unit tests. They have not yet been run against the real Discord
-or Slack, and none of them exists on Teams or the command line. The bot still reads only
+These parts were run live on Discord and Slack on 2026-12-24, except reminders and the digest,
+which have unit tests only ([what was run](tested.md)). None of them exists on Teams or the
+command line. The bot still reads only
 messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-addressed-to-it.md)).
 
 - **First reply.** A small model writes the bot's immediate answer. If that call takes longer

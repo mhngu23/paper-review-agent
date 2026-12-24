@@ -164,6 +164,8 @@ class Smoke(discord.Client):
     async def on_message(self, msg: discord.Message) -> None:
         if self.sent is None or msg.author.id != self.review_bot_id:
             return
+        if msg.type is discord.MessageType.thread_starter_message:    # Discord's own first line of a thread
+            return
         answers = msg.reference.message_id if msg.reference else None
         if self.question is not None:              # after the discussion message, only its answers count
             if answers == self.question.id:
