@@ -5,7 +5,8 @@ Usage: python backend/review.py paper.pdf|.tex|.zip|.docx|https://github.com/own
 
 The task is a review unless --task names another (backend/tasks.py). Each run happens in a
 fresh temp workspace holding a copy of the paper and .claude/skills/ with the skills of
-that task (from skills/). The SDK runs with cwd=workspace and
+that task (from skills/). A caller that wants to know how far a run is gives run_review a stage
+callback (backend/stages.py). The SDK runs with cwd=workspace and
 setting_sources=["project"], so only the bundled skills load, not the rest of
 ~/.claude. The workspace is deleted when the run ends, even on error.
 Auth is Claude Code's own login on this machine unless ANTHROPIC_API_KEY is set.
@@ -24,15 +25,17 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, HookMatcher, ResultError,
-                              ResultMessage, TextBlock, ToolUseBlock, query)
+                              ResultMessage, StreamEvent, TextBlock, ToolUseBlock, query)
 from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import policy  # noqa: E402
 import sources  # noqa: E402
 import skillset  # noqa: E402
+import stages  # noqa: E402
 import tasks  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -150,10 +153,13 @@ def prepare_workspace(paper: Path, workspace: Path, task: str = tasks.DEFAULT) -
 
 
 async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None = None,
-                     previous_review: str | None = None, verbose: bool = False) -> ReviewResult:
+                     previous_review: str | None = None, verbose: bool = False,
+                     on_stage: Callable[[stages.Stage], None] | None = None) -> ReviewResult:
     """task: a name from tasks.NAMES. note: what the requester asked for (focus, scope).
     previous_review: an earlier review of this paper; a new review then starts by saying which
-    of its issues were addressed. Only a review uses it."""
+    of its issues were addressed. Only a review uses it.
+    on_stage: called with each stage the run reaches (stages.Stage), once per stage, from the
+    event loop and never awaited. Whatever it does, it cannot stop the run."""
     noun = tasks.get(task).noun
     if task != "review":
         previous_review = None
@@ -189,7 +195,22 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
             model=model,
             # Don't save the session transcript to ~/.claude/projects: it would hold the paper.
             extra_args={"no-session-persistence": None},
+            # With a stage callback the text is followed as it is written, so "writing the
+            # review" is known when the result begins, not when it is complete.
+            include_partial_messages=on_stage is not None,
         )
+        tracker = stages.Tracker(task)
+
+        def follow(step, *args) -> None:
+            """Give the tracker one thing the run did, and the callback the stage it reached."""
+            if on_stage is None:
+                return
+            try:
+                stage = step(*args)
+                if stage is not None:
+                    on_stage(stage)
+            except Exception as e:      # a progress update is never worth a task
+                print(f"stage callback failed: {e!r}", file=sys.stderr)
         if previous_review:
             (workspace / "previous_review.md").write_text(previous_review, encoding="utf-8")
         prompt = tasks.request(task, where, note=note, previous=bool(previous_review))
@@ -202,10 +223,17 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
                     for block in msg.content:
                         if isinstance(block, TextBlock):
                             last_text = block.text
-                        elif verbose and isinstance(block, ToolUseBlock):
+                            follow(tracker.text, block.text)
+                        elif isinstance(block, ToolUseBlock):
+                            follow(tracker.tool, block.name, block.input)
+                            if not verbose:
+                                continue
                             detail = block.input.get("command") or block.input.get("file_path") \
                                 or block.input.get("skill") or block.input.get("pattern") or ""
                             print(f"  [{block.name}] {str(detail)[:120]}", file=sys.stderr)
+                elif isinstance(msg, StreamEvent):
+                    if msg.parent_tool_use_id is None:
+                        follow(tracker.stream, msg.event)
                 elif isinstance(msg, ResultMessage):
                     result = msg
         except ResultError as e:  # hard cap or API error raised instead of reported
