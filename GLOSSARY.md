@@ -41,8 +41,36 @@ A review of a paper the bot has reviewed before, which states what changed since
 _Avoid_: Follow-up, second pass
 
 **First reply**:
-The bot's single immediate answer to a requester's message, written to read like a person wrote it. After it, the bot says nothing more until the review.
+The bot's single immediate answer to a requester's message, written to read like a person wrote it. Only progress updates may come between it and the result.
 _Avoid_: Ack, first responder, greeting
+
+**Progress update**:
+A short message the bot posts in the thread of a request while a task runs, naming the stage it has reached.
+_Avoid_: Status, progress line, heartbeat
+
+**Discussion**:
+A free-form exchange between a requester and the bot about a paper and its results, in the paper's thread. It is not a task: it has no fixed format and does not wait behind one.
+_Avoid_: Chat, quick answer, Q&A, follow-up
+
+**Watched paper**:
+A paper the bot keeps track of after a task, in a channel where the owner has turned this on, until a requester tells it to stop.
+_Avoid_: Tracked paper, subscription, followed paper
+
+**Offer**:
+A message the bot posts unprompted to propose a re-review of a watched paper whose repository has changed. Nothing runs until a requester asks for it.
+_Avoid_: Suggestion, nudge, prompt
+
+**Deadline**:
+The date a requester gives the bot for a watched paper.
+_Avoid_: Due date, submission date
+
+**Reminder**:
+A message the bot posts unprompted in a watched paper's thread shortly before its deadline.
+_Avoid_: Alert, notification, nudge
+
+**Digest**:
+A weekly message the bot posts unprompted in a channel, with one entry for each watched paper there that changed.
+_Avoid_: Summary (a summary is a task's result), report, roundup
 
 **Note**:
 What a requester writes alongside a paper. It selects the task and sets its focus or scope.
