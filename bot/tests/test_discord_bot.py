@@ -182,7 +182,11 @@ class Channel:
     def texts(self):
         return [m.content for m in self.messages]
 
-    async def history(self, before=None, limit=50):
+    async def history(self, before=None, limit=50, after=None):
+        if after is not None:                    # as Discord: then the oldest comes first
+            for m in self.messages[self.messages.index(after) + 1:][:limit]:
+                yield m
+            return
         older = self.messages[:self.messages.index(before)] if before else self.messages
         for m in list(reversed(older))[:limit]:
             yield m
@@ -293,11 +297,15 @@ class World:
     async def send(self, msg):
         """Deliver msg to the bot and let any review it started finish."""
         await self.handler.handle(msg)
+        await self.finish()
+        return msg
+
+    async def finish(self):
+        """Let any review that was started finish."""
         worker = asyncio.create_task(self.handler.queue.worker())
         await self.handler.queue._queue.join()
         worker.cancel()
         await settle()
-        return msg
 
 
 @pytest.fixture

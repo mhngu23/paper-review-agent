@@ -85,7 +85,22 @@ async def on_message(context: TurnContext, state: TurnState) -> None:
     await HANDLER.handle(_user_id(context), context.activity.text, files, names,
                          context.send_activity, deliver, bot_name=getattr(bot, "name", None),
                          conversation_id=getattr(conversation, "id", None),
-                         speaker=getattr(requester, "name", None))
+                         speaker=getattr(requester, "name", None), message_id=context.activity.id)
+
+
+@AGENT_APP.activity("messageUpdate")
+async def on_message_update(context: TurnContext, state: TurnState) -> None:
+    """A message edited so that it now mentions the bot is handled as if it had just been sent.
+    Not `AGENT_APP.message_update`: it looks for "event_type", and Teams sends "eventType"."""
+    activity = context.activity
+    if not teams_logic.is_edit(activity.channel_data):
+        return
+    bot_id = getattr(activity.recipient, "id", None)
+    conversation = activity.conversation
+    addressed = any(m.mentioned is not None and m.mentioned.id == bot_id for m in activity.get_mentions())
+    if await HANDLER.takes_edit(activity.id, getattr(conversation, "id", None), addressed=addressed,
+                                personal=getattr(conversation, "conversation_type", None) == "personal"):
+        await on_message(context, state)
 
 
 async def messages(request: web.Request) -> web.Response:

@@ -213,6 +213,12 @@ in the same message:
 
 Rules: one paper per message, and a file can be at most 20 MB.
 
+Forgot the mention in a channel or group chat? If you edit the message to add it, the bot handles the
+message once, as if you had just sent it, provided Teams reports the edit to it. That has not been
+checked against a tenant (unit tests only), so if nothing happens, send the message again. The bot
+can't look up its own answers in Teams, so it leaves alone any message from before it was started,
+and any older than a day.
+
 **Files only work in a 1:1 chat.** Files posted in a channel or group chat are stored in
 SharePoint, and the bot can't open them without Microsoft Graph permissions that an admin
 would have to grant. It answers that it couldn't download the file and asks for it in a 1:1
@@ -420,6 +426,7 @@ message means and what the bot answers. They run without the Teams SDK.
 
 Not verified:
 
+- a mention added by editing a message (unit tests only);
 - the conversation kept in memory for a reply and the summary of its older part (unit tests only);
 - the adapter in `bot/teams_bot.py` against a real tenant, including file downloads, mentions
   and posting the review later in the same conversation;

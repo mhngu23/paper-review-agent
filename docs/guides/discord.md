@@ -186,6 +186,10 @@ DM the bot, or @mention it in a channel, with one of these in the same message:
 Rules: one paper per message, and a file can be at most 20 MB. In a server the bot only sees
 messages that mention it.
 
+Forgot the mention? Edit the message and add it: the bot handles the message once, as if you had
+just sent it. It leaves alone a message it already answered, one older than a day, and an edit that
+does not add the mention (unit tests only).
+
 The bot puts 👀 on your message when it has seen the request, and replies once straight away
 (the first reply). In a server channel it then opens a thread on your message, named after the
 paper. The review arrives in that thread, with a mention, as a file named `review-<name>.md`.
@@ -573,6 +577,7 @@ Not verified:
   under way (unit tests only: no conversation reply has been seen from the real model);
 - the conversation given to a reply, its cap, the summary of its older part and the read of the
   place it costs (unit tests only);
+- a mention added by editing a message (unit tests only);
 - `DISCORD_READ_UNADDRESSED` and a connection with the Message Content intent (unit tests only);
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - DMs with the current code;
@@ -617,7 +622,7 @@ with `DISCORD_READ_UNADDRESSED` on.
 | What you see | Cause | What to do |
 |---|---|---|
 | "You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner your Discord user ID" | Your ID is not in `DISCORD_ALLOWED_USER_IDS`. | Send the owner the ID in the reply. The owner adds it and restarts the bot. |
-| No reply at all in a server | The message did not mention the bot, the channel is not in `DISCORD_ALLOWED_CHANNEL_IDS`, or the bot is not running. | Mention the bot, use an allowed channel, or check the bot's console. |
+| No reply at all in a server | The message did not mention the bot, the channel is not in `DISCORD_ALLOWED_CHANNEL_IDS`, or the bot is not running. | Mention the bot (you can edit the mention in), use an allowed channel, or check the bot's console. |
 | "I can review .docx, .pdf, .tex, .zip files; `name` isn't one." | Wrong file type. | Convert it, or zip the LaTeX source. |
 | "`name` is over 20 MB." | File too large. | Send a zip of just the paper, or a repository link. |
 | "Please send one paper per message. ..." | Two or more acceptable files in one message. | Zip them into one file if they are one paper; send separate papers one at a time. |

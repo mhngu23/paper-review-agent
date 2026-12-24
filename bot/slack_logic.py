@@ -4,8 +4,10 @@
 mention format. `Front` turns one Slack event (a dict) into a call to `Handler`: it drops
 events that are not for the bot, handles a message once even when Slack sends it as both
 `app_mention` and `message`, refuses strangers before any download, downloads the one paper,
-and posts first replies and the result in a thread on the requester's message. A message that
-asks for a task carries one state reaction of the bot (bot/reactions.py): eyes as soon as it is
+and posts first replies and the result in a thread on the requester's message. A message edited so
+that it now mentions the bot is handled once as if it had just been sent (chat_logic.Edits), when
+Slack reports the edit: as an `app_mention`, or as `message_changed` where the app has the event
+`message.channels`. A message that asks for a task carries one state reaction of the bot (bot/reactions.py): eyes as soon as it is
 seen to be a task request (for a message that brings one acceptable file or a GitHub link that
 is before the file is downloaded), the hourglass while the task waits behind another, then a
 check mark or a warning; the eyes come off again if no task starts. While the task runs, its
@@ -55,7 +57,6 @@ import asyncio
 import html
 import re
 import urllib.parse
-from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -259,13 +260,13 @@ class Front:
         self._react_refused: set[str] = set()        # channels where a refused reaction was already logged
         self._progress_refused: set[str] = set()     # the same for a refused progress update
         self._due_refused: set[tuple[str, str]] = set()   # (kind, channel) of due messages that failed
-        self._seen: deque[tuple[str, str]] = deque(maxlen=500)   # (channel, ts) of the messages handled
+        self.edits = chat_logic.Edits()              # which messages, as (channel, ts), were handled
         # Member IDs of test bots: the only bots answered, and they still have to be on the allowlist.
         self.test_bots = core.id_set("SLACK_TEST_BOT_IDS")
 
     def _for_me(self, event: Mapping, bot_id: str | None) -> bool:
         """True for a requester's own message that is a direct message or mentions the bot."""
-        if event.get("subtype") not in (None, "file_share"):   # edits, deletions, joins, bot_message, ...
+        if event.get("subtype") not in (None, "file_share"):   # deletions, joins, bot_message, ...
             return False
         if not event.get("user") or event["user"] == bot_id:
             return False
@@ -275,6 +276,57 @@ class Front:
             return False
         return (event.get("type") == "app_mention" or event.get("channel_type") == "im"
                 or bool(bot_id and f"<@{bot_id}" in (event.get("text") or "")))
+
+    async def _edited(self, event: Mapping, bot_id: str | None) -> Mapping | None:
+        """event as the message to handle. For a message as it was sent that is event itself; for
+        an edit it is the message as it is now when the edit made it one for the bot, else None.
+        Slack also reports a link preview as a change: that one carries no edit."""
+        before = None
+        if event.get("subtype") == "message_changed":
+            old = event.get("previous_message")
+            # In a direct message every message is for the bot, before an edit as well.
+            before = event.get("channel_type") == "im" or (
+                None if old is None else bool(bot_id and f"<@{bot_id}" in (old.get("text") or "")))
+            event = {**(event.get("message") or {}), "type": "message", "channel": event.get("channel"),
+                     "channel_type": event.get("channel_type")}
+            if not event.get("edited"):
+                return None
+        elif not event.get("edited"):
+            return event
+
+        async def answered() -> bool:
+            return await self._answered(event, bot_id)
+
+        addressed = self._for_me(event, bot_id)
+        taken = addressed and await self.edits.newly_addressed(
+            (event["channel"], event["ts"]), addressed=addressed, before=before, posted=float(event["ts"]),
+            now=self.clock().timestamp(), answered=answered)
+        return event if taken else None
+
+    async def _answered(self, event: Mapping, bot_id: str | None) -> bool:
+        """True if the bot has reacted to the message of event or answered it: it posted in the
+        thread on that message, or, when the message is itself in a thread, the next message for
+        or from the bot there is its own. Also when Slack does not let the bot look: a message is
+        rather left alone than answered twice."""
+        root, ts = event.get("thread_ts") or event["ts"], event["ts"]
+        if not self.thread or not bot_id:
+            return True
+        try:
+            messages = sorted(await self.thread(event["channel"], root), key=lambda m: float(m["ts"]))
+        except Exception as e:
+            core.log(f"could not look at an edited message in Slack channel {event['channel']}: "
+                     f"{type(e).__name__}: {e}")
+            return True
+        if any(bot_id in (r.get("users") or []) for m in messages if m["ts"] == ts for r in m.get("reactions") or []):
+            return True
+        for m in messages:
+            if float(m["ts"]) <= float(ts):
+                continue
+            if m.get("user") == bot_id:
+                return True
+            if root != ts and f"<@{bot_id}" in (m.get("text") or ""):
+                return False                         # what the bot says after this may answer this one
+        return False
 
     async def _files(self, shared: Sequence[Mapping]) -> tuple[list[File], list[str]]:
         """The files of a message and the names of those that could not be downloaded. Only a
@@ -507,12 +559,12 @@ class Front:
 
     async def on_event(self, event: Mapping, bot_id: str | None) -> None:
         """Handle one `message` or `app_mention` event. bot_id is the bot's own member ID."""
-        if not self._for_me(event, bot_id):
+        event = await self._edited(event, bot_id)
+        if event is None or not self._for_me(event, bot_id):
             return
         channel, uid = event["channel"], event["user"]
-        if (channel, event["ts"]) in self._seen:     # the same message as app_mention and as message
+        if not self.edits.claim((channel, event["ts"])):     # the same message as app_mention and as message
             return
-        self._seen.append((channel, event["ts"]))
         thread = event.get("thread_ts") or event["ts"]
         timing = replies.start_timing("slack")
 

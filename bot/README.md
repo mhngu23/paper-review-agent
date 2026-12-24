@@ -56,7 +56,8 @@ supplies what its platform lets it see of a message and how to post there.
   <date>", "stop watching") or a fixed answer. `Handler.handle` decides and carries out in one
   call; Teams and Slack use it. It remembers two things per requester, in memory only: a link
   waiting on an invitation, and the text of the last successful review. `Handler.carry_out` is
-  the carrying out alone; Discord uses it.
+  the carrying out alone; Discord uses it. `Edits` remembers which messages were handled and says
+  whether an edited one is now to be handled as if it had just been sent.
 - `discord_logic.py`, `slack_logic.py` and `teams_logic.py`: each platform's settings, wording
   and mention format for the shared rules. `slack_logic.py` also decides which Slack events are
   for the bot, and its `Front` posts the reactions, progress updates, discussion replies and

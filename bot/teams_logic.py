@@ -73,6 +73,24 @@ def result_line(label: str, result: core.ReviewResult, when: datetime) -> str:
     return f"[{core.tasks.status(result.task, not result.is_error)} for `{label}`, posted {when:%Y-%m-%d}]"
 
 
+def is_edit(channel_data: object) -> bool:
+    """True if the channel data of a message update says that the message was edited (Teams
+    reports a deletion that was undone as an update too)."""
+    data = channel_data if isinstance(channel_data, dict) else {}
+    return (data.get("eventType") or data.get("event_type")) == "editMessage"
+
+
+def posted_at(message_id: str | None) -> float | None:
+    """When a message was posted, in seconds since the epoch: Teams names a message in a channel
+    or a group chat by the millisecond. None for an ID of another form."""
+    return int(message_id) / 1000 if re.fullmatch(r"\d{13}", message_id or "") else None
+
+
+def _message_key(conversation_id: str | None, message_id: str) -> tuple[str, str]:
+    """A message, whichever way its conversation is named (with ";messageid=..." or without)."""
+    return (conversation_id or "").split(";", 1)[0], message_id
+
+
 # TEAMS_ALLOWED_USER_IDS / TEAMS_OWNER_USER_IDS hold Entra object IDs; an empty allowlist = anyone in the tenant.
 PLATFORM = chat_logic.Platform(
     allowed_env="TEAMS_ALLOWED_USER_IDS", owners_env="TEAMS_OWNER_USER_IDS", empty_allows_anyone=True,
@@ -94,14 +112,32 @@ class Handler(chat_logic.Handler):
                  clock: Callable[[], datetime] | None = None) -> None:
         super().__init__(PLATFORM, queue, fetch=fetch)
         self.memory = context.Memory()
+        self.edits = chat_logic.Edits()               # which messages were handled, for one that is edited
         self.clock = clock or (lambda: datetime.now().astimezone())
 
+    async def takes_edit(self, message_id: str | None, conversation_id: str | None, *, addressed: bool,
+                         personal: bool) -> bool:
+        """True if a message that was edited is now to be handled as if it had just been sent
+        (chat_logic.Edits). addressed: it mentions the bot now; personal: it is in a 1:1 chat,
+        where every message is for the bot, before an edit as well. The bot cannot look for its
+        answer in Teams, so a message from before it started is left alone."""
+        async def answered() -> bool:
+            return True
+
+        return await self.edits.newly_addressed(
+            _message_key(conversation_id, message_id or ""), addressed=addressed, before=True if personal else None,
+            posted=posted_at(message_id), now=self.clock().timestamp(), answered=answered)
+
     async def handle(self, uid: str, text: str | None, files: Sequence, attachments: Sequence[str], send, deliver, *,
-                     conversation_id: str | None = None, speaker: str | None = None, **given) -> None:
+                     conversation_id: str | None = None, speaker: str | None = None,
+                     message_id: str | None = None, **given) -> None:
         """chat_logic.Handler.handle for one Teams message. conversation_id names the Teams
         conversation it is in and speaker the requester as the conversation shows them. With a
         conversation named, the message of an allowlisted requester and everything the bot says
-        in answer are kept as its turns, and the reply is given the turns before the message."""
+        in answer are kept as its turns, and the reply is given the turns before the message.
+        A message named by message_id is handled once."""
+        if message_id and not self.edits.claim(_message_key(conversation_id, message_id)):
+            return
         if conversation_id is None or not self.permits(uid):
             await super().handle(uid, text, files, attachments, send, deliver, **given)
             return

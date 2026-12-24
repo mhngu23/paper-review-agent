@@ -61,6 +61,9 @@ rules never starts one this way.
 A front end that is able to read earlier messages (Slack, inside a thread) may hand `Handler`
 what it found there: an earlier paper to work on again and the earlier review to compare with.
 
+A message is handled once. One that is edited so that it now addresses the bot is handled as if it
+had just been sent: `Edits` holds that rule, and an adapter only reports the edit.
+
 `decide` also takes what only Discord can report, as a plain value whose default leaves Teams
 and Slack as they are: what the message replies to (the access request, one of the bot's reviews,
 another message). That the earlier paper is a file Slack reports as well. `owner_word` is the one
@@ -71,9 +74,11 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Awaitable, Callable, Collection, Sequence
+from typing import Awaitable, Callable, Collection, Hashable, Sequence
 
 import context
 import core
@@ -484,6 +489,40 @@ def retried(link: object, note: str | None) -> Action:
     without the link. Whoever remembers the waiting link (`Handler.handle`, or a front end that
     decides itself) hands over both."""
     return Action("fetch", note, link=link, task=core.tasks.choose(note), retry=True)
+
+
+class Edits:
+    """Which messages were handled, so that each is handled once, and whether an edited message is
+    now to be handled as if it had just been sent. In memory only, the last `limit` messages.
+    since: when the bot started (seconds since the epoch), from when on it remembers."""
+
+    MAX_AGE = 24 * 3600        # seconds; an edit of an older message is left alone
+
+    def __init__(self, since: float | None = None, limit: int = 1000) -> None:
+        self.since = time.time() if since is None else since
+        self._handled: deque[Hashable] = deque(maxlen=limit)
+
+    def claim(self, message: Hashable) -> bool:
+        """True the first time a message is to be handled, False after that."""
+        if message in self._handled:
+            return False
+        self._handled.append(message)
+        return True
+
+    async def newly_addressed(self, message: Hashable, *, addressed: bool, before: bool | None,
+                              posted: float | None, now: float, answered: Callable[[], Awaitable[bool]]) -> bool:
+        """True if an edit made this message one for the bot that it has not dealt with yet: it
+        addresses the bot now and did not before, it was not handled, and it is at most a day
+        old. A front end reports what its platform shows: addressed and before, whether the
+        message addresses the bot after and before the edit (None: the text before is not
+        known); posted and now, in seconds since the epoch (None: not known, so left alone).
+        answered looks in the chat for a reply or a reaction of the bot. It is awaited only for a
+        message from before the start, which the bot would not remember."""
+        if not addressed or before or message in self._handled:
+            return False
+        if posted is None or now - posted > self.MAX_AGE:
+            return False
+        return posted >= self.since or not await answered()
 
 
 def safe_name(filename: str) -> str:

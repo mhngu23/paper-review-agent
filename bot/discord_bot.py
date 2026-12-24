@@ -64,6 +64,9 @@ confirms each one it posted. A message that cannot be sent is logged, the others
 and a later round sends it again (bot/watching.py says for how long). All of these are the bot's own
 messages: they start nothing.
 
+A message edited so that it now mentions the bot is handled once, as if it had just been sent
+(chat_logic.Edits has the rule). The client reports every edit, also of a message from before the start.
+
 Other bots are ignored, except the test bots listed in DISCORD_TEST_BOT_IDS, which are
 treated like any requester (they still have to be on the allowlist).
 
@@ -143,6 +146,7 @@ class Handler:
         # (channel, requester) -> (the access request's message ID, the message with the link).
         # In memory only: after a restart, "done" falls back to the recent history.
         self.pending: dict[tuple[int, int], tuple[int, object]] = {}
+        self.edits = chat_logic.Edits()          # which messages were handled, for one that is edited
         self._react_refused: set[int] = set()    # channels where a refused reaction was already logged
         self._thread_refused: set[int] = set()   # the same for a refused thread,
         self._send_refused: set[int] = set()     # for a result that could not be sent in its thread
@@ -655,10 +659,45 @@ class Handler:
             previous = await self._review_text(review_msg) if review_msg else None
         return source_msg, found, previous
 
-    async def handle(self, msg) -> None:
-        if self._mine(msg) or (msg.author.bot and str(msg.author.id) not in self.test_bots):
+    def _ignored(self, msg) -> bool:
+        """True for the bot's own messages and those of other bots, except a listed test bot."""
+        return self._mine(msg) or (msg.author.bot and str(msg.author.id) not in self.test_bots)
+
+    async def handle_edit(self, msg, before) -> None:
+        """Handle a message that was edited, if the edit made it one for the bot. msg: as it is
+        now; before: as it was, when the client still holds it, else None. Discord also reports a
+        link preview or a new thread as an update: those carry no time of an edit."""
+        if msg.edited_at is None or self._ignored(msg):
             return
-        if not self._addressed(msg):
+
+        async def answered() -> bool:
+            return await self._answered(await msg.channel.fetch_message(msg.id))
+
+        try:
+            # In a DM every message is for the bot, before an edit as well.
+            was = True if msg.guild is None else None if before is None else self._addressed(before)
+            if not await self.edits.newly_addressed(msg.id, addressed=self._addressed(msg), before=was,
+                                                    posted=msg.created_at.timestamp(),
+                                                    now=self.clock().timestamp(), answered=answered):
+                return
+            msg = await msg.channel.fetch_message(msg.id)      # whole: the update may leave parts out
+        except discord.HTTPException as e:                     # deleted, or it may not be read
+            core.log(f"could not look at an edited message in Discord channel {msg.channel.id}: "
+                     f"{type(e).__name__}: {e}")
+            return
+        await self.handle(msg)
+
+    async def _answered(self, msg) -> bool:
+        """True if the bot has reacted to msg or replied to it."""
+        if any(r.me for r in msg.reactions):
+            return True
+        async for h in msg.channel.history(after=msg, limit=HISTORY_LIMIT):
+            if self._mine(h) and h.reference is not None and h.reference.message_id == msg.id:
+                return True
+        return False
+
+    async def handle(self, msg) -> None:
+        if self._ignored(msg) or not self._addressed(msg) or not self.edits.claim(msg.id):
             return
         replies.start_timing("discord")
         me, uid = str(self.me.id), str(msg.author.id)
@@ -901,6 +940,10 @@ class ReviewBot(discord.Client):
     async def on_message(self, msg: discord.Message) -> None:
         self.handler.me = self.user
         await self.handler.handle(msg)
+
+    async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
+        self.handler.me = self.user
+        await self.handler.handle_edit(payload.message, payload.cached_message)
 
 
 def main() -> int:

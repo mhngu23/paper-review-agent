@@ -227,6 +227,17 @@ Everything else works.
 channel thread, and a re-review asked for inside a channel thread gets the reply that asks you
 to send the new version with the word "re-review". Everything else works as before.
 
+**Optional: a mention added by editing a message.** The manifest does not need to change for the bot
+to start; this only concerns edits. Slack's documentation does not say whether adding a mention by
+an edit sends the event `app_mention`. If it does, the bot handles it with the app as it is. If
+adding a mention does nothing in your workspace, the event `message.channels` (and
+`message.groups` for private channels) reports every edit, as `message_changed`: add it under
+**Event Subscriptions → Subscribe to bot events**, save, reinstall the app and restart the bot. The
+history scopes these events need are in the manifest already. Think before you do: Slack then
+delivers every message of the channels the bot is in to the bot, which this project avoids by default
+([decision record](../adr/0001-bot-reads-only-messages-addressed-to-it.md)). The bot ignores those
+that don't mention it. None of this has been run live (unit tests only).
+
 ### Reference: what the app is allowed to do
 
 What each entry is for:
@@ -318,6 +329,12 @@ in the same message:
 | Overleaf | Not by link. In Overleaf, use **Menu → Download → Source** and attach that `.zip`. |
 
 Rules: one paper per message, and a file can be at most 20 MB.
+
+Forgot the mention? If you edit the message to add it, the bot handles the message once, as if you
+had just sent it, provided Slack reports the edit to it. Whether Slack does so with the app as this
+guide sets it up has not been checked, so if nothing happens, send the message again with the
+mention ([what the owner can add](#changing-the-apps-permissions-later)). A message the bot already
+answered, or one older than a day, is left alone (unit tests only).
 
 The bot puts 👀 on your message when it has seen the request, and replies once straight away
 (the first reply) in a thread on your message, or in the thread your message is already in.
@@ -654,7 +671,8 @@ Limits to know:
 - Review two papers from one message, or two papers for one requester at the same time.
 - Keep the paper. Its copy is deleted when the review ends. Slack keeps your upload until you
   delete it.
-- Answer other bots, or edited messages.
+- Answer other bots, or an edited message again. Only an edit that adds the mention counts, once
+  ([Send a paper](#send-a-paper)).
 
 Anything posted in a channel is visible to its members. Use a direct message for an
 unpublished paper.
@@ -715,6 +733,7 @@ Not verified live:
   under way (unit tests only: no conversation reply has been seen from the real model);
 - the conversation given to a reply, its cap, the summary of its older part and the read of the
   channel it costs (unit tests only);
+- a mention added by editing a message (unit tests only; which event Slack sends for it is not known);
 - `SLACK_READ_UNADDRESSED` (unit tests only);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
