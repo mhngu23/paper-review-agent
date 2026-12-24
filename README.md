@@ -72,6 +72,7 @@ safety rules.
 | **Reference check** | Whether each cited work exists and matches, with how it was checked | ✅ Available |
 | **Reference finder**, **correctness check**, **idea check**, **code check**, **rebuttal** | | 🔜 Planned |
 | **Agents that discuss a paper among themselves**, with a person verifying the outcome | | 🔜 Planned |
+| **Other agent engines**: run the same tasks on OpenAI Codex or Cursor instead of Claude | | 🔜 Planned |
 
 It reads a `.pdf`, a `.docx`, a `.tex` file, a `.zip` of LaTeX source, or a GitHub link, public
 or private. A note in the same message, such as *"focus on whether the experiments support the
