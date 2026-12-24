@@ -291,7 +291,8 @@ Limits:
 - Each review stops at `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS`. The dollar figure is an
   API-equivalent estimate, not a charge.
 - The online citation lookup of a task stops after `REVIEW_CITATION_SECONDS` (90 unless set).
-  The references it did not get to are reported as "could not be checked".
+  It asks about `REVIEW_CITATION_PARALLEL` references at a time (4 unless set). The references
+  it did not get to are reported as "could not be checked" (unit tests only).
 - The review is sent as one message holding the whole text. The code does not split a long
   review, and it is not known how Teams handles one.
 - The link waiting on an invitation and the last review are held per requester, in memory

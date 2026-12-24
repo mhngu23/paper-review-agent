@@ -418,7 +418,8 @@ Limits:
 - Each review stops at `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS`. The dollar figure is an
   API-equivalent estimate, not a charge.
 - The online citation lookup of a task stops after `REVIEW_CITATION_SECONDS` (90 unless set).
-  The references it did not get to are reported as "could not be checked".
+  It asks about `REVIEW_CITATION_PARALLEL` references at a time (4 unless set). The references
+  it did not get to are reported as "could not be checked" (unit tests only).
 - The link that is waiting on an invitation is held in memory. After a restart, "done" still
   works if your message with the link is among the last 50 in the chat and has not been
   reviewed since; otherwise the bot asks you to send the link again.

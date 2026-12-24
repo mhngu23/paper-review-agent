@@ -22,12 +22,13 @@ Checking references with the bundled scripts:
   printed, nothing corrected or completed from memory.
 - To look each entry up in Crossref, DataCite, OpenAlex and arXiv, run (one command, with the .bib path):
   python .claude/skills/citation-lookup/scripts/lookup.py scratch/refs.bib
-  It runs verify_citations.py of kalaris-citation-verification with a time limit, and takes the same
-  arguments. Add --json scratch/citations.json to keep the full report. Never pass --annotate: it rewrites
-  the file.
-- Run the lookup once, in the foreground, and wait for it. If it ends with "stopped after N s", every entry
-  it did not list is "could not be checked": say so for those entries. Do not run it again, on the same list
-  or on a part of it, and never in the background.
+  It runs verify_citations.py of kalaris-citation-verification on each entry, a few at a time, with a time
+  limit, and prints one report in the order of the file. Add --json scratch/citations.json to keep the full
+  report. Never pass --annotate: it rewrites the file.
+- Run the lookup once, in the foreground, and wait for it. An entry it lists as "N/C ... could not be
+  checked" was not reached in time or its lookup broke: report it as "could not be checked", with that reason.
+  That says nothing about the reference. Do not run it again, on the same list or on a part of it, and never
+  in the background.
 - To find duplicates and malformed entries without the network, run:
   python .claude/skills/bibtex-hygiene/scripts/bib_lint.py scratch/refs.bib
 - Any file a script writes (--json, --fix, -o) goes under scratch/.

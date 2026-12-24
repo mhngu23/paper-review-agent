@@ -184,5 +184,5 @@ def test_the_tasks_that_check_citations_run_the_lookup_once_and_through_its_dead
     told = " ".join(tasks.system_prompt(name, []).split())
     assert "python .claude/skills/citation-lookup/scripts/lookup.py scratch/refs.bib" in told
     assert "python .claude/skills/kalaris-citation-verification/scripts/verify_citations.py" not in told
-    assert 'If it ends with "stopped after N s", every entry it did not list is "could not be checked"' in told
+    assert 'An entry it lists as "N/C ... could not be checked"' in told and "says nothing about the reference" in told
     assert "Do not run it again" in told and "never in the background" in told

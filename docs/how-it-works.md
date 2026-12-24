@@ -106,11 +106,19 @@ the workspace's `scratch/` folder.
 **A lookup that hangs does not hold a task.** The citation script has no limit on a whole run,
 and on 2026-12-24 one connection that never answered held a review for 16 minutes. The script
 is pinned and stays as it is; the reviewer runs it through `lookup.py` of the own skill
-`citation-lookup`, which stops it `REVIEW_CITATION_SECONDS` after the start (90 unless set, 110
-at most) and prints what it had, then "stopped after 90 s: the entries not listed above could
-not be checked". The tool policy refuses a direct run of the script and any command in the
+`citation-lookup`, which stops `REVIEW_CITATION_SECONDS` after the start (90 unless set, 110
+at most). The tool policy refuses a direct run of the script and any command in the
 background, and the reviewer is told to run the lookup once and to report the rest as "could
 not be checked". Unit tests only, with a slow script in place of the network.
+
+**One slow reference does not hold the list.** The script asks about one reference after the
+other and waits up to a minute for one service, so in the live runs of 2026-12-25 the lookup
+reached one of five references in 90 seconds. `lookup.py` now runs the script once per
+reference, `REVIEW_CITATION_PARALLEL` of them side by side (4 unless set, 8 at most), and
+prints one report in the order of the list. A reference that was not reached, or whose lookup
+broke, is listed as `N/C  <key>: could not be checked (<why>)` and named again in the last
+lines; that is never a sign that the reference is wrong. Unit tests only, with stand-in scripts
+(slow, failing, fast) in place of the network; tried once by hand on five public references.
 
 **The result is the task's result.** The run's last message is normally the result. If the run
 writes something after it (a note that a check has ended), the latest message that starts with
