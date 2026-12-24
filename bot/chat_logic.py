@@ -39,12 +39,17 @@ with watched papers, which says so by giving `Handler.handle` the callable that 
 out and returns the fixed answer (Slack). They are checked after every way a message can start a
 task and before discussion; the answer is posted as it is, with no model call. Teams gives none.
 
-A requester who has a task running or waiting and sends a message that would get the help text
-(no paper, no task word, no re-review words, no control word, not a discussion; also a bare
-mention) is told where that task stands instead: `decide` answers "standing" when `Handler` reports
-the task, and `Handler` builds the fixed text from what the review queue knows
-(`where_it_stands`), reworded like any other fixed reply. The same goes for "done" when no link
-is waiting: with a task under way it asks about the task.
+A message that starts no task, is no control word and is not a discussion gets a conversation
+reply (GLOSSARY.md): `decide` answers "converse", and `Handler` has the small model write one to
+three sentences from what is true (`fact_sheet`, where the requester's task stands in the review
+queue, the conversation so far), with one short fixed sentence as the fallback
+(replies.conversation). So "are you still there?" is told where the task stands, "cancel that" that
+a task cannot be stopped, and "is my paper safe with you?" the privacy rules. The help text is
+sent only when it is asked for (`HELP_ASKED`), or for a bare mention with no conversation before
+it; it is fixed text and never reworded. A bare mention from a requester whose task runs or waits
+gets where it stands, as fixed text. Only thanks (`THANKS_ONLY`) outside a discussion gets the
+fixed `THANKS_REPLY`. "done" when no link is waiting asks about the requester's task when they
+have one.
 
 The requester's note also selects the task (core.tasks.choose): a review unless it asks for a
 summary, a writing check or a reference check. `decide` goes by keywords and stays pure. When a
@@ -87,6 +92,22 @@ STILL_BUSY = ("I haven't finished the {noun} of `{label}` yet, so I can't start 
               "Ask me again once it's posted.")
 # The requester asked where their task stands, and it ended while the message was looked at.
 JUST_ENDED = "That task has just ended. The result should be where you asked for it."
+# What a requester who asks to stop their task is told when the model's own reply cannot be used.
+CANT_STOP = "I can't stop a task once it has started. Its result will be posted when it's done; you can ignore it."
+STOP_ASKED = re.compile(r"\b(?:cancel|abort|stop|halt|pause|never\s*mind|nevermind|forget\s+(?:it|that)|kill)\b",
+                        re.IGNORECASE)
+# Only thanks, outside a discussion: one fixed line, no model call.
+THANKS_REPLY = "You're welcome."
+# The requester asks for help or for what the bot can do: the only words that get the help text.
+HELP_ASKED = re.compile(
+    r"^\W*(?:please\s+|pls\s+)?help(?:\s+(?:me|please|pls))?\W*$"
+    r"|\b(?:need|want|get)\s+(?:some\s+)?help\b"
+    r"|\bwhat\s+(?:else\s+)?(?:can|could|do)\s+(?:you|u)\s+(?:do|offer)\b"
+    r"|\bwhat\s+(?:are|r)\s+(?:you|u)\s+(?:for|able\s+to\s+do)\b"
+    r"|\bwhat\s+can\s+(?:i|we)\s+(?:ask|do|send)\b"
+    r"|\bhow\s+(?:do|can|should)\s+(?:i|we)\s+(?:use|ask|start|work\s+with|talk\s+to)\b"
+    r"|\bhow\s+(?:does|do)\s+(?:this|it|you|the\s+bot)\s+work\b"
+    r"|\b(?:commands|instructions|usage)\b", re.IGNORECASE)
 # A discussion message that is only thanks gets this line and no model run on the paper.
 WELCOME = "You're welcome. Good luck with the paper."
 # Only thanks: the whole message is a word of thanks, with nothing before it but a short word of
@@ -114,6 +135,19 @@ WAITING_LINK = "waiting link"         # a link from before a restart that still 
 EARLIER_RESULT = "earlier result"     # whether the conversation holds an earlier result of the bot
 EARLIER_PAPER = "earlier paper"       # the earlier paper the message is about, and the earlier review of it
 
+# The help text, shared by the front ends: {where} is how a requester reaches the bot there, {again}
+# how a new version is sent, {more} further lines, each ending in a line break.
+HELP = ("Send me a paper and I'll review it.\n"
+        "- What: a .pdf, .docx or .tex file, a .zip of the LaTeX source, or a GitHub link "
+        "(e.g. https://github.com/user/repo/tree/main/paper).\n"
+        "- Where: {where}.\n"
+        "- Another task: say \"summarize\", \"check the writing\" or \"check the references\". Anything else "
+        "you write sets the focus.\n"
+        "- A new version: {again}.\n"
+        "{more}"
+        "{consent}")
+HOW = "Send me a paper as a file or a GitHub link and I'll review it. Say \"help\" for the rest."
+
 SendFn = Callable[[str], Awaitable[object]]
 DiscussFn = Callable[[], Awaitable[None]]      # writes and posts one discussion reply; never raises
 # (what watching.control_word found) -> the fixed answer, after carrying it out
@@ -127,7 +161,7 @@ class Platform:
     allowed_env: str               # setting with the allowlisted requester IDs
     owners_env: str                # setting with the owner's IDs
     empty_allows_anyone: bool      # an empty allowlist: everyone who can reach the bot, or nobody
-    help: str
+    help: str                      # the help text: fixed, sent only when asked for
     not_allowed: str               # may contain {id}, the ID the owner has to add
     rereview_needs_paper: str      # a re-review or another task was asked for and there is no paper for it
     note_of: Callable[[str | None, str | None], str | None]   # (text, bot name or ID) -> the note
@@ -149,16 +183,23 @@ class Platform:
     says_no_earlier_review: bool = True
     # What the first reply to a requester's first task ends with: the consent note, as the chat app shows it.
     consent: str = f"\n\n{CONSENT_NOTE}"
+    # One sentence on how to send a paper here: what a conversation reply falls back to.
+    how: str = HOW
+    # What is true of the bot on this chat app, for the fact sheet: one fact per line.
+    facts: str = ""
+    # What the help text ends with where the front end has watched papers.
+    help_watching: str = ""
 
 
 @dataclass
 class Action:
-    """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "discuss" | "control"
-    | "standing" | "look up". "discuss" asks for a discussion reply, which the front end's own
-    callable writes; "control" is "deadline <date>" or "stop watching", which the front end's own
-    callable carries out. "standing" says where the requester's own task stands, from what the
-    review queue knows. "look up" is no answer yet: the front end looks up what `needs` names and
-    asks again."""
+    """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "tell" | "help"
+    | "discuss" | "control" | "converse" | "look up". "say" is a fixed message that must stay exact,
+    reworded as an answer; "tell" is a fixed line sent as it is; "help" is the help text, sent as
+    it is. "discuss" asks for a discussion reply, which the front end's own callable writes;
+    "control" is "deadline <date>" or "stop watching", which the front end's own callable carries
+    out. "converse" asks for a conversation reply. "look up" is no answer yet: the front end looks
+    up what `needs` names and asks again."""
     kind: str
     note: str | None = None
     file: int | None = None      # review: index of the paper in the files given
@@ -172,6 +213,7 @@ class Action:
     word: tuple[str, str] | None = None   # control: ("deadline", the words after it) or ("stop", "")
     needs: str | None = None     # look up: WAITING_LINK, EARLIER_RESULT or EARLIER_PAPER
     retry: bool = False          # fetch: the link waited on an invitation that the requester says is done
+    own_task: bool = False       # converse: the requester had a task running or waiting when it was decided
 
 
 def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]], *,
@@ -190,11 +232,14 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     result already: a question written as a reply to a paper is then a discussion, not a task.
     watching: the front end has watched papers. A message there that starts no task and begins
     with "deadline" or "stop watching" is a control word, whatever else is known.
-    own_task: the requester has a task running or waiting. A message that would then get the help
-    text is answered with where that task stands ("standing"): one with no paper, no task word,
-    no re-review words and no control word that is not a discussion, with words ("are you still
-    there?") or without (a bare mention). So is "done" when no link is waiting. Everything else
-    is decided as if there were no such task; where a discussion is possible it stays one.
+    own_task: the requester has a task running or waiting. "done" when no link is waiting then
+    asks about that task ("converse") and does not get "no link is waiting". Everything else is
+    decided as if there were no such task; where a discussion is possible it stays one.
+
+    A message with no paper, no task word, no re-review words and no control word that is not a
+    discussion gets a conversation reply ("converse"), with words or without (a bare mention).
+    Before that: words that ask for help (`HELP_ASKED`) get the help text ("help"), also where a
+    discussion is possible, and a message that is only thanks gets `THANKS_REPLY` ("tell").
 
     What a front end that sees replies or reads history reports (reply_to: only Discord):
     reply_to: what the message points at: ACCESS_REQUEST (the access request for the waiting
@@ -231,10 +276,11 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
 
     says_done = bool(note and DONE_WORDS.search(note))    # "done", "invited", ...: the invitation should be done
 
+    only_thanks = bool(note and "?" not in note and THANKS_ONLY.match(note.replace("\u2019", "'")))
+
     def discussion() -> Action:
         """A discussion: its reply is written from the paper and the conversation, unless the
         message is only thanks, which gets one fixed line."""
-        only_thanks = "?" not in note and THANKS_ONLY.match(note.replace("\u2019", "'"))
         return Action("discuss", note, text=WELCOME if only_thanks else None)
 
     def on_file(asked: bool) -> Action:
@@ -278,6 +324,8 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     word = _control_word(note) if watching and not names_task else None
     if word:
         return Action("control", note, word=word)
+    if note and not names_task and HELP_ASKED.search(note):
+        return Action("help", note)                   # asked for: the only way to the whole help text
     # A discussion reply costs a model run, so the requester has to have said something.
     may_discuss = bool(note) and not names_task
     discuss = earlier_result and may_discuss
@@ -302,15 +350,65 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
             return Action("retry", note)
         if not discuss:
             if own_task and not names_task:           # "is it done yet?": about the task, not an invitation
-                return Action("standing", note)
+                return Action("converse", note, own_task=True)
             return Action("say", note, text=platform.nothing_waiting)
     if wants_rereview:
         return Action("say", note, text=platform.rereview_needs_paper)
     if discuss:
         return discussion()
-    if own_task and not names_task:
-        return Action("standing", note)
-    return Action("say", note, text=platform.help)
+    if only_thanks:
+        return Action("tell", note, text=THANKS_REPLY)
+    return Action("converse", note, own_task=own_task)
+
+
+# What is true of the bot on every chat app, for a conversation reply: one fact per line. A
+# `Platform` adds its own lines (`Platform.facts`). Nothing here may be untrue or out of date:
+# the small model answers from it and is told to add nothing.
+FACTS = """\
+What I am:
+- The research group's research partner bot: software, not a person. A Claude model writes my replies and does the tasks.
+- I answer only people on the allowlist that the bot's owner keeps.
+What I can do, one task on one paper per request:
+- a review (the default): the paper's claims, method, experiments, writing and references, each point with its location.
+- a summary (say "summarize"): about one page on what the paper claims and shows, with no evaluation.
+- a writing check (say "check the writing"): quoted passages with a location and a rewrite, no judgement of the science.
+- a reference check (say "check the references"): for each cited work, whether it exists and matches.
+- a re-review (say "re-review"): a review of a new version that says what changed since my earlier review.
+- A note sent with the paper sets the focus or the scope, for example "review the introduction".
+- A task takes a few minutes, longer for a long paper; a summary about a minute. I post progress updates and then the result.
+What I need:
+- The paper as a .pdf, .docx, .tex or .zip file (a .zip of the LaTeX source), up to 20 MB, or a GitHub repository link.
+- For a private repository the bot account has to be invited first; I say which account when I can't see it.
+- I can't open Overleaf links: download the source there as a .zip and send that.
+- One paper per message.
+What I cannot do:
+- Cancel, stop or pause a task once it has been taken. It runs to the end and its result is posted; the requester can ignore it.
+- Run two tasks for the same requester at once. A new request has to wait until the earlier result is posted. Tasks of different requesters run one after the other.
+- Say when a task will be done. I can only say where it stands now.
+- Say anything about a paper outside a task or a discussion: here I have not read it.
+- Find related work, search the literature, write or rewrite the paper, run code or experiments, or anything else not listed above.
+What happens to a paper:
+- Send only papers you wrote, or whose author agreed.
+- My copy is deleted when the task ends, also when it fails. I keep no transcript of the paper.
+- The paper is read by a Claude model through the owner's account. Apart from that only bibliographic details of the works it cites (titles, authors, DOIs) go out, to look references up; never the paper's text.
+- The copy you uploaded to the chat app stays there until you delete your message.
+- I don't know what a task costs or how much of the owner's usage it takes: the owner does.
+{platform}"""
+
+
+def fact_sheet(platform: Platform, watching: bool = False) -> str:
+    """What a conversation reply may be written from: what the bot can and cannot do and what
+    happens to a paper, with the platform's own facts. watching: the front end has watched papers."""
+    lines = platform.facts.strip()
+    if watching and platform.help_watching:
+        lines += f"\n- {platform.help_watching}"
+    return FACTS.format(platform=f"On this chat app:\n{lines}" if lines else "").strip()
+
+
+def help_text(platform: Platform, watching: bool = False) -> str:
+    """The help text: the platform's own, with the lines on watched papers where the front end
+    has them."""
+    return f"{platform.help}\n{platform.help_watching}" if watching and platform.help_watching else platform.help
 
 
 def where_it_stands(standing: core.Standing) -> str:
@@ -330,7 +428,9 @@ def where_it_stands(standing: core.Standing) -> str:
         # The stage as the progress updates name it, except "writing the review" after "the review of".
         writing = standing.stage.name == core.stages.WRITING
         doing = f": {'writing it up' if writing else core.stages.describe(standing.stage, standing.task)} now"
-    return f"Still working on {what}{doing}, about {'a minute' if minutes == 1 else f'{minutes} minutes'} in."
+    # "started N minutes ago", never "N minutes in": that was reworded live into "ready in N minutes".
+    ago = "a minute" if minutes == 1 else f"{minutes} minutes"
+    return f"Still working on {what}{doing}. It started about {ago} ago."
 
 
 def said_on_failure(result: core.ReviewResult) -> str:
@@ -494,8 +594,8 @@ class Handler:
         on_progress, if the front end gives one, is called by the review queue with the text of
         each progress update while the task runs (bot/progress.py); the front end posts it.
 
-        A "standing" is answered like a fixed text, with where uid's task stands in the review
-        queue at that moment (`where_it_stands`), or JUST_ENDED when it has ended since.
+        A "converse" gets a conversation reply (`_conversation_reply`); "help" and "tell" are
+        sent as they are, with no model call.
 
         discuss writes and posts the reply to a "discuss" and control carries out a "control"
         and returns the fixed answer; the front end that can get such an action gives them.
@@ -520,13 +620,16 @@ class Handler:
             else:
                 await discuss()
             return
-        if action.kind in ("say", "standing"):
+        if action.kind in ("say", "tell", "help", "converse"):
             core.report(on_state, core.DROPPED)       # the front end may have reported RECEIVED already
-            text = action.text
-            if action.kind == "standing":             # from what the queue knows now
-                standing = self.queue.standing(uid)
-                text = where_it_stands(standing) if standing else JUST_ENDED
-            await send(await replies.natural(text, said))
+            if action.kind == "say":                  # must stay exact: reworded, every fact kept
+                await send(await replies.natural(action.text, said))
+            elif action.kind == "tell":
+                await send(action.text)               # fixed text: no model call
+            elif action.kind == "help":
+                await send(help_text(self.platform, control is not None))
+            else:
+                await send(await self._conversation_reply(uid, action, control is not None))
             return
 
         core.report(on_state, core.RECEIVED)
@@ -556,6 +659,22 @@ class Handler:
             self.greeted.add(uid)
             first += self.platform.consent
         await send(first)
+
+    async def _conversation_reply(self, uid: str, action: Action, watching: bool) -> str:
+        """The conversation reply to a message of uid that starts no task. A bare mention gets
+        fixed text: where uid's task stands, or the help text. Anything said is answered by the
+        small model from the fact sheet and where uid's task stands in the review queue at this
+        moment; the fallback is one sentence: where the task stands (after `CANT_STOP` when the
+        message asks to stop it), or how to send a paper."""
+        standing = self.queue.standing(uid)
+        stands = where_it_stands(standing) if standing else JUST_ENDED if action.own_task else None
+        if not action.note:
+            return stands or help_text(self.platform, watching)
+        fallback = stands or self.platform.how
+        if standing and STOP_ASKED.search(action.note):
+            fallback = f"{CANT_STOP} {stands}"
+        return await replies.conversation(action.note, facts=fact_sheet(self.platform, watching),
+                                          standing=stands, fallback=fallback)
 
     async def _job(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                    said: str | None, previous, on_state: core.StateFn | None,

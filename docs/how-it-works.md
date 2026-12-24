@@ -31,7 +31,9 @@ lists each. Unit tests only: reminders, the digest and the ⏳ and ⚠️ reacti
 parts exists on Teams or the command line. The bot still reads only
 messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-addressed-to-it.md)).
 
-- **First reply.** A small model writes the bot's immediate answer. If that call takes longer
+- **First reply.** A small model writes the bot's immediate answer to a task request, from the
+  facts: the paper, the task, the queue, and the focus of the note when the note says more than
+  the task's name. If that call takes longer
   than `ACK_TIMEOUT_SECONDS` (5 seconds unless set), fixed text is sent instead. Each first
   reply prints one line on the console with the time from message to reply and the part spent
   in the model call. The cutoff also applies on Teams, where it is 12 seconds unless set.
@@ -47,14 +49,21 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   (`bot/progress.py`): nothing in the first 60 seconds, then at most four per task. On Discord
   the bot opens a thread on the request for the progress updates and the result; in a DM, or
   when it may not open a thread, the result is a reply as before.
-- **Where a task stands.** A requester whose task is running or waiting and who sends a message
-  that would otherwise get the help text ("are you still there?", "where is my review?", a
-  bare mention) is told where the task stands. The rule is in `decide` (`bot/chat_logic.py`)
-  and the facts come from the review queue (`bot/core.py`): the task, the paper, the last stage
-  reached, the minutes since it started, or how many tasks it waits behind. They make a fixed
-  text, reworded by the same small model as every other first reply and sent as it is when that
-  is slow. Where a discussion is possible, a question stays a discussion. This one also works
-  on Teams, without the stage. Unit tests only.
+- **Conversation reply.** A message that starts no task, is no control word and is not a
+  discussion ("are you still there?", "cancel that", "is my paper safe with you?") gets a reply
+  of one to three sentences. The rule is in `decide` (`bot/chat_logic.py`). The small model is
+  given what is true and nothing to reword: a fact sheet (what the bot can and cannot do, what
+  happens to a paper: `FACTS` in `bot/chat_logic.py`), where the requester's task stands in the
+  review queue (`bot/core.py`: the task, the paper, the last stage reached, the minutes since
+  it started, or how many tasks it waits behind). It is told to
+  answer from those alone. A cheap check (`replies.why_unusable`) drops a reply that names a
+  file or link it was not given, says a task was cancelled or stopped, or promises a time. Then,
+  and after `CONVERSATION_TIMEOUT_SECONDS` (12 unless set), one fixed sentence is sent: where
+  the task stands, or how to send a paper. The help text is fixed and sent only when asked for,
+  or for a bare mention with nothing said before it; thanks gets one fixed line. No paper is
+  fetched for any of this, and a conversation reply says nothing about a paper's content. Where a
+  discussion is possible, a question stays a discussion. Works on Teams too, without the stage.
+  Unit tests only.
 - **Discussion.** A message to the bot with no paper, link or task word, in a conversation that
   holds an earlier result (a thread, a Discord DM, a reply to the result itself, or on Discord a
   reply in the channel to the paper's message once the paper has a result), gets a discussion
@@ -163,7 +172,7 @@ the task's heading is posted and the note is left out. Unit tests only.
 | `backend/sources.py` | GitHub links and Word conversion |
 | `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py`, `bot/slack_bot.py` | Shared queue and file checks, and the three adapters ([bot/README.md](../bot/README.md)) |
 | `bot/chat_logic.py`, `bot/discord_logic.py`, `bot/slack_logic.py`, `bot/teams_logic.py` | What all three bots do with a message: the shared rules and the shared handler, and each platform's settings and wording |
-| `bot/replies.py` | First replies: model-written, with fixed text as the fallback and after the cutoff; the timing line |
+| `bot/replies.py` | First replies and conversation replies: model-written, with fixed text as the fallback and after the cutoff; the timing line |
 | `bot/reactions.py`, `bot/progress.py` | The state reaction on a request, and the progress updates with their limits |
 | `bot/discussion.py` | Discussion replies: the conversation handed to the model, one reply at a time |
 | `bot/watching.py` | Watched papers: offers, deadlines, reminders, the digest, and the state file |

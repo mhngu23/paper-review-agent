@@ -67,13 +67,18 @@ from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 __all__ = ["CONSENT_NOTE", "NO_EARLIER_REVIEW", "NOTHING_WAITING", "Action", "Front", "Handler", "decide",
            "is_slack_file_url", "missing_settings", "note_of", "plain", "to_mrkdwn"]
 
-HELP = ("Send me a paper in a direct message, or @mention me with it in a channel I've been added to: attach "
-        "a .pdf, .docx, .tex, or a .zip of the LaTeX source, or paste a GitHub repo link "
-        "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "
-        "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
-        "Anything else you write goes to the reviewer as a note. To have a new version compared with my last "
-        "review, send it with the word \"re-review\"; to have the paper of a thread reviewed again, say "
-        f"\"re-review\" in that thread. {watching.HELP_LINES} {CONSENT_NOTE}")
+HELP = chat_logic.HELP.format(
+    where="in a direct message, or with an @mention in a channel I've been added to",
+    again="send it with the word \"re-review\", or say \"re-review\" in the paper's thread",
+    more="- Questions about a result: mention me in its thread.\n", consent=CONSENT_NOTE)
+HOW = ("Send me a paper as a file or a GitHub link, in a direct message or with an @mention, and I'll review it. "
+       "Say \"help\" for the rest.")
+FACTS = """\
+- A requester reaches me in a direct message, or with an @mention in a channel I've been added to.
+- I answer in a thread on the request and post the progress updates and the result there, the result as a file.
+- A new version: send it with the word "re-review", or say "re-review" in the paper's thread and I take the latest paper sent there.
+- Discussion: once a result is posted, a message to me in its thread is answered from the paper and that result.
+- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed."""
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID: `{id}`"
 REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper here to work on again. Send the new version (the "
                         "file or the repository link) in the same message as the word \"re-review\", and I'll "
@@ -166,7 +171,7 @@ def missing_settings(env: Mapping[str, str]) -> list[str]:
 PLATFORM = chat_logic.Platform(
     allowed_env="SLACK_ALLOWED_USER_IDS", owners_env="SLACK_OWNER_USER_IDS", empty_allows_anyone=False,
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=REREVIEW_NEEDS_PAPER, cant_download=CANT_DOWNLOAD,
-    note_of=note_of)
+    note_of=note_of, how=HOW, facts=FACTS, help_watching=watching.HELP_LINES)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

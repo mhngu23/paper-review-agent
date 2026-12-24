@@ -29,14 +29,14 @@ def test_a_message_without_a_paper_or_task_word_is_a_discussion_where_an_earlier
 
 
 @pytest.mark.parametrize("text", ["", "<@UBOT>", None])
-def test_a_message_with_no_words_gets_the_help_text_even_where_an_earlier_result_is(text):
+def test_a_message_with_no_words_is_no_discussion_even_where_an_earlier_result_is(text):
     action = decide(text, [], earlier_result=True, bot_name="UBOT")
-    assert (action.kind, action.text) == ("say", slack_logic.HELP)
+    assert (action.kind, action.note) == ("converse", None)
 
 
-def test_without_an_earlier_result_the_same_message_gets_the_help_text():
+def test_without_an_earlier_result_the_same_message_gets_a_conversation_reply():
     action = decide("what did you mean by major issue 2?", [])
-    assert (action.kind, action.text) == ("say", slack_logic.HELP)
+    assert (action.kind, action.note) == ("converse", "what did you mean by major issue 2?")
 
 
 def test_a_paper_a_link_or_a_task_word_starts_a_task_not_a_discussion():
@@ -66,7 +66,7 @@ def test_the_fixed_replies_about_a_paper_that_cannot_be_used_stay():
 
 
 def test_teams_which_never_reports_an_earlier_result_has_no_discussion():
-    assert teams_logic.decide("what did you mean by major issue 2?", []).kind == "say"
+    assert teams_logic.decide("what did you mean by major issue 2?", []).kind == "converse"
 
 
 # ---------- one discussion reply at a time ----------

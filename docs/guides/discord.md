@@ -163,8 +163,8 @@ A message that starts a task carries one reaction of the bot, which shows where 
 | ✅ | The result is posted. |
 | ⚠️ | The task failed. |
 
-There is only ever one of these on a message. A message that gets the help text, or starts a
-discussion, gets none. If the request ends in an access request or the paper can't be fetched,
+There is only ever one of these on a message. A message that gets a conversation reply or the
+help text, or starts a discussion, gets none. If the request ends in an access request or the paper can't be fetched,
 the 👀 comes off again. When you say "done" after an invitation, the reaction is on that
 "done" message.
 
@@ -174,14 +174,38 @@ is announced once. There is none in the first 60 seconds, so a short task gets n
 most four per task. They are sent as silent messages. If no thread could be opened there are
 none.
 
-### Ask where a task stands
+### Talk to the bot
 
-While your task runs or waits you can ask the bot about it, in its thread or anywhere else the bot answers you: "are you still there?",
-"where is my review?", or just a mention with no words. It answers with where the task stands, for example
-"Still working on the review of `paper.pdf`: checking 17 references now, about 6 minutes in." or
-"The review of `paper.pdf` hasn't started yet. It's waiting behind one other task." Nothing new
-starts and the task is not interrupted. In a conversation that already holds a complete result (a thread with an earlier review, a DM after one), a question
-is a [discussion](#discuss-a-result) about that result, as before; a bare mention still gets where the task stands.
+A message to the bot that starts no task, is no [control word](#watched-papers) and is not a
+discussion gets a conversation reply: one to three sentences that answer what you wrote.
+It works in a DM and anywhere the bot answers your mention.
+
+- "are you still there?" or "where is my review?" while your task runs or waits: where it
+  stands, for example "Still working on the review of `paper.pdf`: checking 17 references now.
+  It started about 6 minutes ago." or "The review of `paper.pdf` hasn't started yet. It's
+  waiting behind one other task." The bot never says when a task will be done: it does not know.
+- "cancel that" or "stop": the bot cannot stop a task once it has taken it, and says so. The
+  result is still posted; ignore it.
+- "who are you, is my paper safe with you?": what happens to a paper (the copy is deleted when
+  the task ends; only allowlisted people can ask).
+- "can you find related work?": no, and what it can do instead.
+- "thanks": "You're welcome." Fixed text, no model call.
+
+A small model writes the reply from a fact sheet (what the bot can and cannot do, what happens
+to a paper) and from where your task stands in the queue at that moment. It is told to answer from those alone
+and to say so when the answer is not in them. The bot has not read any paper at that point, so
+a conversation reply says nothing about a paper's content; for that, ask in the thread of a
+result ([discussion](#discuss-a-result)). A reply is thrown away when it names a file or link the model was not given,
+says a task was cancelled or stopped, or promises a time; then, and when the model takes longer
+than `CONVERSATION_TIMEOUT_SECONDS` (12 seconds unless set), you get one fixed sentence: where
+your task stands, or how to send a paper. With `ACK_STYLE=template` it is always that sentence.
+
+The help text is sent only when you ask for it ("help", "what can you do?", "how does this
+work?") or mention the bot with no words where nothing was said to it before. It is fixed text.
+A mention with no words while your task runs or waits gets where the task stands.
+
+In a conversation that already holds a complete result (a thread with an earlier review, a DM after
+one), a message with words is a [discussion](#discuss-a-result) about that result.
 
 One task per requester runs or waits at a time. If you send another paper or say "re-review"
 before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
@@ -313,7 +337,7 @@ re-review words, and it is in one of these places:
 
 A reply to a paper that has no complete result yet (no thread, or only a failed task in it)
 starts the task instead. Any other message in a server channel is not a discussion: with no
-paper and no task it gets the help text.
+paper and no task it gets a [conversation reply](#talk-to-the-bot).
 
 In a server channel the bot's discussion reply and its first reply are not results. A reply to
 either of them is a reply to a message that leads back to the paper, so it starts a re-review of
@@ -408,7 +432,8 @@ Limits to know:
 
 - Start a task that nobody asked for. A discussion, an offer and a reminder start nothing.
 - Discuss before there is a result. A message with no paper, where the bot has posted no
-  result, gets the help text.
+  result, gets a conversation reply, which says nothing about a paper's content.
+- Stop, cancel or pause a task it has taken.
 - Watch a paper in a DM, or in a channel the owner did not name.
 - Answer someone who is not on the allowlist, apart from the refusal that shows their user ID.
 - Read server messages that don't mention it, or answer in channels outside
@@ -465,8 +490,9 @@ Not verified:
 - the writing check and the reference check on Discord (unit tests only);
 - the time limit on the citation lookup, and a result that is kept when the run writes a note
   after it (unit tests only);
-- the answer to "are you still there?" while a task runs or waits, and the reply to a second
-  request while one is under way (unit tests only);
+- conversation replies (the answer to "are you still there?", "cancel that", a question about
+  the bot), the help text only when asked, and the reply to a second request while a task is
+  under way (unit tests only: no conversation reply has been seen from the real model);
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - DMs with the current code;
 - `.pdf` and `.docx` through Discord in that session (they have unit tests).
@@ -523,7 +549,7 @@ one arrived without its text. To see the text, turn on the Message Content inten
 | "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
 | No reaction on a request | The bot lacks *Add Reactions* in that channel. The console says `could not react in Discord channel ...` once. | The owner adds the permission ([how](#if-the-bot-is-already-in-your-server)). The task runs either way. |
 | The result is a reply in the channel, with no thread and no progress updates | The bot lacks *Create Public Threads* or *Send Messages in Threads* there. | The owner adds the permissions ([how](#if-the-bot-is-already-in-your-server)). |
-| The help text when you asked about a result | The message did not mention the bot in the result's thread, or the bot found no complete result in the conversation. | Mention the bot in the thread of the result. |
+| A short reply that says nothing about the paper when you asked about a result | The message did not mention the bot in the result's thread, or the bot found no complete result in the conversation. | Mention the bot in the thread of the result. |
 | A re-review started when you only asked a question | The message had the re-review words: "re-review" or "re-check", or it was as a whole one short phrase such as "review this" or "check it again". Or it was a reply in the channel to the bot's discussion reply or first reply. | Word the question differently, and ask it in the paper's thread or as a reply to the message with the paper. |
 | "Watching is off here, so I did not save a deadline." | The channel is not in `DISCORD_WATCH_CHANNEL_IDS`, or this is a DM. | The owner adds the channel ID and restarts the bot. |
 | "No paper is watched in this thread" | The thread has no watched paper: it was stopped, 30 days have passed, or the review ran before watching was on. | Ask for a review or re-review there. |

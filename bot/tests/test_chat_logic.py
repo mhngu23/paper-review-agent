@@ -249,12 +249,13 @@ def test_where_a_task_stands_is_said_from_the_facts_of_the_queue():
 
     checking = core.Stage(core.stages.REFERENCES, 17)
     assert text(running=True, seconds=372, stage=checking) == (
-        "Still working on the review of `OPERA.pdf`: checking 17 references now, about 6 minutes in.")
+        "Still working on the review of `OPERA.pdf`: checking 17 references now. It started about 6 minutes ago.")
     assert text(running=True, seconds=95, stage=core.Stage(core.stages.READING)) == (
-        "Still working on the review of `OPERA.pdf`: reading the paper now, about a minute in.")
+        "Still working on the review of `OPERA.pdf`: reading the paper now. It started about a minute ago.")
     assert text(running=True, seconds=1020, stage=core.Stage(core.stages.WRITING), task="references") == (
-        "Still working on the reference check of `OPERA.pdf`: writing it up now, about 17 minutes in.")
-    assert text(running=True, seconds=300) == "Still working on the review of `OPERA.pdf`, about 5 minutes in."
+        "Still working on the reference check of `OPERA.pdf`: writing it up now. It started about 17 minutes ago.")
+    assert text(running=True, seconds=300) == (
+        "Still working on the review of `OPERA.pdf`. It started about 5 minutes ago.")
     assert text(running=True, seconds=20, stage=checking) == "I've just started the review of `OPERA.pdf`."
     assert text(running=False, ahead=1, task="summarize") == (
         "The summary of `OPERA.pdf` hasn't started yet. It's waiting behind one other task.")
@@ -270,24 +271,25 @@ def test_a_requester_is_told_where_the_task_stands_with_no_job_and_no_state(env)
         await world.carry_out(Action("review", file=0), [Upload("OPERA.pdf")], finish=False)
         await world.carry_out(Action("review", file=0), [Upload("b.pdf")], uid="bob", finish=False)
         await asyncio.sleep(0)                           # alice's review runs and is held
-        await world.carry_out(Action("standing", "are you still there?"), said="are you still there?",
+        await world.carry_out(Action("converse", "are you still there?", own_task=True), said="are you still there?",
                               on_state=states.append, finish=False)
-        await world.carry_out(Action("standing", "and mine?"), uid="bob", said="and mine?", finish=False)
+        await world.carry_out(Action("converse", "and mine?", own_task=True), uid="bob", said="and mine?",
+                              finish=False)
         assert world.said[2:] == ["I've just started the review of `OPERA.pdf`.",
                                   "The review of `b.pdf` hasn't started yet. It's waiting behind one other task."]
         assert states == [core.DROPPED] and world.reviews == []
         world.held.set()
         await world.handler.queue._queue.join()
         worker.cancel()
-        await world.carry_out(Action("standing", "still there?"), said="still there?", finish=False)
+        await world.carry_out(Action("converse", "still there?", own_task=True), said="still there?", finish=False)
         assert world.said[-1] == chat_logic.JUST_ENDED       # it ended while the message was looked at
     play(scene)
 
 
-def test_where_the_task_stands_is_reworded_once_and_falls_back_to_the_fixed_text(env):
+def test_where_the_task_stands_is_what_the_conversation_reply_is_written_from(env):
     async def scene(world):
         prompts, answers = [], ["Yes, still here. `OPERA.pdf` is under way, I started a moment ago.",
-                                "Yes, still here, your paper is under way."]
+                                "Yes, I've cancelled `OPERA.pdf`."]
 
         async def fake_ask(system, prompt):
             prompts.append(prompt)
@@ -301,10 +303,10 @@ def test_where_the_task_stands_is_reworded_once_and_falls_back_to_the_fixed_text
         await asyncio.sleep(0)
         env.delenv("ACK_STYLE")
         for _ in range(2):
-            await world.carry_out(Action("standing", "are you still there?"), said="are you still there?",
-                                  finish=False)
+            await world.carry_out(Action("converse", "are you still there?", own_task=True),
+                                  said="are you still there?", finish=False)
         fixed = "I've just started the review of `OPERA.pdf`."
-        assert world.said[1:] == [answers[0], fixed]     # the second rewording lost the paper's name
+        assert world.said[1:] == [answers[0], fixed]     # the second reply claimed a cancellation
         assert len(prompts) == 2 and all("are you still there?" in p and fixed in p for p in prompts)
         world.held.set()
         await world.handler.queue._queue.join()
@@ -464,8 +466,12 @@ def test_anything_more_than_thanks_is_answered_by_the_discussion(note):
     assert (action.kind, action.text) == ("discuss", None)
 
 
-def test_thanks_outside_a_discussion_is_decided_as_before():
-    assert chat_logic.decide(slack_logic.PLATFORM, "thanks!", []).text == slack_logic.PLATFORM.help
+def test_thanks_outside_a_discussion_gets_one_fixed_line_and_never_the_help_text():
+    """Live on 2026-12-25: "thanks, that's all for today" got the whole help text."""
+    for note in ("thanks!", "thanks, that's all for today", "ok thank you"):
+        action = chat_logic.decide(slack_logic.PLATFORM, note, [])
+        assert (action.kind, action.text) == ("tell", "You're welcome.")
+        assert chat_logic.decide(slack_logic.PLATFORM, note, [], own_task=True).kind == "tell"
 
 
 def test_the_fixed_line_for_thanks_is_sent_without_a_discussion_run(env):

@@ -122,8 +122,15 @@ def test_a_bare_mention_reads_nothing_even_where_a_result_is(seen):
 def test_a_plain_message_in_a_dm_reads_the_dm_once(seen):
     async def scene(world, ch):
         dm = Channel(dm=True)
-        ask = await world.send(dm.post(ALICE, "hi, what can you do?"))
-        assert ask.said == [fakes.discord_logic.HELP] and reads(seen) == {"history": 1}
+        ask = await world.send(dm.post(ALICE, "hello there"))
+        assert ask.said == [fakes.discord_logic.HOW] and reads(seen) == {"history": 1}
+    play(scene)
+
+
+def test_a_request_for_help_reads_nothing_also_in_a_dm(seen):
+    async def scene(world, ch):
+        ask = await world.send(Channel(dm=True).post(ALICE, "hi, what can you do?"))
+        assert ask.said == [fakes.discord_logic.HELP] and reads(seen) == {}
     play(scene)
 
 

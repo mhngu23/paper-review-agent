@@ -291,7 +291,7 @@ A message that starts a task carries one reaction of the bot, which shows where 
 | ✅ `white_check_mark` | The result is posted. |
 | ⚠️ `warning` | The task failed. |
 
-There is only ever one of these on a message. A message that gets the help text, or starts a
+There is only ever one of these on a message. A message that gets a conversation reply or the help text, or starts a
 discussion, gets none. If the request ends in an access request or the paper can't be fetched,
 the 👀 comes off again. When you say "done" after an invitation, the reaction is on that
 "done" message.
@@ -300,14 +300,38 @@ While a task runs, the bot posts progress updates in the thread: "Now reading th
 "Now checking 74 references.", "Now writing the review." Each stage is announced once. There
 is none in the first 60 seconds, so a short task gets none, and at most four per task.
 
-### Ask where a task stands
+### Talk to the bot
 
-While your task runs or waits you can ask the bot about it, in its thread, in the channel or in a direct message: "are you still there?",
-"where is my review?", or just a mention with no words. It answers with where the task stands, for example
-"Still working on the review of `paper.pdf`: checking 17 references now, about 6 minutes in." or
-"The review of `paper.pdf` hasn't started yet. It's waiting behind one other task." Nothing new
-starts and the task is not interrupted. In a thread that already holds a complete result, a question is a [discussion](#discuss-a-result) about that
-result, as before; a bare mention still gets where the task stands.
+A message to the bot that starts no task, is no [control word](#watched-papers) and is not a
+discussion gets a conversation reply: one to three sentences that answer what you wrote.
+It works in a direct message, in a channel and in a thread.
+
+- "are you still there?" or "where is my review?" while your task runs or waits: where it
+  stands, for example "Still working on the review of `paper.pdf`: checking 17 references now.
+  It started about 6 minutes ago." or "The review of `paper.pdf` hasn't started yet. It's
+  waiting behind one other task." The bot never says when a task will be done: it does not know.
+- "cancel that" or "stop": the bot cannot stop a task once it has taken it, and says so. The
+  result is still posted; ignore it.
+- "who are you, is my paper safe with you?": what happens to a paper (the copy is deleted when
+  the task ends; only allowlisted people can ask).
+- "can you find related work?": no, and what it can do instead.
+- "thanks": "You're welcome." Fixed text, no model call.
+
+A small model writes the reply from a fact sheet (what the bot can and cannot do, what happens
+to a paper) and from where your task stands in the queue at that moment. It is told to answer from those alone
+and to say so when the answer is not in them. The bot has not read any paper at that point, so
+a conversation reply says nothing about a paper's content; for that, ask in the thread of a
+result ([discussion](#discuss-a-result)). A reply is thrown away when it names a file or link the model was not given,
+says a task was cancelled or stopped, or promises a time; then, and when the model takes longer
+than `CONVERSATION_TIMEOUT_SECONDS` (12 seconds unless set), you get one fixed sentence: where
+your task stands, or how to send a paper. With `ACK_STYLE=template` it is always that sentence.
+
+The help text is sent only when you ask for it ("help", "what can you do?", "how does this
+work?") or mention the bot with no words where nothing was said to it before. It is fixed text.
+A mention with no words while your task runs or waits gets where the task stands.
+
+In a thread that already holds a complete result, a message with words is a
+[discussion](#discuss-a-result) about that result.
 
 One task per requester runs or waits at a time. If you send another paper or say "re-review"
 before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
@@ -537,8 +561,9 @@ Limits to know:
 ### What the bot will not do
 
 - Start a task that nobody asked for. A discussion, an offer and a reminder start nothing.
-- Discuss outside the thread of a result. A message with no paper, anywhere else, gets the
-  help text.
+- Discuss outside the thread of a result. A message with no paper, anywhere else, gets a
+  conversation reply, which says nothing about a paper's content.
+- Stop, cancel or pause a task it has taken.
 - Watch a paper in a direct message, or in a channel the owner did not name.
 - Answer someone who is not on the allowlist, apart from the refusal that shows their member
   ID. Their file is not downloaded.
@@ -605,8 +630,9 @@ Not verified live:
 - a reference check of a paper with a long reference list (the live one had one cited work);
 - the time limit on the citation lookup, and a result that is kept when the run writes a note
   after it (unit tests only);
-- the answer to "are you still there?" while a task runs or waits, and the reply to a second
-  request while one is under way (unit tests only);
+- conversation replies (the answer to "are you still there?", "cancel that", a question about
+  the bot), the help text only when asked, and the reply to a second request while a task is
+  under way (unit tests only: no conversation reply has been seen from the real model);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
 - the re-review words other than "re-review" and "look at this once more" ("check it again",
@@ -696,7 +722,7 @@ Don't post an unpublished paper in a channel other people can read.
 | "I couldn't find an earlier paper of yours to review again." after "re-review" in a thread | The thread has no paper from you, or the bot could not read it: the app lacks `channels:history` (or `groups:history` in a private channel). | Send the new version with the word "re-review". The owner adds the scopes and reinstalls the app (see the [app manifest](#step-2-create-the-slack-app)). |
 | "I couldn't download `name` from Slack." | The download with the bot token failed, for example because the `files:read` scope is missing, or the file is not stored on Slack (a Google Drive or other linked file). | Send it again or in a direct message. The owner checks the app's scopes. |
 | No reaction on a request; `could not react in Slack channel ...` on the console | The app lacks the `reactions:write` scope. | The owner adds it and reinstalls the app ([how](#changing-the-apps-permissions-later)). The task runs either way. |
-| The help text when you asked about a result | The message was not a reply inside the thread of a result, or the bot could not read the thread. | Reply in the result's thread and mention the bot. |
+| A short reply that says nothing about the paper when you asked about a result | The message was not a reply inside the thread of a result, or the bot could not read the thread. | Reply in the result's thread and mention the bot. |
 | "Watching is off here, so I did not save a deadline." | The channel is not in `SLACK_WATCH_CHANNEL_IDS`, or this is a direct message. | The owner adds the channel ID and restarts the bot. |
 | "No paper is watched in this thread" | The message was not in a watched paper's thread, or the paper is no longer watched: it was stopped, 30 days have passed, or the review ran before watching was on. | Say it in the paper's thread, or ask for a review or re-review there. |
 | No introduction, offer or digest in a channel named in `SLACK_WATCH_CHANNEL_IDS` | The bot is not a member of the channel. The console says `could not post the ... in Slack channel ...`. | `/invite` the bot to the channel. An introduction that failed is not sent again. |

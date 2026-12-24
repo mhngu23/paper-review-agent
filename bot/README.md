@@ -32,7 +32,7 @@ supplies what its platform lets it see of a message and how to post there.
   to callbacks given at submit; it knows nothing of reactions or threads. It can also say where
   a requester's job stands (running, at which stage and since when, or waiting behind how many),
   which is what "are you still there?" is answered from.
-- `replies.py`: first replies. A small model writes them, with fixed text as the fallback;
+- `replies.py`: first replies and conversation replies. A small model writes them, with fixed text as the fallback;
   `ACK_STYLE=template` turns the model off, and a model call slower than `ACK_TIMEOUT_SECONDS`
   is dropped for the fixed text. The allowlist refusal is always fixed text. It also times each
   first reply for the Discord and Slack front ends and prints one line per reply.

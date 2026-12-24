@@ -117,9 +117,9 @@ INTRODUCTION_TEXT = (
     "that changed during the week.\n\n"
     f"I'll keep it to one message per paper per day, and I let a paper go {WATCH_DAYS} days after its last review. "
     'Reply "stop watching" to me in its thread if you want me to stop sooner.')
-HELP_LINES = ("Where this bot's owner has turned watching on, I keep an eye on each paper I review: I offer a "
-              're-review in its thread when the repo changes, "deadline <date>" there gets you reminders, and on '
-              'Monday I post a digest of the watched papers that changed. "stop watching" ends it.')
+HELP_LINES = ("Where the owner has turned watching on, I keep an eye on a paper after its review: I offer a "
+              're-review in its thread when the repo changes, "deadline <date>" there sets reminders, and '
+              '"stop watching" ends it.')
 # The answers to "deadline <date>" and "stop watching" that `set_deadline` does not give.
 WATCHING_OFF = ("Watching isn't on in this channel, so I haven't saved that deadline. The owner of this bot has to "
                 "turn it on first, and I never watch direct messages.")

@@ -705,7 +705,7 @@ class Handler:
                 if action.kind in ("review", "fetch"):
                     await begin()
                     self.pending.pop(key, None)            # this paper replaces a link that was waiting here
-                elif action.kind in ("say", "standing"):
+                elif action.kind in ("say", "converse"):
                     await typing.enter_async_context(msg.channel.typing())     # while it is reworded
                 handed_over = True
                 await self._carry_out(msg, action, papers, source_msg, previous, on_state, typing,
@@ -773,7 +773,8 @@ class Handler:
 
         await self.shared.carry_out(str(msg.author.id), action, papers, send, deliver, said=self._note(msg),
                                     previous=previous, on_state=on_state, on_progress=on_progress,
-                                    discuss=discuss, control=control, on_link=on_link,
+                                    discuss=discuss, control=control if self.watching is not None else None,
+                                    on_link=on_link,
                                     before_fetch=before_fetch, on_access_needed=on_access_needed)
 
     async def _send_review(self, msg, place, label: str, result: core.ReviewResult, closing: str = ""):

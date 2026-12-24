@@ -10,9 +10,10 @@ an @mention in a channel or group chat, with one first reply and then the review
 **Not on Teams yet.** The state reactions, progress updates, discussion and watched papers
 (offers, deadlines, reminders, the digest) that the [Discord](discord.md) and [Slack](slack.md)
 guides describe are not available on Teams. Here the bot works as this guide says: one first
-reply, then the result. One shared setting does apply: `ACK_TIMEOUT_SECONDS`, the longest the
-small model may take over a first reply before fixed text is sent. Without the setting that is
-12 seconds on Teams (5 on Discord and Slack).
+reply, then the result. [Conversation replies](#talk-to-the-bot) do work here. One shared setting
+applies to first replies: `ACK_TIMEOUT_SECONDS`, the longest the small model may take over one
+before fixed text is sent. Without the setting that is 12 seconds on Teams (5 on Discord and
+Slack).
 
 Other connectors: [Discord](discord.md), [Slack](slack.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
@@ -167,13 +168,36 @@ time.
 
 Only send a paper you wrote or whose author agreed to the review.
 
-### Ask where a task stands
+### Talk to the bot
 
-While your task runs or waits you can ask the bot about it: "are you still there?",
-"where is my review?", or a message with no words. It answers with where the task stands, for example
-"Still working on the review of `paper.pdf`, about 6 minutes in." or
-"The review of `paper.pdf` hasn't started yet. It's waiting behind one other task." Nothing new
-starts and the task is not interrupted. Teams has no progress updates, so the answer names no stage.
+A message to the bot that starts no task gets a conversation reply: one to three sentences that answer what you wrote.
+Teams has no control words and no discussion, so that is every message without a paper.
+
+- "are you still there?" or "where is my review?" while your task runs or waits: where it
+  stands, for example "Still working on the review of `paper.pdf`.
+  It started about 6 minutes ago." or "The review of `paper.pdf` hasn't started yet. It's
+  waiting behind one other task." The bot never says when a task will be done: it does not know.
+- "cancel that" or "stop": the bot cannot stop a task once it has taken it, and says so. The
+  result is still posted; ignore it.
+- "who are you, is my paper safe with you?": what happens to a paper (the copy is deleted when
+  the task ends; only allowlisted people can ask).
+- "can you find related work?": no, and what it can do instead.
+- "thanks": "You're welcome." Fixed text, no model call.
+
+A small model writes the reply from a fact sheet (what the bot can and cannot do, what happens
+to a paper) and from where your task stands in the queue at that moment. It is told to answer from those alone
+and to say so when the answer is not in them. The bot has not read any paper at that point, so
+a conversation reply says nothing about a paper's content; for that, ask in the thread of a
+result on Discord or Slack; Teams has no discussion. A reply is thrown away when it names a file or link the model was not given,
+says a task was cancelled or stopped, or promises a time; then, and when the model takes longer
+than `CONVERSATION_TIMEOUT_SECONDS` (12 seconds unless set), you get one fixed sentence: where
+your task stands, or how to send a paper. With `ACK_STYLE=template` it is always that sentence.
+
+The help text is sent only when you ask for it ("help", "what can you do?", "how does this
+work?") or mention the bot with no words where nothing was said to it before. It is fixed text.
+A mention with no words while your task runs or waits gets where the task stands.
+
+Teams has no progress updates, so where a task stands names no stage.
 
 One task per requester runs or waits at a time. If you send another paper or say "re-review"
 before the result is posted, the bot says so ("I haven't finished the review of `paper.pdf`
@@ -272,8 +296,9 @@ successful review for each requester, never the paper, and forgets it when it re
 
 ### What the bot will not do
 
-- Hold a conversation. Each message gets one first reply; a message with no paper gets the
-  help text.
+- Discuss a paper or a result. A message with no paper gets a conversation reply, which says
+  nothing about a paper's content.
+- Stop, cancel or pause a task it has taken.
 - Answer someone who is not on the allowlist, when one is set, apart from the refusal.
 - Open files posted in a channel or group chat.
 - Look up an earlier paper or review in the chat.
@@ -315,8 +340,9 @@ Not verified:
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - the time limit on the citation lookup, and a result that is kept when the run writes a note
   after it (unit tests only);
-- the answer to "are you still there?" while a task runs or waits, and the reply to a second
-  request while one is under way (unit tests only);
+- conversation replies (the answer to "are you still there?", "cancel that", a question about
+  the bot), the help text only when asked, and the reply to a second request while a task is
+  under way (unit tests only);
 - the re-review words other than "re-review" itself ("check it again", "look at this once more",
   "try again", "re-check" with another task named), and "try again" or "done, re-review" retrying
   a waiting link (unit tests only, like the rest of the connector).

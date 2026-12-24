@@ -79,10 +79,11 @@ def test_an_overleaf_link_gets_the_overleaf_text_before_a_retry_a_control_word_o
     assert decide("deadline https://www.overleaf.com/project/abc123", [], watching=True).kind == "say"
 
 
-def test_a_bare_mention_gets_the_help_text_and_asks_for_no_lookup():
+def test_a_bare_mention_asks_for_no_lookup_and_is_left_to_the_handler():
+    """The handler sends the help text, or where the requester's task stands."""
     for text in ("", None, f"<@{ME}>"):
         action = decide(text, [], bot_name=ME)
-        assert (action.kind, action.text) == ("say", PLATFORM.help)
+        assert (action.kind, action.note) == ("converse", None)
 
 
 # ---------- which earlier review a task is compared with ----------
@@ -135,7 +136,7 @@ def test_done_as_a_reply_to_another_message_is_about_that_message_and_leaves_the
 
 
 def test_a_message_that_is_not_done_leaves_the_link_waiting():
-    assert decide("hello there", [], pending=True, looked_up=[EARLIER_RESULT]).text == PLATFORM.help
+    assert decide("hello there", [], pending=True, looked_up=[EARLIER_RESULT]).kind == "converse"
     assert decide("stop watching", [], pending=True, watching=True).kind == "control"
 
 
@@ -207,13 +208,13 @@ def test_where_an_earlier_result_is_it_is_a_discussion_also_as_a_reply_to_a_pape
         assert decide("why is that major?", [], earlier_result=True, **known).kind == "discuss"
 
 
-def test_without_an_earlier_result_the_same_message_gets_the_help_text():
+def test_without_an_earlier_result_the_same_message_gets_a_conversation_reply():
     action = decide("what did issue 1 mean?", [], looked_up=[EARLIER_RESULT])
-    assert (action.kind, action.text) == ("say", PLATFORM.help)
+    assert (action.kind, action.note) == ("converse", "what did issue 1 mean?")
 
 
-def test_a_bare_mention_where_an_earlier_result_is_gets_the_help_text():
-    assert decide(f"<@{ME}>", [], bot_name=ME, earlier_result=True).text == PLATFORM.help
+def test_a_bare_mention_where_an_earlier_result_is_is_no_discussion():
+    assert decide(f"<@{ME}>", [], bot_name=ME, earlier_result=True).kind == "converse"
 
 
 def test_the_re_review_words_or_a_task_word_are_never_a_discussion():
@@ -334,7 +335,7 @@ def test_a_task_word_with_no_paper_to_be_found_says_so_in_discords_words(text):
 def test_on_slack_and_teams_the_same_messages_keep_their_own_fixed_texts(decide_for):
     module = slack_logic if decide_for is slack_logic.decide else teams_logic
     assert decide_for("try again", []).text == chat_logic.NOTHING_WAITING
-    assert decide_for("summarize it", []).text == module.PLATFORM.help
+    assert decide_for("summarize it", []).kind == "converse"       # no paper to summarize: told how to send one
     assert decide_for("re-review", []).text == module.PLATFORM.rereview_needs_paper
     assert decide_for("done", []).text == chat_logic.NOTHING_WAITING
 
@@ -358,7 +359,7 @@ def test_every_lookup_is_asked_for_at_most_once():
                     break
                 assert action.needs not in looked
                 looked.append(action.needs)
-            assert action.kind == "say"
+            assert action.kind in ("say", "converse")
 
 
 # ---------- the owner who is not on the allowlist ----------
@@ -402,17 +403,20 @@ def decided(platform, text, **known):
 @EVERY
 @pytest.mark.parametrize("said", ["are you still there?", "where is my intro review?", "how long will it take?",
                                   "hello", "is it done yet?", "done?", ""])
-def test_a_requester_with_a_task_under_way_is_told_where_it_stands_instead_of_the_help(platform, text_of, said):
-    assert decided(platform, text_of(said), own_task=True).kind == "standing"
+def test_a_requester_with_a_task_under_way_gets_a_conversation_reply_about_it(platform, text_of, said):
+    """The conversation reply is written from where the task stands. "done?" with no task under
+    way is still about an invitation."""
+    asked = decided(platform, text_of(said), own_task=True)
+    assert (asked.kind, asked.own_task) == ("converse", True)
     without = decided(platform, text_of(said))
-    assert without.kind == "say" and without.text in (platform.help, platform.nothing_waiting)
+    assert (without.kind, without.own_task) == ("converse", False) or without.text == platform.nothing_waiting
 
 
 @EVERY
 def test_where_a_discussion_is_possible_a_question_stays_a_discussion(platform, text_of):
     """The conversation holds an earlier complete result: words are about that result."""
     assert decided(platform, text_of("where is my intro review?"), own_task=True, earlier_result=True).kind == "discuss"
-    assert decided(platform, text_of(""), own_task=True, earlier_result=True).kind == "standing"    # no words
+    assert decided(platform, text_of(""), own_task=True, earlier_result=True).kind == "converse"    # no words
 
 
 @EVERY
@@ -423,7 +427,7 @@ def test_a_task_under_way_changes_nothing_for_a_message_that_asks_for_something(
     assert chat_logic.decide(platform, text_of(""), [("new.pdf", 1000)], bot_name=ME, own_task=True).kind == "review"
     assert known(LINK).kind == "fetch"
     assert known("re-review").text == platform.rereview_needs_paper
-    assert known("summarize") == decided(platform, text_of("summarize"))     # a task word with no paper: as before
+    assert known("summarize").kind == decided(platform, text_of("summarize")).kind   # a task word with no paper
     assert known("deadline 15 Jan", watching=True).kind == "control"
     assert known("done", pending=True).kind == "retry"
     assert known("https://www.overleaf.com/project/abc123").text == core.OVERLEAF_HELP

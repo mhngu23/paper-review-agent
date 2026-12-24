@@ -531,23 +531,24 @@ def test_allowlist_refusal_is_fixed_text_and_starts_no_model_call(model):
     play(scene)
 
 
-def test_help_is_reworded_as_an_answer_to_what_the_requester_wrote(model):
-    model.answer = ("I review paper drafts: send a .pdf or a link like https://github.com/user/repo/tree/main/paper "
-                    "and I'll get to it.")
-
-    async def scene(world, ch):
-        msg = await world.send(ch.post(ALICE, "hi, what can you do?"))
-        assert msg.said == [model.answer]
-        assert "hi, what can you do?" in model.calls[0] and f"<@{BOT.id}>" not in model.calls[0]
-    play(scene)
-
-
-def test_help_falls_back_to_the_fixed_text_when_the_rewording_drops_the_example_link(model):
+def test_help_is_sent_as_it_is_when_it_is_asked_for(model):
     model.answer = "I review paper drafts, just send one."
 
     async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, "hi, what can you do?"))
+        assert msg.said == [discord_logic.HELP] and model.calls == []
+    play(scene)
+
+
+def test_a_message_that_starts_no_task_gets_a_conversation_reply_not_the_help_text(model):
+    async def scene(world, ch):
+        model.answer = "Hi. Send me a paper as a file or a GitHub link and I'll review it."
         msg = await world.send(ch.post(ALICE, "hi"))
-        assert msg.said == [discord_logic.HELP]
+        assert msg.said == [model.answer]
+        assert "<requester_message>\nhi\n</requester_message>" in model.calls[0]
+        assert f"<@{BOT.id}>" not in model.calls[0] and "What I cannot do" in model.calls[0]
+        model.answer = "Sure, I've cancelled it."
+        assert (await world.send(ch.post(ALICE, "who are you?"))).said == [discord_logic.HOW]
     play(scene)
 
 
@@ -1344,8 +1345,8 @@ def test_a_plain_message_in_a_server_channel_gets_the_help_text_whatever_threads
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         for archived in (False, True):
-            ask = await world.send(ch.post(ALICE, "hi, what can you do?"))
-            assert ask.said == [discord_logic.HELP] and ask.thread is None
+            ask = await world.send(ch.post(ALICE, "hi there"))
+            assert ask.said == [discord_logic.HOW] and ask.thread is None
             first.archive()
         assert world.discussed == [] and len(world.reviews) == 1
     play(scene)
@@ -1457,13 +1458,13 @@ def test_a_result_posted_in_the_channel_because_the_thread_was_refused_counts(en
     play(scene)
 
 
-def test_without_an_earlier_result_the_same_message_gets_the_help_text(env):
+def test_without_an_earlier_result_the_same_message_is_no_discussion(env):
     async def scene(world, ch):
         world.github.visible.add("alice/paper")
         world.fail_next = True
         first = await world.send(ch.post(ALICE, LINK))               # the review stopped early: no result
         ask = await world.send(first.thread.post(ALICE, "what did issue 1 mean?"))
-        assert ask.said == [discord_logic.HELP] and world.discussed == []
+        assert ask.said == [discord_logic.HOW] and world.discussed == []
     play(scene)
 
 
@@ -1850,7 +1851,8 @@ def test_deadline_in_a_thread_without_a_watched_paper_says_so(watch):
 def test_a_handler_without_watched_papers_treats_the_control_words_as_before(env):
     async def scene(world, ch):
         env.setenv("DISCORD_WATCH_CHANNEL_IDS", "500")
-        assert (await world.send(ch.post(ALICE, "deadline 15 Jan"))).said == [discord_logic.HELP]
+        assert (await world.send(ch.post(ALICE, "deadline 15 Jan"))).said == [discord_logic.HOW]
+        assert (await world.send(ch.post(ALICE, "help"))).said == [discord_logic.HELP]      # nothing on watching
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         assert first.result.content == f"{ALICE.mention} Review ready for `p.pdf`."
         assert (await world.send(first.thread.post(ALICE, "stop watching"))).said == ["Section 4 has it."]
@@ -2011,9 +2013,13 @@ def test_the_bots_own_unprompted_messages_never_start_anything_and_are_the_bots_
     run(scene)
 
 
-def test_help_mentions_watched_papers_deadlines_stop_watching_and_the_digest():
-    for words in ("watched paper", '"deadline <date>"', '"stop watching"', "Monday", "digest"):
-        assert words in discord_logic.HELP
+def test_help_mentions_watching_deadlines_and_stop_watching_where_the_bot_has_watched_papers(watch):
+    async def scene():
+        said = (await watch().send(Channel().post(ALICE, "help"))).said[0]
+        assert said.startswith(discord_logic.HELP)
+        for words in ("watching", '"deadline <date>"', '"stop watching"', "re-review"):
+            assert words in said[len(discord_logic.HELP):]
+    run(scene)
 
 
 def test_a_sentence_that_only_mentions_reviewing_or_checking_is_a_discussion_not_a_re_review(env):
@@ -2065,14 +2071,14 @@ def test_a_question_about_a_running_task_is_answered_with_where_it_stands_not_th
         for msg in asked:
             await world.handler.handle(msg)
         await settle()
-        still = "Still working on the review of `OPERA.pdf`, about 5 minutes in."
+        still = "Still working on the review of `OPERA.pdf`. It started about 5 minutes ago."
         assert [msg.said for msg in asked[:3]] == [[still]] * 3
         assert asked[3].said == ["I haven't finished the review of `OPERA.pdf` yet, so I can't start another task "
                                  "for you now. Ask me again once it's posted."]
         assert all(msg.reactions == [] for msg in asked) and world.discussed == []
-        other = ch.post(OWNER, "are you still there?")               # someone with no task: the help text
+        other = ch.post(OWNER, "are you still there?")               # someone with no task: how to send a paper
         await world.handler.handle(other)
-        assert other.said == [discord_logic.HELP]
+        assert other.said == [discord_logic.HOW]
         world.held.set()
         await world.handler.queue._queue.join()
         worker.cancel()
@@ -2099,8 +2105,8 @@ def test_the_stage_a_running_task_has_reached_is_part_of_where_it_stands(env):
         world.now += 280
         asked = first.thread.post(ALICE, "are you still there?")
         await world.handler.handle(asked)
-        assert asked.said == ["Still working on the review of `OPERA.pdf`: checking 17 references now, "
-                              "about 6 minutes in."]
+        assert asked.said == ["Still working on the review of `OPERA.pdf`: checking 17 references now. "
+                              "It started about 6 minutes ago."]
         hold.set()
         await world.handler.queue._queue.join()
         worker.cancel()

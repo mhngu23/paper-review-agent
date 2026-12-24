@@ -307,7 +307,7 @@ def test_a_test_bot_is_answered_and_every_other_bot_is_ignored(env):
     async def scene(world):
         assert await world.get(mention(user="UOTHER", bot_id="B9", text=f"<@{BOT}> hello", ts="300.1")) == []
         assert await world.get(mention(user="UTEST", bot_id="B1", text=f"<@{BOT}> hello", ts="300.2")) \
-            == [slack_logic.HELP]
+            == [slack_logic.HOW]
         assert await world.get(mention(user=BOT, bot_id="B0", text=f"<@{BOT}> hello", ts="300.3")) == []
     play(scene)
 
@@ -676,10 +676,12 @@ def test_re_review_with_no_paper_asks_for_the_new_version(env):
 
 def test_first_replies_are_reworded_as_an_answer_to_what_the_requester_wrote(model):
     async def scene(world):
-        model.answer = "I review papers. Example: https://github.com/user/repo/tree/main/paper"
-        said = await world.get(mention(text=f"<@{BOT}> what can you do?"))
+        model.answer = "I'm the group's research partner bot. Send me a paper and I'll review it."
+        said = await world.get(mention(text=f"<@{BOT}> who are you?"))
         assert said == [model.answer]
-        assert "what can you do?" in model.calls[0] and BOT not in model.calls[0]
+        assert "who are you?" in model.calls[0] and BOT not in model.calls[0]
+        assert await world.get(mention(text=f"<@{BOT}> what can you do?", ts="100.9")) == [slack_logic.HELP]
+        assert len(model.calls) == 1                     # the help text is sent as it is
     play(scene)
 
 
@@ -712,7 +714,7 @@ def test_the_adapter_imports_without_tokens_and_exits_with_2_naming_what_is_miss
 
 def test_a_first_reply_cannot_notify_the_channel(model):
     async def scene(world):
-        model.answer = "Sure <!channel> and <!subteam^S123|@team>: " + slack_logic.HELP
+        model.answer = "Sure <!channel> and <!subteam^S123|@team>: I review papers."
         said = await world.get(dm(text="tell &lt;!channel&gt; what you do"))
         assert "<!" not in said[0] and "@channel" in said[0]
     play(scene)
@@ -971,12 +973,12 @@ def test_a_task_named_in_a_thread_without_a_paper_uses_the_threads_paper_and_no_
     play(scene)
 
 
-def test_a_plain_message_in_a_thread_without_a_result_gets_the_help_text_and_no_paper_is_fetched(env):
+def test_a_plain_message_in_a_thread_without_a_result_is_no_discussion_and_no_paper_is_fetched(env):
     async def scene(world):
         world.threads[("C1", "300.1")] = [said_in_thread(files=[pdf("draft.pdf")])]
         said = await world.get(mention(text=f"<@{BOT}> focus on the summary of results", ts="300.9",
                                        thread_ts="300.1"))
-        assert said == [slack_logic.HELP] and world.downloads == [] and world.reviews == []
+        assert said == [slack_logic.HOW] and world.downloads == [] and world.reviews == []
         assert world.discussed == []
     play(scene)
 
@@ -1538,12 +1540,12 @@ def test_a_bare_mention_in_the_thread_of_a_review_gets_the_help_text(env):
     play(scene)
 
 
-def test_a_message_outside_a_thread_or_in_a_thread_that_cannot_be_read_gets_the_help_text(env, capsys):
+def test_a_message_outside_a_thread_or_in_a_thread_that_cannot_be_read_is_no_discussion(env, capsys):
     async def scene(world):
         reviewed_thread(world)
-        assert await world.get(mention(text=f"<@{BOT}> what did issue 1 mean?", ts="500.1")) == [slack_logic.HELP]
+        assert await world.get(mention(text=f"<@{BOT}> what did issue 1 mean?", ts="500.1")) == [slack_logic.HOW]
         world.thread_error = RuntimeError("missing_scope")
-        assert await world.get(ask()) == [slack_logic.HELP]
+        assert await world.get(ask()) == [slack_logic.HOW]
         assert world.discussed == []
     play(scene)
     assert "could not read the Slack thread for a discussion" in capsys.readouterr().out
@@ -1562,7 +1564,7 @@ def test_a_result_that_was_posted_as_text_counts_and_a_first_reply_or_an_incompl
             said_in_thread(files=[pdf("draft.pdf")], ts="400.1"),
             {"user": BOT, "ts": "400.2", "text": "Got `draft.pdf`, your review is ready soon."},
             {"user": BOT, "ts": "400.3", "text": "<@U1> Review incomplete for `draft.pdf`.\nStopped at the usage cap."}]
-        assert await world.get(dm(text="what happened?", ts="400.9", thread_ts="400.1")) == [slack_logic.HELP]
+        assert await world.get(dm(text="what happened?", ts="400.9", thread_ts="400.1")) == [slack_logic.HOW]
     play(scene)
 
 
@@ -1596,14 +1598,14 @@ def test_a_paper_a_link_a_task_word_or_re_review_still_starts_a_task_and_done_is
     assert slack_logic.decide("done", [], watching=True, pending=True).kind == "retry"
     assert slack_logic.decide("what does the deadline mean for issue 2?", [], watching=True,
                               earlier_result=True).kind == "discuss"
-    assert slack_logic.decide("hello", [], watching=True).text == slack_logic.HELP
+    assert slack_logic.decide("hello", [], watching=True).kind == "converse"
 
 
 def test_without_watched_papers_the_control_words_are_what_they_were():
     import teams_logic
-    assert slack_logic.decide("deadline 15 Jan", []).text == slack_logic.HELP
+    assert slack_logic.decide("deadline 15 Jan", []).kind == "converse"
     assert slack_logic.decide("stop watching", [], earlier_result=True).kind == "discuss"
-    assert teams_logic.decide("deadline 15 Jan", []).text == teams_logic.HELP
+    assert teams_logic.decide("deadline 15 Jan", []).kind == "converse"
     assert "watch" not in teams_logic.HELP.lower() and "deadline" not in teams_logic.HELP
 
 
@@ -1840,7 +1842,8 @@ def test_deadline_in_a_thread_without_a_watched_paper_says_so(watch):
 def test_a_front_without_watched_papers_treats_the_control_words_as_before(env):
     async def scene(world):
         env.setenv("SLACK_WATCH_CHANNEL_IDS", "C1")
-        assert await world.get(mention(text=f"<@{BOT}> deadline 15 Jan")) == [slack_logic.HELP]
+        assert await world.get(mention(text=f"<@{BOT}> deadline 15 Jan")) == [slack_logic.HOW]
+        assert await world.get(mention(text=f"<@{BOT}> help", ts="100.7")) == [slack_logic.HELP]
         await world.get(mention(files=[pdf()], ts="210.1"))
         assert world.uploads[0][4] == "<@U1> Review ready for `p.pdf`."
         await world.front.tick()
@@ -1964,9 +1967,13 @@ def test_the_bots_own_unprompted_messages_never_start_anything_and_are_the_bots_
     run(scene)
 
 
-def test_help_mentions_watched_papers_deadlines_stop_watching_and_the_digest():
-    for words in ("watched paper", '"deadline <date>"', '"stop watching"', "Monday", "digest"):
-        assert words in slack_logic.HELP
+def test_help_mentions_watching_deadlines_and_stop_watching_where_the_bot_has_watched_papers(watch):
+    async def scene():
+        said = (await watch().get(mention(text=f"<@{BOT}> help")))[0]
+        assert said.startswith(slack_logic.HELP)
+        for words in ("watching", '"deadline <date>"', '"stop watching"', "re-review"):
+            assert words in said[len(slack_logic.HELP):]
+    run(scene)
 
 
 # ---------- the first-reply cutoff ----------
@@ -2011,8 +2018,8 @@ def test_a_question_about_a_running_task_is_answered_with_where_it_stands_not_th
         await world.front.on_event(mention(text=f"<@{BOT}> re-review", ts="200.7", thread_ts="200.1"), BOT)
         await settle()
         assert [text for _, _, text in world.posts[before:]] == [
-            "Still working on the review of `OPERA.pdf`, about 5 minutes in.",
-            "Still working on the review of `OPERA.pdf`, about 5 minutes in.",
+            "Still working on the review of `OPERA.pdf`. It started about 5 minutes ago.",
+            "Still working on the review of `OPERA.pdf`. It started about 5 minutes ago.",
             "The review of `other.pdf` hasn't started yet. It's waiting behind one other task.",
             "I haven't finished the review of `OPERA.pdf` yet, so I can't start another task for you now. "
             "Ask me again once it's posted."]

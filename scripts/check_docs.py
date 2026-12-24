@@ -15,7 +15,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 DOCS = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "GLOSSARY.md", "bot/README.md", "skills/README.md",
         "docs/*.md", "docs/guides/*.md", "infra/*.md"]
-SETTING = re.compile(r"\b(?:DISCORD|SLACK|TEAMS|REVIEW|DISCUSSION|ACK|WATCH)_[A-Z][A-Z_]+\b|\bGITHUB_TOKEN\b|\bANTHROPIC_API_KEY\b")
+SETTING = re.compile(r"\b(?:DISCORD|SLACK|TEAMS|REVIEW|DISCUSSION|ACK|WATCH|CONVERSATION|CONTEXT)_[A-Z][A-Z_]+\b|\bGITHUB_TOKEN\b|\bANTHROPIC_API_KEY\b")
 CODE_NAMES = {"REVIEW_MAX"}   # prefixes that appear in prose such as "REVIEW_MAX_..." are not settings
 
 

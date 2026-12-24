@@ -77,9 +77,10 @@ def test_a_channel_file_that_could_not_be_downloaded_asks_for_a_one_to_one_chat(
     assert action.kind == "say" and "`draft.pdf`" in action.text and "1:1" in action.text
 
 
-def test_plain_text_gets_help():
-    action = decide("hi, what can you do?", [])
-    assert (action.kind, action.text) == ("say", teams_logic.HELP)
+def test_asking_what_the_bot_can_do_gets_the_help_text_and_plain_text_a_conversation_reply():
+    assert decide("hi, what can you do?", []).kind == "help"
+    assert decide("<at>Bot</at> help", []).kind == "help"
+    assert decide("hi", []).kind == "converse"
 
 
 @pytest.mark.parametrize("words", ["done", "Done!", "invited", "I added you", "ok try again"])
@@ -87,11 +88,11 @@ def test_a_pending_link_is_retried_when_the_requester_says_the_invitation_is_don
     assert decide(words, [], pending=True).kind == "retry"
 
 
-@pytest.mark.parametrize("words, answer", [("what now?", teams_logic.HELP), (None, teams_logic.HELP),
-                                           ("re-review please", teams_logic.REREVIEW_NEEDS_PAPER)])
-def test_any_other_message_without_a_paper_is_answered_as_if_no_link_were_pending(words, answer):
+@pytest.mark.parametrize("words, kind, answer", [("what now?", "converse", None), (None, "converse", None),
+                                                 ("re-review please", "say", teams_logic.REREVIEW_NEEDS_PAPER)])
+def test_any_other_message_without_a_paper_is_answered_as_if_no_link_were_pending(words, kind, answer):
     action = decide(words, [], pending=True, remembered=True)
-    assert (action.kind, action.text) == ("say", answer)
+    assert (action.kind, action.text) == (kind, answer)
 
 
 def test_a_new_paper_is_reviewed_even_when_a_link_is_pending():
@@ -411,22 +412,24 @@ def test_the_allowlist_comes_from_the_teams_setting_and_empty_means_anyone(env):
     play(listed)
 
 
-def test_help_is_reworded_as_an_answer_to_what_the_requester_wrote(model):
-    model.answer = ("I review paper drafts: send a .pdf or a link like https://github.com/user/repo/tree/main/paper "
-                    "and I'll get to it.")
-
-    async def scene(world):
-        said = await world.send("alice", "<at>Bot</at> hi, what can you do?")
-        assert said == [model.answer]
-        assert "hi, what can you do?" in model.calls[0] and "<at>" not in model.calls[0]
-    play(scene)
-
-
-def test_help_falls_back_to_the_fixed_text_when_the_rewording_drops_the_example_link(model):
+def test_help_is_sent_as_it_is_when_it_is_asked_for_or_for_a_bare_mention(model):
     model.answer = "I review paper drafts, just send one."
 
     async def scene(world):
-        assert await world.send("alice", "hi") == [teams_logic.HELP]
+        assert await world.send("alice", "<at>Bot</at> hi, what can you do?") == [teams_logic.HELP]
+        assert await world.send("alice", "<at>Bot</at>") == [teams_logic.HELP]
+        assert model.calls == []
+    play(scene)
+
+
+def test_a_message_that_starts_no_task_gets_a_conversation_reply(model):
+    async def scene(world):
+        model.answer = "My copy is deleted when the task ends, and only allowlisted people can reach me."
+        assert await world.send("alice", "<at>Bot</at> who are you, is my paper safe with you?") == [model.answer]
+        assert "is my paper safe with you?" in model.calls[0] and "<at>" not in model.calls[0]
+        assert "My copy is deleted when the task ends" in model.calls[0]
+        model.answer = "Sure, see `secret-repo` for details."        # a name it was never given
+        assert await world.send("alice", "hi") == [teams_logic.HOW]
     play(scene)
 
 
@@ -494,7 +497,7 @@ def test_a_second_paper_while_one_is_in_progress_is_refused_and_not_kept(env):
         await world.handler.handle("alice", "<at>Bot</at>", [], [], say, deliver, bot_name="Bot")
         assert said[2:] == ["The review of `p.pdf` is about to start."] * 2       # the worker has not taken it yet
         await world.handler.handle("bob", "are you still there?", [], [], say, deliver)
-        assert said[4] == teams_logic.HELP                                      # bob has no task: the help text
+        assert said[4] == teams_logic.HOW                                       # bob has no task: how to send a paper
         worker = asyncio.create_task(world.handler.queue.worker())
         await world.handler.queue._queue.join()
         worker.cancel()

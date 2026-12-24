@@ -19,13 +19,17 @@ from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 __all__ = ["CONSENT_NOTE", "NO_EARLIER_REVIEW", "NOTHING_WAITING", "Action", "Handler", "decide", "note_of",
            "result_message"]
 
-HELP = ("Send me a paper in this 1:1 chat, or @mention me with it: attach a .pdf, .docx, .tex, "
-        "or a .zip of the LaTeX source, or paste a GitHub repo link "
-        "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "
-        "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
-        "Anything else you write goes to the reviewer as a note. To have a new version compared with my last "
-        "review, send it with the word "
-        f"\"re-review\". {CONSENT_NOTE}")
+HELP = chat_logic.HELP.format(
+    where="in this 1:1 chat, or with an @mention in a channel or group chat",
+    again="send it with the word \"re-review\" and I compare it with my last review",
+    more="", consent=CONSENT_NOTE).replace("\n", "\n\n")      # Teams joins single line breaks
+HOW = ("Send me a paper as a file or a GitHub link, in this 1:1 chat or with an @mention, and I'll review it. "
+       "Say \"help\" for the rest.")
+FACTS = """\
+- A requester reaches me in a 1:1 chat, or with an @mention in a channel or group chat. A file shared in a channel I can't download: it has to come in a 1:1 chat.
+- The result is posted in the same conversation as a message.
+- I can't read earlier messages in Teams. A new version has to come in the same message as the word "re-review"; I compare it with my last review of yours, which I remember until I am restarted.
+- There is no discussion of a result on Teams, no progress updates and no watching of papers."""
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. Ask its owner to add you."
 REREVIEW_NEEDS_PAPER = ("I can't look up earlier papers in Teams. Send the new version (the file or the "
                         "repository link) in the same message as the word \"re-review\", and I'll compare it "
@@ -57,7 +61,7 @@ def result_message(mention: str, label: str, result: core.ReviewResult) -> str:
 PLATFORM = chat_logic.Platform(
     allowed_env="TEAMS_ALLOWED_USER_IDS", owners_env="TEAMS_OWNER_USER_IDS", empty_allows_anyone=True,
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=REREVIEW_NEEDS_PAPER, cant_download=CANT_DOWNLOAD,
-    note_of=note_of, first_reply_seconds=FIRST_REPLY_SECONDS)
+    note_of=note_of, first_reply_seconds=FIRST_REPLY_SECONDS, how=HOW, facts=FACTS)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

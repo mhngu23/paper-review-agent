@@ -21,12 +21,18 @@ __all__ = ["CONSENT_NOTE", "HISTORY_LIMIT", "NOTHING_WAITING", "PLATFORM", "Acti
 HISTORY_LIMIT = 50               # how many earlier messages of a place the adapter reads
 CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
                 "I delete my copy when I'm done with it; you can delete your message too.")
-HELP = ("Send me a paper in a DM, or @mention me with it: attach a .pdf, .docx, .tex, or a .zip "
-        "of the LaTeX source, or paste a GitHub repo link "
-        "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "
-        "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
-        "To review something again, reply to it "
-        f"(or to my review) and mention me, or just say \"re-review\". {watching.HELP_LINES} {CONSENT_NOTE}")
+HELP = chat_logic.HELP.format(
+    where="in a DM, or with an @mention in a channel I can read",
+    again="reply to the paper or to my review and mention me, or say \"re-review\"",
+    more="- Questions about a result: mention me in its thread.\n", consent=CONSENT_NOTE)
+HOW = ("Send me a paper as a file or a GitHub link, in a DM or with an @mention, and I'll review it. "
+       "Say \"help\" for the rest.")
+FACTS = f"""\
+- A requester reaches me in a DM, or with an @mention in a server channel. A reply to one of my messages counts as a mention.
+- For a task I open a thread on the request and post the progress updates and the result there, the result as a file.
+- A new version: reply to the paper or to my review and mention me, or say "re-review". I look for the paper in the last {HISTORY_LIMIT} messages of the place.
+- Discussion: once a result is posted, a message to me in its thread, or a reply to the result, is answered from the paper and that result.
+- A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed."""
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")
@@ -50,7 +56,8 @@ PLATFORM = chat_logic.Platform(
     allowed_env="DISCORD_ALLOWED_USER_IDS", owners_env="DISCORD_OWNER_USER_IDS", empty_allows_anyone=False,
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=NO_PAPER_HERE,
     note_of=note_of, nothing_waiting=NOTHING_WAITING, looks_up=True, waiting_link_first=True,
-    reply_needs_paper=NO_PAPER_IN_REPLY, says_no_earlier_review=False, consent=f"\n-# {CONSENT_NOTE}")
+    reply_needs_paper=NO_PAPER_IN_REPLY, says_no_earlier_review=False, consent=f"\n-# {CONSENT_NOTE}",
+    how=HOW, facts=FACTS, help_watching=watching.HELP_LINES)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

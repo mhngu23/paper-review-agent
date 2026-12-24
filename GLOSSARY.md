@@ -60,6 +60,10 @@ _Avoid_: Response, reply, author response
 The bot's single immediate answer to a requester's message, written to read like a person wrote it. Only progress updates may come between it and the result.
 _Avoid_: Ack, first responder, greeting
 
+**Conversation reply**:
+The bot's short answer to a requester's message that starts no task and is not part of a discussion, written from what is true about the bot and about the requester's task.
+_Avoid_: Chat reply, small talk, status answer
+
 **Progress update**:
 A short message the bot posts in the thread of a request while a task runs, naming the stage it has reached.
 _Avoid_: Status, progress line, heartbeat
