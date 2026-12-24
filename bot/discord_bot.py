@@ -128,8 +128,8 @@ class Handler:
     def __init__(self, queue: core.ReviewQueue, *, fetch=core.fetch_github,
                  discussions: discussion.Discussions | None = None, watching: watching.Watching | None = None,
                  clock: Callable[[], datetime] | None = None) -> None:
-        # Carries out what is decided here, as it does for Slack and Teams: the fetch, the queue, the
-        # first reply, the consent note. It holds the queue, the fetch and the allowlist.
+        # Carries out what the shared rules decided, as it does for Slack and Teams: the fetch, the
+        # queue, the first reply, the consent note. It holds the queue, the fetch and the allowlist.
         self.shared = chat_logic.Handler(PLATFORM, queue, fetch=fetch)
         self.me = None
         # Watched papers: none unless the client gives a Watching. The time is the owner's local time.
@@ -612,7 +612,7 @@ class Handler:
             return
         replies.start_timing("discord")
         me, uid = str(self.me.id), str(msg.author.id)
-        if uid not in self.allowed_users:
+        if not self.shared.permits(uid):
             # The owner may always say "deadline <date>" and "stop watching", and nothing else.
             word = None
             if self.watching is not None and uid in self.owners:
@@ -621,7 +621,7 @@ class Handler:
                 await msg.reply(await self._control(msg, await self._referenced(msg), word))   # fixed text
                 replies.reply_sent()
                 return
-            await msg.reply(PLATFORM.not_allowed.format(id=msg.author.id))   # fixed text: strangers get no model call
+            await msg.reply(self.shared.refusal(uid))      # fixed text: strangers get no model call
             replies.reply_sent()
             print(f"refused user {msg.author} (id {msg.author.id}): not on the allowlist")
             return
@@ -655,7 +655,8 @@ class Handler:
                     known["reply_to"] = (ACCESS_REQUEST if waiting and referenced.id == waiting[0]
                                          else REVIEW if self._is_review(referenced) else MESSAGE)
                     action = discord_logic.decide(msg.content, files, **known)
-                source_msg, found, previous, link_msg, talk = msg, None, None, None, None
+                # papers: what `files` names, as Discord gives it. An `Action` names its file by its place there.
+                papers, source_msg, own, previous, link_msg, talk = list(msg.attachments), msg, True, None, None, None
                 while action.kind == "look up":
                     looked_up.add(action.needs)
                     if action.needs == WAITING_LINK:       # "done", but the access request was before a restart
@@ -667,53 +668,41 @@ class Handler:
                     else:                                  # the earlier paper, and the earlier review of it
                         paper_msg, found, previous = await self._earlier_paper(msg, referenced)
                         if found is not None:
-                            source_msg = paper_msg
+                            source_msg, own = paper_msg, False
                             if found[0] == "att":
-                                files = [(found[1].filename, found[1].size)]
+                                papers, files = [found[1]], [(found[1].filename, found[1].size)]
                                 known["earlier_file"] = True
                             else:
                                 known["earlier_link"] = found[1]
                             known["remembered"] = previous is not None
                     action = discord_logic.decide(msg.content, files, looked_up=looked_up, **known)
 
-                paper = None
-                if action.kind in ("review", "fetch", "retry"):
-                    note = action.note
-                    if action.kind == "retry":             # the invitation is done: a normal review of that link
-                        source_msg = link_msg or waiting[1]
-                        found, note = self._paper_and_note(source_msg)
-                    elif found is None:                    # the paper is in this message
-                        found = (("att", msg.attachments[action.file]) if action.kind == "review"
-                                 else ("gh", action.link))
-                        if action.rereview:                # a new version, sent as a reply to its review
-                            previous = await self._review_text(referenced)
+                if action.kind == "retry":                 # the invitation is done: the link that waited
+                    source_msg = link_msg or waiting[1]
+                    (_, link), note = self._paper_and_note(source_msg)
+                    action = chat_logic.retried(link, note)
+                elif own and action.rereview:              # a new version, sent as a reply to its review
+                    previous = await self._review_text(referenced)
+                if action.kind in ("review", "fetch"):
                     await begin()
-                    # The task is the one the paper's whole note names, a link in it included; only a
-                    # review is compared with an earlier review.
-                    task = core.tasks.choose(note)
-                    rereview = action.rereview and task == core.tasks.DEFAULT
-                    kind, paper = found
-                    action = (Action("review", note, file=0, task=task, rereview=rereview) if kind == "att"
-                              else Action("fetch", note, link=paper, task=task, rereview=rereview))
                     self.pending.pop(key, None)            # this paper replaces a link that was waiting here
                 elif action.kind == "say":
                     await typing.enter_async_context(msg.channel.typing())     # while it is reworded
                 handed_over = True
-                await self._carry_out(msg, action, paper, source_msg, previous, on_state, typing,
+                await self._carry_out(msg, action, papers, source_msg, previous, on_state, typing,
                                       referenced=referenced, talk=talk)
             finally:
                 if begun and not handed_over:
                     on_state(core.DROPPED)
 
-    async def _carry_out(self, msg, action: Action, paper, source_msg, previous: str | None, on_state: core.StateFn,
+    async def _carry_out(self, msg, action: Action, papers, source_msg, previous: str | None, on_state: core.StateFn,
                          typing: contextlib.AsyncExitStack, *, referenced, talk) -> None:
-        """Hand the decision for msg to the shared handler, with what is Discord's own: every
-        first reply is a reply to msg, sent once the typing has ended; the progress updates and
-        the result go where `_place` says. paper: the attachment or the link of a task
-        (action.file, action.link), found in source_msg. referenced and talk are what was looked
-        up for a control word and for a discussion."""
+        """Hand the decision for msg to the shared handler as it is, with what is Discord's own:
+        every first reply is a reply to msg, sent once the typing has ended; the progress updates
+        and the result go where `_place` says. papers: the attachments a "review" names its file
+        among (action.file); source_msg: the message that holds the paper of a task. referenced
+        and talk are what was looked up for a control word and for a discussion."""
         key, access_needed = (msg.channel.id, msg.author.id), False
-        files = [paper] if action.kind == "review" else []
         fetched = {"link": None, "commit": None}   # the repository of the task's paper and its commit
         place: asyncio.Task | None = None          # set as soon as the job is accepted
 
@@ -739,7 +728,8 @@ class Handler:
             # progress updates and the result wait for it.
             nonlocal place
             fetched["link"], fetched["commit"] = link, commit or fetched["commit"]    # the fetch knows best
-            place = asyncio.ensure_future(self._place(msg, paper.filename if link is None else link.label))
+            label = papers[action.file].filename if link is None else link.label
+            place = asyncio.ensure_future(self._place(msg, label))
 
         async def post(text: str) -> None:
             where = await place
@@ -762,7 +752,7 @@ class Handler:
         async def control(word: tuple[str, str]) -> str:
             return await self._control(msg, referenced, word)
 
-        await self.shared.carry_out(str(msg.author.id), action, files, send, deliver, said=self._note(msg),
+        await self.shared.carry_out(str(msg.author.id), action, papers, send, deliver, said=self._note(msg),
                                     previous=previous, on_state=on_state, on_progress=on_progress,
                                     discuss=discuss, control=control, on_link=on_link,
                                     before_fetch=before_fetch, on_access_needed=on_access_needed)

@@ -8,6 +8,7 @@ sent there.
 
 import asyncio
 import contextlib
+import dataclasses
 import itertools
 import sys
 import types
@@ -18,6 +19,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import chat_logic  # noqa: E402
 import core  # noqa: E402
 import discord_bot  # noqa: E402
 import discord_logic  # noqa: E402
@@ -375,6 +377,16 @@ def test_replying_to_the_access_request_reviews_the_earlier_link(env):
     play(scene)
 
 
+def test_a_reply_to_the_access_request_keeps_the_note_and_the_task_of_the_first_message(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, f"{LINK} check the writing in section 2"))
+        world.github.visible.add("alice/paper")
+        await world.send(ch.post(ALICE, "ok", reply_to=first.replies[0]))
+        assert world.tasks == ["writing"]
+        assert world.reviews == [{"paper": "repo.zip", "note": "check the writing in section 2", "previous": None}]
+    play(scene)
+
+
 def test_a_done_retry_ignores_an_older_review_of_another_paper(env):
     async def scene(world, ch):
         await world.send(ch.post(ALICE, attachments=[Attachment("old.pdf")]))
@@ -728,17 +740,40 @@ def test_replying_to_a_review_with_a_task_runs_that_task_without_the_review(env)
     play(scene)
 
 
-def test_a_task_named_by_a_link_in_the_note_of_an_attached_paper_is_the_task_that_runs(env):
-    # The file is the paper and the link is part of its note. The task is chosen from the whole
-    # note, the link's own words included, so this link asks for a summary: as before the shared handler.
+def test_a_link_in_the_note_of_an_attached_paper_names_no_task(env):
+    # The file is the paper and the link is part of its note. A link's own words select nothing,
+    # on Discord as on Slack and Teams: this is a review, compared with the review replied to.
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         note = "the code is at https://github.com/alice/summarize-me"
-        msg = await world.send(first.thread.post(ALICE, note, reply_to=first.result,
-                                                 attachments=[Attachment("p2.pdf")]))
-        assert world.tasks == ["review", "summarize"] and world.github.calls == []
-        assert world.reviews[1] == {"paper": "p2.pdf", "note": note, "previous": None}
-        assert "summary" in msg.said[0] and first.thread.messages[-1].attachments[0].filename == "summary-p2.md"
+        await world.send(first.thread.post(ALICE, note, reply_to=first.result, attachments=[Attachment("p2.pdf")]))
+        assert world.tasks == ["review", "review"] and world.github.calls == []
+        assert world.reviews[1] == {"paper": "p2.pdf", "note": note, "previous": "# Review 1"}
+        assert first.thread.messages[-1].attachments[0].filename == "review-p2.md"
+    play(scene)
+
+
+def test_what_the_shared_rules_decided_is_carried_out_as_decided(env):
+    # The adapter chooses no task and builds no `Action` of its own: what `decide` put on the
+    # one it returned reaches the job and the first reply, whatever the note would say.
+    decide = discord_logic.decide
+
+    def deciding(text, files, **known):
+        action = decide(text, files, **known)
+        if action.kind in ("review", "fetch"):
+            action = dataclasses.replace(action, task="summarize", note="as decided", no_previous=True)
+        return action
+
+    env.setattr(discord_logic, "decide", deciding)
+
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        sent = [await world.send(ch.post(ALICE, "check the writing", attachments=[Attachment("logo.png"),
+                                                                                  Attachment("p.pdf")])),
+                await world.send(ch.post(ALICE, f"{LINK} check the writing"))]
+        assert world.tasks == ["summarize", "summarize"]
+        assert [(r["paper"], r["note"]) for r in world.reviews] == [("p.pdf", "as decided"), ("repo.zip", "as decided")]
+        assert all(chat_logic.NO_EARLIER_REVIEW in msg.said[0] for msg in sent)
     play(scene)
 
 
@@ -1389,7 +1424,7 @@ def test_a_reply_to_a_paper_whose_thread_holds_only_a_failed_result_starts_the_t
     play(scene)
 
 
-def test_a_reply_to_a_paper_that_names_a_task_or_is_a_re_review_command_starts_it_where_a_result_is(env):
+def test_a_reply_to_a_paper_that_names_a_task_or_says_the_re_review_words_starts_it_where_a_result_is(env):
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         for said in ("summarize it", "check it again", "re-review, the baseline is in Table 2 now", ""):
@@ -1760,6 +1795,18 @@ def test_an_owner_who_is_not_on_the_allowlist_can_use_the_control_words_and_noth
         assert "allowlist" in (await world.send(first.thread.post(OWNER, f"stop watching {LINK}"))).said[0]
         assert (await world.send(first.thread.post(OWNER, "stop watching"))).said == [watching.STOPPED]
         assert len(world.reviews) == 1 and world.discussed == []
+    run(scene)
+
+
+def test_an_owner_who_is_not_on_the_allowlist_is_refused_a_control_word_sent_with_a_file(watch):
+    async def scene():
+        watch.env.setenv("DISCORD_ALLOWED_USER_IDS", str(ALICE.id))
+        world, ch = watch(), Channel()
+        first = await world.send(ch.post(ALICE, LINK))
+        for words in ("deadline 5 May", "stop watching"):
+            msg = await world.send(first.thread.post(OWNER, words, attachments=[Attachment("p.pdf")]))
+            assert len(msg.said) == 1 and "allowlist" in msg.said[0]
+        assert is_watched(world, ch, first.thread) and len(world.reviews) == 1
     run(scene)
 
 

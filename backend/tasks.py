@@ -146,11 +146,11 @@ This task is a reference check only.
 )}
 NAMES = tuple(_TASKS)
 
-# The words that ask for a re-review. Every front end and `choose` read this one rule.
+# The re-review words: what asks for a re-review. Every front end and `choose` read this one rule.
 # Narrow on purpose: a discussion often says "review", "check" or "again" ("in your review it
 # says ...", "did you check this against section 3?", "please explain issue 2 again"), and that
 # must not start a re-review. So: "re-review" or "re-check" anywhere; otherwise only a note that
-# is, as a whole, a short command ("review this", "check it again", "look at this once more",
+# is, as a whole, one short phrase ("review this", "check it again", "look at this once more",
 # "and again", "try again"), with "please" and end punctuation allowed. A longer sentence or any
 # question is not one.
 _AGAIN = r"(?:again|once\s+more)"

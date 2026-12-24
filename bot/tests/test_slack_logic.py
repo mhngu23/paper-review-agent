@@ -1099,7 +1099,7 @@ def test_a_front_without_a_thread_reader_asks_for_the_new_version(env):
 # ---------- the re-review words in a thread (the same rule as Discord) ----------
 
 @pytest.mark.parametrize("words", ["check it again", "look at this once more", "Try again, please."])
-def test_a_short_command_in_the_thread_of_a_review_is_a_re_review_of_that_paper(env, words):
+def test_the_re_review_words_in_the_thread_of_a_review_are_a_re_review_of_that_paper(env, words):
     async def scene(world):
         reviewed_thread(world)
         await world.get(ask(words))
@@ -1130,6 +1130,60 @@ def test_try_again_in_the_thread_of_a_link_that_waits_on_an_invitation_retries_i
         said = await world.get(mention(text=f"<@{BOT}> try again", ts="200.3", thread_ts="200.1"))
         assert world.reviews == [{"paper": "repo.zip", "note": "focus on section 3", "previous": None, "bytes": b"PK"}]
         assert slack_logic.NO_EARLIER_REVIEW not in said[0]
+    play(scene)
+
+
+async def waiting_link(world, *later):
+    """U1 asked for a private link in a channel and got the access request; `later` are the
+    messages that followed in that thread. The bot has been invited since."""
+    asked = mention(text=f"<@{BOT}> <{LINK}> focus on section 3", ts="200.1")
+    said = await world.get(asked)
+    assert "review-bot" in said[0]
+    world.threads[("C1", "200.1")] = [{"user": "U1", "ts": "200.1", "text": asked["text"]},
+                                      {"user": BOT, "ts": "200.2", "text": said[0]}, *later]
+    world.github.visible.add("alice/paper")
+
+
+THE_LINK_AS_ASKED = {"paper": "repo.zip", "note": "focus on section 3", "previous": None, "bytes": b"PK"}
+
+
+@pytest.mark.parametrize("words", ["done, re-review", "invited, please re-review", "re-review, done"])
+def test_a_note_that_says_done_and_re_review_retries_the_link_that_waits_as_it_was_asked_for(env, words):
+    async def scene(world):
+        await world.get(dm(files=[pdf("old.pdf")], ts="100.1"))       # an earlier review is remembered
+        del world.reviews[:]
+        await waiting_link(world)
+        said = await world.get(mention(text=f"<@{BOT}> {words}", ts="200.3", thread_ts="200.1"))
+        assert world.reviews == [THE_LINK_AS_ASKED]
+        assert slack_logic.NO_EARLIER_REVIEW not in said[0]
+    play(scene)
+
+
+@pytest.mark.parametrize("words", ["try again", "done, re-review"])
+def test_the_waiting_link_is_retried_also_when_the_latest_paper_of_its_thread_is_a_co_authors_file(env, words):
+    async def scene(world):
+        await waiting_link(world, said_in_thread(user="U2", text=f"<@{BOT}>", files=[pdf("bob.pdf")], ts="200.3"),
+                           world.review_in_thread("# Review of bob.pdf", user="U2", ts="200.4"))
+        await world.get(mention(text=f"<@{BOT}> {words}", ts="200.5", thread_ts="200.1"))
+        assert world.reviews == [THE_LINK_AS_ASKED]
+    play(scene)
+
+
+def test_the_waiting_link_is_retried_also_when_the_file_in_its_thread_cannot_be_downloaded(env):
+    async def scene(world):
+        await waiting_link(world, said_in_thread(user="U2", text=f"<@{BOT}>", files=[pdf("bob.pdf")], ts="200.3"))
+        world.served["https://files.slack.com/dl/bob.pdf"] = b""
+        await world.get(mention(text=f"<@{BOT}> try again", ts="200.5", thread_ts="200.1"))
+        assert world.reviews == [THE_LINK_AS_ASKED]
+    play(scene)
+
+
+def test_a_paper_attached_to_try_again_is_reviewed_and_the_waiting_link_is_not_retried(env):
+    async def scene(world):
+        await waiting_link(world)
+        await world.get(mention(text=f"<@{BOT}> try again", files=[pdf("p2.pdf")], ts="200.3", thread_ts="200.1"))
+        assert [(r["paper"], r["note"]) for r in world.reviews] == [("p2.pdf", "try again")]
+        assert world.github.calls == [("alice/paper", False)]          # the one fetch that got the access request
     play(scene)
 
 

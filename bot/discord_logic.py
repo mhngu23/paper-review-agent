@@ -49,8 +49,8 @@ def note_of(text: str | None, bot_id: str | None = None) -> str | None:
 PLATFORM = chat_logic.Platform(
     allowed_env="DISCORD_ALLOWED_USER_IDS", owners_env="DISCORD_OWNER_USER_IDS", empty_allows_anyone=False,
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=NO_PAPER_HERE,
-    note_of=note_of, nothing_waiting=NOTHING_WAITING, looks_up=True, reply_needs_paper=NO_PAPER_IN_REPLY,
-    task_needs_paper=NO_PAPER_HERE, says_no_earlier_review=False, consent=f"\n-# {CONSENT_NOTE}")
+    note_of=note_of, nothing_waiting=NOTHING_WAITING, looks_up=True, waiting_link_first=True,
+    reply_needs_paper=NO_PAPER_IN_REPLY, says_no_earlier_review=False, consent=f"\n-# {CONSENT_NOTE}")
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:
