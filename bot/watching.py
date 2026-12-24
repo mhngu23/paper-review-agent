@@ -90,28 +90,32 @@ REMINDER = "reminder"                    # Due.kind, posted in the paper's threa
 DIGEST = "digest"                        # Due.kind, posted in the channel: Due.thread is ""
 INTRODUCTION = "introduction"            # Due.kind, posted in the channel: Due.thread is ""
 DATE_FORMS = ("15 Jan", "15 January 2027", "Jan 15", "2027-01-15")
-OFFER_TEXT = ('`{name}` has new commits since my review of {date}. Reply "re-review" to me in this thread '
-              "and I'll start one.")
+OFFER_TEXT = ('There are new commits to `{name}` since I reviewed it on {date}. Want me to go through it again? '
+              'Reply "re-review" to me in this thread and I will.')
 # The announcements. Fixed text: none of them is reworded by a model.
-WATCHED_LINE = 'This paper is now watched; say "stop watching" to me in this thread to end it.'
-EXISTS_LINE = ("I can also watch a reviewed paper (an offer of a re-review when its repository changes, reminders "
-               "before a deadline, a digest on Monday); the owner of this bot can turn that on for this channel.")
+WATCHED_LINE = ('I\'ll keep an eye on this paper from here. Reply "stop watching" to me in this thread if you\'d '
+                "rather I didn't.")
+EXISTS_LINE = ("By the way, I can also keep an eye on a paper after a review: tell you when its repo changes, "
+               "remind you before a deadline and post a Monday digest. The owner of this bot can turn that on for "
+               "this channel.")
 INTRODUCTION_TEXT = (
-    "Watching is now on in this channel. A paper I review here becomes a watched paper: when its repository gets "
-    'new commits I post an offer of a re-review in its thread, and nothing runs until someone replies "re-review" '
-    'to me there. Reply "deadline 15 Jan" to me in a paper\'s thread to give it a deadline; I post a reminder 7 '
-    "and 2 days before. On Monday morning I post one digest of the watched papers here that changed. That is at "
-    f"most one message per paper per day, and I stop watching a paper {WATCH_DAYS} days after its last review, or "
-    'when someone says "stop watching" to me in its thread.')
-HELP_LINES = ("In a channel where this bot's owner turned it on, a paper I review becomes a watched paper: I offer a "
-              're-review in its thread when its repository changes, "deadline <date>" there sets a deadline I remind '
-              'you of, and on Monday I post a digest of the watched papers that changed. "stop watching" ends it.')
+    "Hi all. From now on I'll keep an eye on the papers I review in this channel.\n\n"
+    "If a paper's repo gets new commits after my review, I'll say so in its thread and offer a re-review. I won't "
+    'start one on my own: someone has to reply "re-review" to me there.\n\n'
+    'Working towards a submission date? Reply "deadline 15 Jan" to me in the paper\'s thread and I\'ll remind you '
+    "a week before and again two days before. On Monday mornings I'll post a short digest of the watched papers "
+    "that changed during the week.\n\n"
+    f"I'll keep it to one message per paper per day, and I let a paper go {WATCH_DAYS} days after its last review. "
+    'Reply "stop watching" to me in its thread if you want me to stop sooner.')
+HELP_LINES = ("Where this bot's owner has turned watching on, I keep an eye on each paper I review: I offer a "
+              're-review in its thread when the repo changes, "deadline <date>" there gets you reminders, and on '
+              'Monday I post a digest of the watched papers that changed. "stop watching" ends it.')
 # The answers to "deadline <date>" and "stop watching" that `set_deadline` does not give.
-WATCHING_OFF = ("Watching is off here, so I did not save a deadline. The owner of this bot has to turn it on for "
-                "the channel first; a direct message is never watched.")
-NOT_WATCHED = "No paper is watched in this thread, so there is nothing to stop."
-STOPPED = ("I've stopped watching the paper of this thread: no more offers, reminders or digest entries for it. "
-           "A new review of it here starts it again.")
+WATCHING_OFF = ("Watching isn't on in this channel, so I haven't saved that deadline. The owner of this bot has to "
+                "turn it on first, and I never watch direct messages.")
+NOT_WATCHED = "I'm not watching a paper in this thread, so there is nothing to stop."
+STOPPED = ("Done, I've stopped watching this paper. No more offers, reminders or digest entries for it. A new "
+           "review of it here starts things again.")
 TOLD = "told"                            # `once`: the "it exists" line was put on a review result of the channel
 _INTRODUCED = "introduced"               # the same mark for the introduction
 
@@ -403,7 +407,7 @@ class Watching:
         with self._lock:
             paper = self._papers.get((platform, channel, thread))
             if paper is None:
-                return "No paper is watched in this thread, so there is no deadline to set."
+                return "I'm not watching a paper in this thread, so there is no deadline to set."
             when = parse_date(words, today)
             if when is None:
                 return ("I couldn't read that date. I understand " + ", ".join(f"`{form}`" for form in DATE_FORMS)
@@ -587,13 +591,20 @@ class Watching:
             reviewed = day_text(datetime.fromisoformat(paper.reviewed_at))
             left = _plural((deadline - today).days, "day")
             said = [f"`{paper.name}` is due in {left}, on {full_day_text(deadline)}."]
-            if paper.major_issues is not None:
-                said.append(f"My latest review ({reviewed}) found {_plural(paper.major_issues, 'major issue')}.")
+            changed = None
             if paper.commit_reviewed and paper.last_commit:
-                changed = "has changed" if paper.last_commit != paper.commit_reviewed else "has not changed"
-                said.append(f"The repository {changed} since " +
-                            ("then." if paper.major_issues is not None else f"my review of {reviewed}."))
-            said.append('Reply "re-review" to me in this thread and I\'ll start one.')
+                changed = paper.last_commit != paper.commit_reviewed
+            if paper.major_issues is not None:
+                found = f"My review of {reviewed} found {_plural(paper.major_issues, 'major issue')}"
+                if changed is None:
+                    said.append(found + ".")
+                elif changed:
+                    said.append(found + ", and the repo has changed since then, so some of that may already be fixed.")
+                else:
+                    said.append(found + ", and the repo has not changed since then.")
+            elif changed is not None:
+                said.append(f"The repo {'has changed' if changed else 'has not changed'} since my review of {reviewed}.")
+            said.append('Reply "re-review" to me in this thread if you want a fresh pass before you submit.')
             return Due(paper.platform, paper.channel, paper.thread, REMINDER, " ".join(said),
                        mark=(paper.deadline, days))
         return None
@@ -619,7 +630,7 @@ class Watching:
             if now - due_at >= LATE or not listed:
                 seen["digest_done"] = week
                 continue
-            lines = ["Watched papers this week:"]
+            lines = ["Monday digest. Here is where the watched papers in this channel stand:"]
             for paper in listed:
                 entry = [f"reviewed {day_text(datetime.fromisoformat(paper.reviewed_at))}"]
                 if paper.major_issues is not None:

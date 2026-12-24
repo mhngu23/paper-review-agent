@@ -113,7 +113,7 @@ def test_a_newer_commit_produces_one_offer_in_the_papers_thread(state, logged):
     due = posted(w, DAY1 + timedelta(days=1))
     assert due == [Due(platform="slack", channel="C1", thread="T1", kind=watching.OFFER,
                        text=watching.OFFER_TEXT.format(name="alice/paper", date="24 Dec 2026"))]
-    assert "new commits since my review of 24 Dec 2026" in due[0].text
+    assert "since I reviewed it on 24 Dec 2026" in due[0].text
     assert '"re-review"' in due[0].text and "this thread" in due[0].text
 
 
@@ -517,7 +517,7 @@ def test_a_deadline_in_the_past_is_refused(state, logged, words):
 def test_a_deadline_needs_a_watched_paper_in_the_thread(state, logged):
     w = watched(state, logged)
     said = deadline(w, "15 Jan", thread="T9")
-    assert "No paper is watched in this thread" in said
+    assert "I'm not watching a paper in this thread" in said
 
 
 def test_the_date_is_read_in_english_whatever_the_machines_locale(state, logged, monkeypatch):
@@ -864,12 +864,12 @@ def test_a_control_word_still_acts_on_a_watched_paper_after_the_channel_was_turn
 def test_deadline_where_watching_is_off_says_the_owner_has_to_turn_it_on(state, logged):
     w = start(state, Commits(), logged)
     said = w.control("slack", "C9", "T1", ("deadline", "15 Jan"), DAY1, on=False)
-    assert said == watching.WATCHING_OFF and "owner" in said and "not" in said
+    assert said == watching.WATCHING_OFF and "owner" in said and "haven't saved" in said
 
 
 def test_a_control_word_in_a_thread_without_a_watched_paper_says_so(state, logged):
     w = start(state, Commits(), logged)
-    assert w.control("slack", "C1", "T2", ("deadline", "15 Jan"), DAY1, on=True).startswith("No paper is watched")
+    assert w.control("slack", "C1", "T2", ("deadline", "15 Jan"), DAY1, on=True).startswith("I'm not watching a paper")
     assert w.control("slack", "C1", "T2", ("stop", ""), DAY1, on=True) == watching.NOT_WATCHED
     assert w.control("slack", "C9", "T2", ("stop", ""), DAY1, on=False) == watching.NOT_WATCHED
 

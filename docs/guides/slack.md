@@ -440,8 +440,7 @@ first time the bot starts with a channel named, it posts one introduction there 
 it will do and which words control it. No scope beyond the manifest is needed.
 
 **What happens in such a channel.** A complete review or re-review makes its paper a watched
-paper of the thread it was posted in. The message with the result ends with the line "This
-paper is now watched; say "stop watching" to me in this thread to end it." A summary or a check
+paper of the thread it was posted in. The message with the result ends with the line "I'll keep an eye on this paper from here. Reply "stop watching" to me in this thread if you'd rather I didn't." A summary or a check
 does not make a paper watched. From then on:
 
 | | What the bot does |

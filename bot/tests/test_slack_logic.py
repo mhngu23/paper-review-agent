@@ -1560,13 +1560,13 @@ def test_a_review_in_a_channel_with_watching_on_ends_with_the_watched_line_and_a
         assert comment.startswith("<@U1> Review ready") and comment.endswith(watching.WATCHED_LINE)
         assert watch.commits.asked == [("alice/paper", "main")]
         await world.front.tick()
-        assert [p for p in world.posts if "has new commits" in p[2]] == []
+        assert [p for p in world.posts if "There are new commits to" in p[2]] == []
 
         watch.commits.head["alice/paper"] = "bbb"
         world.at = THU + timedelta(days=1)
         await world.front.tick()
         offer = world.posts[-1]
-        assert offer[:2] == ("C1", "200.1") and "`alice/paper@main/paper` has new commits" in offer[2]
+        assert offer[:2] == ("C1", "200.1") and "new commits to `alice/paper@main/paper`" in offer[2]
         assert len(world.reviews) == 1, "an offer starts nothing"
     run(scene)
 
@@ -1582,7 +1582,7 @@ def test_a_commit_pushed_while_the_review_runs_gets_an_offer(watch):
         assert world.uploads[0][4].endswith(watching.WATCHED_LINE)
         world.at = THU + timedelta(days=1)
         await world.front.tick()
-        assert len([p for p in world.posts if "has new commits" in p[2]]) == 1
+        assert len([p for p in world.posts if "There are new commits to" in p[2]]) == 1
     run(scene)
 
 
@@ -1692,7 +1692,7 @@ def test_stop_watching_from_a_co_author_or_the_owner_ends_the_offers(watch):
             watch.commits.head["alice/paper"] = "bbb" + who
             world.at = THU + timedelta(days=1)
             await world.front.tick()
-            assert [p for p in world.posts if "has new commits" in p[2]] == []
+            assert [p for p in world.posts if "There are new commits to" in p[2]] == []
             assert await world.get(in_thread("stop watching", ts="201.0")) == [watching.NOT_WATCHED]
     run(scene)
 
@@ -1734,7 +1734,7 @@ def test_deadline_in_a_thread_without_a_watched_paper_says_so(watch):
         world = watch()
         reviewed_thread(world)                       # reviewed before watching was turned on
         said = await world.get(ask("deadline 15 Jan"))
-        assert said == ["No paper is watched in this thread, so there is no deadline to set."]
+        assert said == ["I'm not watching a paper in this thread, so there is no deadline to set."]
         assert world.discussed == [] and world.thread_reads == []
     run(scene)
 
@@ -1774,7 +1774,7 @@ def test_a_reminder_goes_in_the_papers_thread_and_the_monday_digest_in_the_chann
         await world.front.tick()
         (c1, t1, reminder), (c2, t2, digest) = world.posts
         assert (c1, t1) == ("C1", "200.1") and reminder.startswith("`alice/paper` is due in 7 days")
-        assert (c2, t2) == ("C1", "") and digest.startswith("Watched papers this week:")
+        assert (c2, t2) == ("C1", "") and digest.startswith("Monday digest. Here is where the watched papers in this channel stand:")
         assert "review: https://slack.test/C1/200.1" in digest
     run(scene)
 
@@ -1792,7 +1792,7 @@ def test_a_post_that_fails_is_logged_and_the_other_messages_still_go_out(watch, 
         world.post_error = refuse
         world.at = datetime(2026, 12, 28, 9, 0, tzinfo=TZ)
         await world.front.tick()
-        assert [p[2].splitlines()[0] for p in world.posts] == ["Watched papers this week:"]
+        assert [p[2].splitlines()[0] for p in world.posts] == ["Monday digest. Here is where the watched papers in this channel stand:"]
         out = capsys.readouterr().out
         assert out.count("could not post") == 2 and "channel_not_found" in out
 
@@ -1834,7 +1834,7 @@ def test_an_offer_is_accepted_by_saying_re_review_in_its_thread(watch):
         watch.commits.head["alice/paper"] = "ccc"                         # the re-review cleared the offer
         world.at = THU + timedelta(days=2)
         await world.front.tick()
-        assert "has new commits since my review of 25 Dec 2026" in world.posts[-1][2]
+        assert "since I reviewed it on 25 Dec 2026" in world.posts[-1][2]
     run(scene)
 
 
@@ -1843,8 +1843,8 @@ def test_a_reminder_as_the_latest_message_does_not_stand_in_for_the_paper_or_the
         world = watch()
         thread = await reviewed(world)
         thread.append({"user": BOT, "ts": "200.5", "text": "`alice/paper` is due in 2 days, on Monday 4 January "
-                       '2027. My latest review (24 Dec 2026) found 1 major issue. Reply "re-review" to me in this '
-                       "thread and I'll start one."})
+                       '2027. My review of 24 Dec 2026 found 1 major issue. Reply "re-review" to me in this '
+                       "thread if you want a fresh pass before you submit."})
         await world.get(in_thread("re-review"))
         assert world.github.calls[-1] == ("alice/paper", False)
         assert world.reviews[1]["previous"] == "# Review\n## Major issues\n1. No ablation."

@@ -1522,7 +1522,7 @@ def is_watched(world, channel, thread):
 
 
 def offers(place):
-    return [t for t in place.texts if "has new commits" in t]
+    return [t for t in place.texts if "There are new commits to" in t]
 
 
 def test_a_review_in_a_channel_with_watching_on_ends_with_the_watched_line_and_an_offer_follows_new_commits(watch):
@@ -1706,7 +1706,7 @@ def test_deadline_in_a_thread_without_a_watched_paper_says_so(watch):
         first = await World().send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))    # before watching was on
         world = watch()
         asked = await world.send(first.thread.post(ALICE, "deadline 15 Jan"))
-        assert asked.said == ["No paper is watched in this thread, so there is no deadline to set."]
+        assert asked.said == ["I'm not watching a paper in this thread, so there is no deadline to set."]
         assert world.discussed == []
     run(scene)
 
@@ -1746,7 +1746,7 @@ def test_a_reminder_goes_in_the_papers_thread_and_the_monday_digest_in_the_chann
         world.at = datetime(2026, 12, 28, 9, 0, tzinfo=TZ)               # Monday 09:00, 7 days before
         await world.tick(ch, first.thread)
         assert first.thread.texts[-1].startswith("`alice/paper` is due in 7 days")
-        assert ch.texts[-1].startswith("Watched papers this week:")
+        assert ch.texts[-1].startswith("Monday digest. Here is where the watched papers in this channel stand:")
         assert f"review: {review.jump_url}" in ch.texts[-1]
     run(scene)
 
@@ -1759,7 +1759,7 @@ def test_a_post_that_fails_is_logged_and_the_other_messages_still_go_out(watch, 
         world.at = datetime(2026, 12, 28, 9, 0, tzinfo=TZ)
         first.thread.send_error = Refused("403 Forbidden: Missing Access")
         await world.tick(ch, first.thread)
-        assert ch.texts[-2] == watching.INTRODUCTION_TEXT and ch.texts[-1].startswith("Watched papers this week:")
+        assert ch.texts[-2] == watching.INTRODUCTION_TEXT and ch.texts[-1].startswith("Monday digest. Here is where the watched papers in this channel stand:")
 
         first.thread.send_error = None                                   # a later round can post it
         world.at += timedelta(hours=6)
@@ -1823,7 +1823,7 @@ def test_an_offer_is_accepted_by_saying_re_review_to_the_bot_in_its_thread(watch
         watch.commits.head["alice/paper"] = "ccc"                         # the re-review cleared the offer
         world.at = THU + timedelta(days=2)
         await world.tick(ch, first.thread)
-        assert "since my review of 25 Dec 2026" in first.thread.texts[-1] and len(offers(first.thread)) == 2
+        assert "since I reviewed it on 25 Dec 2026" in first.thread.texts[-1] and len(offers(first.thread)) == 2
     run(scene)
 
 
