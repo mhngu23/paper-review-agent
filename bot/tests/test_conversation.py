@@ -724,3 +724,36 @@ def test_the_reply_is_told_to_answer_the_message_and_leave_unrelated_exchanges_a
     system = " ".join(replies.CONVERSATION_SYSTEM.split())
     assert "Answer the message, and only it" in system
     assert "do not bring up earlier requests, papers or problems that the message is not about" in system
+
+
+# ---------- the bot knows its own mode (live, 2026-12-25: case H5) ----------
+
+@pytest.mark.parametrize("platform, setting", [(discord_logic.PLATFORM, "DISCORD_READ_UNADDRESSED"),
+                                               (slack_logic.PLATFORM, "SLACK_READ_UNADDRESSED")], ids=["discord", "slack"])
+def test_the_fact_sheet_states_the_reading_mode_as_a_flat_fact_before_everything_else(platform, setting, monkeypatch):
+    """With reading along on, "do you read messages that don't mention you?" got "I can't tell
+    from here whether it's on": the line was one of 35, next to "Where the owner has turned
+    watching on ...". It is now the first thing in the fact sheet and says on or off."""
+    monkeypatch.setenv(setting, "on")
+    on = chat_logic.fact_sheet(platform, watching=True)
+    assert on.startswith("How I am set up in this place right now (these are facts, not options):\n"
+                         "- Reading along is ON. " + platform.reads_all)
+    assert on.count(platform.reads_all) == 1 and "Reading along is OFF" not in on
+    monkeypatch.delenv(setting)
+    off = chat_logic.fact_sheet(platform, watching=True)
+    assert off.startswith("How I am set up in this place right now (these are facts, not options):\n"
+                          "- Reading along is OFF. " + platform.reads)
+    assert off.count(platform.reads) == 1 and "Reading along is ON" not in off
+
+
+def test_teams_states_what_it_keeps_without_an_on_or_off():
+    sheet = chat_logic.fact_sheet(teams_logic.PLATFORM)
+    assert sheet.startswith("How I am set up in this place right now (these are facts, not options):\n"
+                            "- " + teams_logic.READS)
+    assert "Reading along" not in sheet
+
+
+def test_the_reply_is_told_to_state_how_it_is_set_up_and_not_to_hedge():
+    system = " ".join(replies.CONVERSATION_SYSTEM.split())
+    assert 'A fact that says how you are set up right now ("Reading along is ON") is the answer' in system
+    assert 'never "only if the owner turned it on"' in system

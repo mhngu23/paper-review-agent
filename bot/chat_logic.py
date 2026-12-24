@@ -423,16 +423,24 @@ What happens to a paper:
 {platform}"""
 
 
+SET_UP = "How I am set up in this place right now (these are facts, not options):"
+
+
 def fact_sheet(platform: Platform, watching: bool = False) -> str:
     """What a conversation reply may be written from: what the bot can and cannot do and what
     happens to a paper, with the platform's own facts. watching: the front end has watched papers."""
     lines = platform.facts.strip()
-    reads = platform.reads_all if core.is_on(platform.reads_all_env) else platform.reads
-    if reads:
-        lines += f"\n- {reads}"
     if watching and platform.help_watching:
         lines += f"\n- {platform.help_watching}"
-    return FACTS.format(platform=f"On this chat app:\n{lines}" if lines else "").strip()
+    sheet = FACTS.format(platform=f"On this chat app:\n{lines}" if lines else "").strip()
+    # Which messages are read comes first and says on or off: among the other lines it was taken
+    # for an option ("only if the owner has turned it on") when it was already on.
+    on = core.is_on(platform.reads_all_env)
+    reads = platform.reads_all if on else platform.reads
+    if not reads:
+        return sheet
+    mode = f"Reading along is {'ON' if on else 'OFF'}. " if platform.reads_all_env else ""
+    return f"{SET_UP}\n- {mode}{reads}\n{sheet}"
 
 
 def help_text(platform: Platform, watching: bool = False) -> str:
