@@ -124,3 +124,15 @@ def test_without_a_token_it_says_what_to_set_and_connects_nowhere(monkeypatch, c
     monkeypatch.setenv("ZALO_BOT_TOKEN", "...")
     assert zalo_bot.main([]) == 2
     assert "ZALO_BOT_TOKEN" in capsys.readouterr().err
+
+
+def test_the_smoke_script_shows_the_shape_of_an_update_and_nothing_of_its_content():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import zalo_smoke
+    update = {"event_name": "message.file.received", "message": {
+        "message_id": "m1", "from": {"id": "u1", "display_name": "Lan", "is_bot": False},
+        "chat": {"id": "u1", "chat_type": "PRIVATE"}, "file_size": 7,
+        "file_url": "https://files.example/secret-address", "file_name": "unpublished-idea.pdf"}}
+    shown = str(zalo_smoke.shape(update)) + "\n".join(zalo_smoke.notes(update, None))
+    assert "message.file.received" in shown and "u1" in shown and ".pdf" in shown and "files.example" in shown
+    assert not any(private in shown for private in ("Lan", "unpublished", "secret-address"))
