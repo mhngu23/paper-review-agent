@@ -348,8 +348,9 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
                 if isinstance(msg, AssistantMessage):
                     if msg.error:               # the API's error text, not something the agent wrote
                         continue
-                    if msg.parent_tool_use_id is None and tasks.is_result(task, _whole_text(msg)):
-                        written = _whole_text(msg)
+                    whole = _whole_text(msg) if msg.parent_tool_use_id is None else ""
+                    if tasks.is_result(task, whole) or tasks.reads_as_a_result(whole):
+                        written = whole         # the latest: a draft or a plan before it is replaced
                     for block in msg.content:
                         if isinstance(block, TextBlock):
                             last_text = block.text
@@ -414,9 +415,11 @@ def _result_text(task: str, written: str, last: str) -> str:
     result (tasks.is_result), "" if there was none; last: what the run said last. They differ
     when the run went on after its result, for example to say that a lookup has ended: such a
     closing note is left out, so the result is never replaced by a remark about it. A result
-    written again in full is itself the latest result and wins. A run that wrote no result (it
+    written again in full is itself the latest result and wins, also when its heading is not
+    the one asked for (tasks.reads_as_a_result): an earlier draft, or a plan that quotes the
+    heading, never replaces the full result that came after it. A run that wrote no result (it
     could not read the paper, ...) still returns what it said last."""
-    if not written or tasks.is_result(task, last):
+    if not written or tasks.is_result(task, last) or tasks.reads_as_a_result(last):
         return last
     # The note may quote the paper: log that it was left out, never what it says.
     print(f"the run wrote {len(last)} characters after its {tasks.get(task).noun}; they were left out",

@@ -374,7 +374,7 @@ def test_a_note_that_only_names_the_task_is_no_focus_and_as_you_asked_is_not_sen
 def test_a_note_with_a_focus_is_given_and_may_be_acknowledged(model):
     said = "Got p.pdf, starting the review now. I'll look at section 3 as you asked."
     assert ack(model, "focus on section 3", said) == said
-    assert "Focus: focus on section 3" in model.calls[0]
+    assert "Focus: <requester_note>\nfocus on section 3\n</requester_note>" in model.calls[0]
     assert ack(model, "review the introduction", said) == said
 
 

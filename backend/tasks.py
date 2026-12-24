@@ -247,13 +247,33 @@ def is_result_file(file_name: str) -> bool:
 CHANGES_HEADING = "## Changes since the previous review"
 
 
+def _heading(noun: str) -> re.Pattern:
+    """A line that is the heading of this task's result, also when it is slightly off: any
+    heading level or bold, "Peer review", and "of", a dash or nothing where the colon belongs
+    ("## Review: X", "# Review of X", "**Review: X**", "#Writing check: X")."""
+    words = r"\s+".join(map(re.escape, noun.split()))
+    return re.compile(rf"^\s*(?:#{{1,6}}\s*|\*\*\s*)(?:peer\s+)?{words}\s*(?::|\*\*|of\b|for\b|[-\u2013\u2014]|$)",
+                      re.IGNORECASE)
+
+
 def is_result(name: str, text: str | None) -> bool:
-    """True if text holds the result of this task: one of its lines begins with the task's
-    heading ("# Review:"), or, for a review, with the heading a re-review starts with. Anything
-    else the agent writes is talk: a remark between tool calls, a failure, a closing note."""
-    starts = [get(name).heading] + ([CHANGES_HEADING] if name == DEFAULT else [])
-    return any(line.lstrip().lower().startswith(start.lower())
-               for line in (text or "").splitlines() for start in starts)
+    """True if text holds the result of this task: one of its lines is the task's heading
+    (`_heading`: "# Review:", and the forms a model writes when it is slightly off), or, for a
+    review, the heading a re-review starts with. Anything else the agent writes is talk: a remark
+    between tool calls, a failure, a closing note."""
+    heading = _heading(get(name).noun)
+    for line in (text or "").splitlines():
+        if heading.match(line) or (name == DEFAULT and line.lstrip().lower().startswith(CHANGES_HEADING.lower())):
+            return True
+    return False
+
+
+def reads_as_a_result(text: str | None) -> bool:
+    """True for text that is laid out like a result whatever its first heading says: it begins
+    with a heading and has at least two section headings. For the last message of a run whose
+    own heading was not recognised."""
+    lines = [line.strip() for line in (text or "").strip().splitlines()]
+    return bool(lines) and lines[0].startswith(("#", "**")) and sum(line.startswith("##") for line in lines) >= 2
 
 
 _SYSTEM = """\

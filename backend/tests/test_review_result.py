@@ -268,3 +268,50 @@ def test_a_workspace_that_cannot_be_removed_at_once_still_loses_the_paper_and_is
     retry.join(5)
     assert not workspace.exists() and waits == [review.REMOVE_RETRY_SECONDS]
     assert "p.pdf" not in capsys.readouterr().out
+
+
+# ---------- review of 2026-12-25, item 14: a heading that is slightly off ----------
+
+FULL = ("{heading}\n## Summary\nThe paper proposes a gate.\n## Overall assessment\nSound idea, weak evaluation.\n"
+        "## Major issues\n1. Section 3: only one baseline.\n## References\nAll five entries were found.")
+PLAN = "I'll structure it as\n# Review: <paper title>\nfollowed by the sections."
+
+
+@pytest.mark.parametrize("heading", ["# Review of GateMix", "## Review: GateMix", "# Peer Review: GateMix",
+                                     "**Review: GateMix**", "#Review: GateMix", "# Review — GateMix", "# REVIEW: GateMix",
+                                     "### Review of “GateMix”", "# Review"])
+def test_a_final_message_whose_heading_is_slightly_off_is_still_the_result(run, heading):
+    draft, final = FULL.format(heading="# Review: GateMix (draft)"), FULL.format(heading=heading) + "\n## Questions\nNone."
+    result = run([said(draft), said("Now the lookup has ended."), said(final), ended(final)])
+    assert result.text == final and not result.is_error
+
+
+@pytest.mark.parametrize("heading", ["## Review: GateMix", "# Review of GateMix", "# Assessment of GateMix", "# GateMix"])
+def test_a_plan_that_quotes_the_heading_never_replaces_the_review_that_follows(run, heading):
+    final = FULL.format(heading=heading)
+    result = run([said(PLAN), said(final), ended(final)])
+    assert result.text == final
+
+
+def test_an_earlier_draft_never_replaces_a_later_full_result_and_a_note_never_replaces_either(run):
+    draft, final = FULL.format(heading="# Review: GateMix"), FULL.format(heading="# Review: GateMix") + "\n## Questions\n1. Why?"
+    assert run([said(draft), said(final), ended(final)]).text == final
+    assert run([said(draft), said(final), said(NOTE), ended(NOTE)]).text == final
+    assert run([said(PLAN), said(final), said("The review above stands."), ended("The review above stands.")]).text == final
+
+
+@pytest.mark.parametrize("task, heading", [("summarize", "## Summary of GateMix"), ("writing", "#Writing check: GateMix"),
+                                           ("references", "# Reference Check — GateMix"), ("summarize", "**Summary: GateMix**")])
+def test_the_other_tasks_headings_may_be_off_too(run, task, heading):
+    import tasks
+    body = heading + "\n## Problem\nx\n## Approach\ny"
+    assert tasks.is_result(task, body)
+    assert run([said(body), said(NOTE), ended(NOTE)], task=task).text == body
+
+
+def test_text_that_only_mentions_a_heading_is_no_result():
+    import tasks
+    for talk in ("The review above doesn't change. See `# Review:` earlier.", "I will now write the review: first the summary.",
+                 "Review of the references is next.", "## Summary\nThis section of the review is short.",
+                 "# Reviewing the bibliography", "## Reviewer notes"):
+        assert not tasks.is_result("review", talk), talk
