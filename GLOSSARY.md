@@ -73,7 +73,7 @@ A fixed phrase a requester sends the bot about a watched paper: "deadline" with 
 _Avoid_: Command, slash command
 
 **Discussion**:
-A free-form exchange between a requester and the bot about a paper and its results, in the paper's thread. It is not a task: it has no fixed format and does not wait behind one.
+A free-form exchange between a requester and the bot about a paper and its results, in the paper's thread or in reply to the paper once it has a result. It is not a task: it has no fixed format and does not wait behind one.
 _Avoid_: Chat, quick answer, Q&A, follow-up
 
 **Watched paper**:

@@ -99,7 +99,8 @@ A task is one kind of help with one paper. Name it with `--task`; without it, th
 A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
 DataCite, OpenAlex and arXiv, and never the paper's own text.
 
-The three tasks other than a review have unit tests only so far; none has been run against a model.
+Through the command line the three tasks other than a review have unit tests only. They were
+run live on Slack on 2026-12-24 ([what has been tested](../tested.md)).
 
 ### Add a note
 

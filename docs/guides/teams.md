@@ -194,7 +194,8 @@ review. The rest of your message still goes along as the note.
 A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
 DataCite, OpenAlex and arXiv, and never the paper's own text.
 
-These three tasks have unit tests only so far; none has been run against a model.
+On Teams these three tasks have unit tests only, like the rest of the connector. They were run
+live on Slack on 2026-12-24 ([what has been tested](../tested.md)).
 
 ### GitHub links
 

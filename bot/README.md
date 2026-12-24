@@ -22,6 +22,11 @@ the [main README](../docs/github-links.md).
 
 ## How the code is split
 
+The three front ends have one shape. The shared rules (`decide` in `chat_logic.py`) decide what
+a message asks for, from plain values. The shared handler (`Handler` in `chat_logic.py`) carries
+that out: it fetches the repository, queues the task and writes the first reply. An adapter
+supplies what its platform lets it see of a message and how to post there.
+
 - `core.py`: the queue, the file checks, the inbox folders and their deletion. It re-exports
   what the front ends need from `backend/`. The queue reports each job's states and progress
   to callbacks given at submit; it knows nothing of reactions or threads.
@@ -41,28 +46,29 @@ the [main README](../docs/github-links.md).
   them and calls `confirm` for each one that was posted. It imports no chat
   SDK and reads no clock. Its state is one JSON file per front end, outside the repository
   (`WATCH_STATE_FILE`), with no text of a paper or a review.
-- `discord_bot.py`: the Discord adapter and its `Handler`. Discord lets the bot read the
-  chat, so a re-review finds the earlier paper and review there. It opens a thread on a
-  request for the progress updates and the result, and runs the timer for watched papers in
-  the channels named in `DISCORD_WATCH_CHANNEL_IDS`. It ignores other bots except those in
-  `DISCORD_TEST_BOT_IDS`.
-- `chat_logic.py`: shared by Teams and Slack, which don't read chat history. It decides what
-  a message means, writes the first replies and remembers two things per requester, in
-  memory only: a link waiting on an invitation, and the text of the last successful review.
-  `decide` also names a discussion and the control words "deadline <date>" and "stop
-  watching", by fixed rules; only Slack asks it for them.
-- `teams_logic.py` and `slack_logic.py`: each platform's settings, wording and mention
-  format. `slack_logic.py` also decides which Slack events are for the bot, and its `Front`
-  posts the reactions, progress updates, discussion replies and what is due for the watched
-  papers in the channels named in `SLACK_WATCH_CHANNEL_IDS`.
-- `discord_logic.py`: Discord's settings, wording and mention format for `decide`. `decide` can
-  already answer a Discord message from plain values; the Discord adapter does not ask it yet.
+- `chat_logic.py`: the shared rules and the shared handler. `decide` names what a message asks
+  for: a task on a paper, a retry after an invitation, a discussion, a control word ("deadline
+  <date>", "stop watching") or a fixed answer. `Handler.handle` decides and carries out in one
+  call; Teams and Slack use it. It remembers two things per requester, in memory only: a link
+  waiting on an invitation, and the text of the last successful review. `Handler.carry_out` is
+  the carrying out alone; Discord uses it.
+- `discord_logic.py`, `slack_logic.py` and `teams_logic.py`: each platform's settings, wording
+  and mention format for the shared rules. `slack_logic.py` also decides which Slack events are
+  for the bot, and its `Front` posts the reactions, progress updates, discussion replies and
+  what is due for the watched papers in the channels named in `SLACK_WATCH_CHANNEL_IDS`.
+- `discord_bot.py`: the Discord adapter. Discord lets the bot read earlier messages, and each
+  read costs a call, so the adapter reads only when the rules ask: it gives `decide` what the
+  message itself shows, looks up what `decide` names (an earlier paper and its review, an earlier
+  result, a link that was waiting before a restart) and asks again. It keeps the waiting link
+  itself, opens a thread on a request for the progress updates and the result, and runs the
+  timer for watched papers in the channels named in `DISCORD_WATCH_CHANNEL_IDS`. It ignores
+  other bots except those in `DISCORD_TEST_BOT_IDS`.
 - `teams_bot.py` and `slack_bot.py`: thin adapters that connect to the platform.
 
-`chat_logic.py`, `teams_logic.py` and `slack_logic.py` import no chat SDK, and they are what
-the Teams and Slack tests run.
+`chat_logic.py` and the three `*_logic.py` files import no chat SDK, and the tests run them
+without one. The Discord adapter is tested with fakes in place of Discord's messages.
 
-Add a platform by writing a new adapter that downloads the attachment into
-`core.new_inbox()` and calls `core.ReviewQueue.submit()`. Reactions, progress updates,
-discussion and watched papers are optional for an adapter: Teams passes none of the callbacks
-and works as before.
+Add a platform by giving `chat_logic.Platform` its settings and wording, and writing an adapter
+that hands each message to `chat_logic.Handler.handle` with the callables that post there.
+Reactions, progress updates, discussion and watched papers are optional for an adapter: Teams
+passes none of the callbacks and works without them.

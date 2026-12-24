@@ -71,9 +71,9 @@ Needs no privileged intents: Discord delivers message content and attachments fo
 and for messages that mention the bot, which covers papers sent to the bot. Earlier
 messages that didn't mention the bot can't be read without the Message Content intent.
 
-`Handler` does not decide what a message asks for: it reports what the message shows to the
-shared rules (bot/discord_logic.py, which is bot/chat_logic.py's `decide` set up for Discord),
-looks up in history what they ask for and asks again. Nor does it carry the answer out: the
+`Handler` has the shape every front end has (bot/chat_logic.py). It does not decide what a
+message asks for: it reports what the message shows to the shared rules (bot/discord_logic.py),
+and reads history only for what they ask it to look up. Nor does it carry the answer out: the
 shared `chat_logic.Handler.carry_out` fetches the repository, queues the job and writes the first
 reply with the consent note, as it does for Slack and Teams. What is left here is Discord's own:
 reading messages, history and threads, which message is the access request of a waiting link,

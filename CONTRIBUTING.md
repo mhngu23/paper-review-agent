@@ -27,9 +27,14 @@ approved it.
 
 ## How the code is organized
 
-- A chat adapter (`bot/discord_bot.py`, `bot/slack_bot.py`, `bot/teams_bot.py`) stays thin. Decisions
-  about what to do with a message live in code that imports no chat SDK, so they can be tested
-  without a workspace or a tenant.
+- Discord, Slack and Teams share one shape. The shared rules (`decide` in `bot/chat_logic.py`)
+  decide what a message asks for, from plain values. The shared handler (`Handler`, same file)
+  carries that out: it fetches the repository, queues the task and writes the first reply. An
+  adapter supplies what its platform lets it see of a message and how to post there. Discord can
+  read earlier messages, and does so only when the rules ask for it.
+- A new rule about what a message means goes in `decide`, not in an adapter. The rules and the
+  handler import no chat SDK, so they can be tested without a workspace or a tenant.
+  [bot/README.md](bot/README.md) says which file holds what.
 - Tests drive a module through the interface its callers use and check what a requester would
   see. They never touch the network, a chat platform or a model: replace `sources._api`,
   `sources._download` and `replies._ask` with fakes, as the existing tests do.

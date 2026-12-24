@@ -1,16 +1,22 @@
 """What a chat front end does with a message, free of any chat SDK so it runs in tests.
 
-Shared by every front end. `decide` turns plain values (the text, the files, what is
-remembered) into an `Action`. `Handler` carries it out: it fetches repositories, queues reviews
-and writes the first reply. A `Platform` holds what differs between front ends: the settings
-that name the allowlist and the owners, the wording that mentions the chat app, and how the
-bot's own mention is taken out of a note. bot/teams_logic.py, bot/slack_logic.py and
-bot/discord_logic.py each define one.
+Discord, Slack and Teams share one shape. `decide` holds the rules: it turns plain values (the
+text, the files, what is remembered, what the front end found) into an `Action`. `Handler`
+carries the `Action` out: it fetches repositories, queues tasks and writes the first reply. The
+adapter supplies the rest: what its platform lets it see of a message, and the callables that
+post there. A `Platform` holds what differs in the rules: the settings that name the allowlist
+and the owners, the wording that mentions the chat app, and how the bot's own mention is taken
+out of a note. bot/teams_logic.py, bot/slack_logic.py and bot/discord_logic.py each define one.
 
-`Handler` has two ways in. `handle` is for the front ends that can't read chat history at will
-(Teams, Slack): it decides with what it remembers and carries the answer out. `carry_out` is the
-second half alone, for a front end that has decided already (Discord, below); it remembers
-nothing but who has seen the consent note.
+`Handler` has two ways in. `handle` decides and carries out in one call, with what it remembers
+per requester; Teams and Slack use it. `carry_out` is the second half alone and remembers nothing
+but who has seen the consent note; Discord uses it. Discord can read history, which costs calls,
+so its `Platform` says `looks_up`: `decide` is asked first with what the message itself shows
+and answers "look up" with what it needs (a link from before a restart that still waits, an
+earlier result, an earlier paper and the review of it). The adapter (`Handler.handle` in
+bot/discord_bot.py) looks that up, asks again, and hands the final `Action` to `carry_out`. What
+Discord remembers it keeps itself: the waiting link per channel and requester, with the message
+that asked for the invitation. The earlier review it reads from history.
 
 `handle` remembers two things per requester, in memory only and lost on restart:
 - the repository link that is waiting on an invitation, retried (as a normal review) when
@@ -24,7 +30,7 @@ nothing but who has seen the consent note.
 A message in a conversation that holds an earlier result of the bot, with no paper and no task
 word, is a discussion (GLOSSARY.md): `decide` says so when the front end reports the earlier
 result, which it does by giving `Handler.handle` the callable that writes and posts the
-discussion reply (Slack). Teams never gives one.
+discussion reply (Slack). Teams never gives one. Discord reports it to `decide` itself.
 
 "deadline <date>" and "stop watching" (watching.control_word) are fixed rules for a front end
 with watched papers, which says so by giving `Handler.handle` the callable that carries the word
@@ -37,14 +43,9 @@ summary, a writing check or a reference check.
 A front end that is able to read earlier messages (Slack, inside a thread) may hand `Handler`
 what it found there: an earlier paper to work on again and the earlier review to compare with.
 
-`decide` also knows what only Discord can report, each a plain value whose default leaves Teams
+`decide` also takes what only Discord can report, each a plain value whose default leaves Teams
 and Slack as they are: what the message replies to (the access request, one of the bot's reviews,
-another message) and that the earlier paper is a file. Discord reads history, which costs calls,
-so its `Platform` says `looks_up` (bot/discord_logic.py): `decide` answers "look up" with what it
-needs, and the front end looks that up and asks again (`Handler.handle` in bot/discord_bot.py),
-then hands the final `Action` to `Handler.carry_out` here. What Discord remembers it keeps
-itself: the waiting link per channel and requester, with the message that asked for the
-invitation; the earlier review it reads from history. `owner_word` is the one rule for an owner
+another message) and that the earlier paper is a file. `owner_word` is the one rule for an owner
 who is not on the allowlist.
 """
 

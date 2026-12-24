@@ -201,7 +201,8 @@ review. The rest of your message still goes along as the note.
 A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
 DataCite, OpenAlex and arXiv, and never the paper's own text.
 
-These three tasks have unit tests only so far; none has been run against a model.
+On Discord these three tasks have unit tests only. They were run live on Slack on 2026-12-24
+([what has been tested](../tested.md)).
 
 With nothing attached, a task word works like "re-review": "summarize it" uses your latest
 paper in the last 50 messages, and a reply to a paper or to the bot's review with "check the
@@ -420,6 +421,7 @@ Not verified:
 - the ⏳ and ⚠️ state reactions, "stop watching", reminders and the digest (unit tests only).
   The rest of the state reactions, the threads and progress updates, discussion, a deadline and
   an offer were run on 2026-12-24: see [what has been tested](../tested.md);
+- the summarize, writing check and reference check tasks on Discord (unit tests only);
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);
 - DMs with the current code;
 - `.pdf` and `.docx` through Discord in that session (they have unit tests).

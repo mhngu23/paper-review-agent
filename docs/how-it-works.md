@@ -8,7 +8,7 @@ flowchart LR
     S[Slack] --> Q
     T[Teams] --> Q
     C[Command line] --> R
-    Q["Allowlist and queue<br>one task at a time"] --> R["Reviewer<br>Claude Agent SDK"]
+    Q["Shared rules and handler<br>allowlist, then a queue: one task at a time"] --> R["Reviewer<br>Claude Agent SDK"]
     R --> W["Temporary workspace<br>paper + the task's skills"]
     W --> P{"Tool policy<br>checks every call"}
     P --> O[Result in Markdown]
@@ -17,6 +17,12 @@ flowchart LR
 
 The reviewer is the Claude Agent SDK, which runs your local Claude Code, with a locked set of
 skills. Each run gets a fresh temporary folder that is deleted afterwards.
+
+Discord, Slack and Teams reach it the same way. Fixed rules, shared by all three, decide what a
+message asks for. A shared handler carries that out: it fetches the repository, puts the task in
+the queue and writes the first reply. Each adapter supplies what its platform lets it see of a
+message and how to post there. Discord can read earlier messages, and does so only when the
+rules ask for it ([how the code is split](../bot/README.md#how-the-code-is-split)).
 
 ## Around a task, on Discord and Slack
 
@@ -40,8 +46,9 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   the bot opens a thread on the request for the progress updates and the result; in a DM, or
   when it may not open a thread, the result is a reply as before.
 - **Discussion.** A message to the bot with no paper, link or task word, in a conversation that
-  holds an earlier result (a thread, a Discord DM, or a reply to the result itself), gets a
-  discussion reply. Fixed rules decide this, with no model
+  holds an earlier result (a thread, a Discord DM, a reply to the result itself, or on Discord a
+  reply in the channel to the paper's message once the paper has a result), gets a discussion
+  reply. Fixed rules decide this, with no model
   call. The reply comes from a second entry point (`backend/discuss.py`): the main model with
   read-only access to a fresh copy of the paper, no web, no skills, no fixed format, under the
   same tool policy as a review, capped by `DISCUSSION_MAX_BUDGET_USD` and
@@ -120,7 +127,7 @@ the workspace's `scratch/` folder.
 | `backend/tasks.py` | The tasks: the words that select each, its instructions, output and skills |
 | `backend/sources.py` | GitHub links and Word conversion |
 | `bot/core.py`, `bot/discord_bot.py`, `bot/teams_bot.py`, `bot/slack_bot.py` | Shared queue and file checks, and the three adapters ([bot/README.md](../bot/README.md)) |
-| `bot/chat_logic.py`, `bot/teams_logic.py`, `bot/slack_logic.py` | What the Teams and Slack bots do with a message: the shared decisions, and each platform's settings and wording |
+| `bot/chat_logic.py`, `bot/discord_logic.py`, `bot/slack_logic.py`, `bot/teams_logic.py` | What all three bots do with a message: the shared rules and the shared handler, and each platform's settings and wording |
 | `bot/replies.py` | First replies: model-written, with fixed text as the fallback and after the cutoff; the timing line |
 | `bot/reactions.py`, `bot/progress.py` | The state reaction on a request, and the progress updates with their limits |
 | `bot/discussion.py` | Discussion replies: the conversation handed to the model, one reply at a time |

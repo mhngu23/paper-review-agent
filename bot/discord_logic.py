@@ -1,10 +1,8 @@
 """The Discord side of bot/chat_logic.py: the Discord settings, wording and mention format.
 
-Free of discord.py so it runs in tests. `decide` is the shared one, set up for Discord. Discord
-is the front end that reads history, and reading costs calls, so its `Platform` says `looks_up`:
-`decide` is asked first with what the message itself shows and answers "look up" when the answer
-depends on an earlier paper, an earlier result or a link from before a restart. The adapter looks
-that up and asks again.
+Free of discord.py so it runs in tests. `decide` is the shared one, set up for Discord. Its
+`Platform` says `looks_up`: bot/chat_logic.py says what the rules then ask the adapter to look up
+in history, and when.
 
 The fixed texts that are Discord's own are here and nowhere else; bot/discord_bot.py reads them.
 """

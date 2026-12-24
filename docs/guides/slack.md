@@ -327,7 +327,8 @@ review. The rest of your message still goes along as the note.
 A reference check sends the titles, authors and DOIs of the works the paper cites to Crossref,
 DataCite, OpenAlex and arXiv, and never the paper's own text.
 
-These three tasks have unit tests only so far; none has been run against a model.
+These three tasks were run live on Slack on 2026-12-24, on one small paper
+([what has been tested](../tested.md)).
 
 ### GitHub links
 
@@ -551,7 +552,10 @@ Verified live on Slack on 2026-12-24, by a test bot posting in a public channel:
 - a private repository link (the access request);
 - "done" after it (the retry);
 - the state reactions, after the app was reinstalled with `reactions:write`: a summary request
-  got 👀 and ended with ✅.
+  got 👀 and ended with ✅;
+- the summarize, writing check and reference check tasks: "summarize this" with a zip attached,
+  then "check the references" and "check the writing" asked inside that thread with nothing
+  attached. Each first reply named the task, and each result arrived as its own file.
 
 Unit tests cover the rest: `bot/slack_logic.py` and `bot/chat_logic.py`, which decide what an
 event means and what the bot answers, are tested without Slack's SDK.
@@ -561,8 +565,7 @@ Not verified live:
 - the ⏳ and ⚠️ state reactions, offers, deadlines, reminders and the digest (unit tests only).
   Progress updates, a discussion reply and the watched line were run on 2026-12-24: see
   [what has been tested](../tested.md);
-- the summarize, writing check and reference check tasks (unit tests only; not run against a
-  model);
+- a reference check of a paper with a long reference list (the live one had one cited work);
 - a re-review asked for in a thread by someone other than the person who sent the paper (unit
   tests only; the live check above was the same person asking);
 - direct messages (a test bot can't send one) and private channels;
