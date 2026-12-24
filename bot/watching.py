@@ -109,7 +109,7 @@ EXISTS_LINE = ("By the way, I can also keep an eye on a paper after a review: te
                "remind you before a deadline and post a Monday digest. The owner of this bot can turn that on for "
                "this channel.")
 INTRODUCTION_TEXT = (
-    "Hi all. From now on I'll keep an eye on the papers I review in this channel.\n\n"
+    "From now on I'll keep an eye on the papers I review in this channel.\n\n"
     "If a paper's repo gets new commits after my review, I'll say so in its thread and offer a re-review. I won't "
     'start one on my own: someone has to reply "re-review" to me there.\n\n'
     'Working towards a submission date? Reply "deadline 15 Jan" to me in the paper\'s thread and I\'ll remind you '

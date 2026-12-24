@@ -40,7 +40,7 @@ FACTS = """\
 - There is no discussion of a result on Teams, no progress updates and no watching of papers."""
 READS = ("To follow a conversation I keep what was said to me in it and what I answered in memory until I am "
          "restarted. Nothing of it is written to disk, and of a result only that it was posted.")
-NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. Ask its owner to add you."
+NOT_ALLOWED = "You're not on my allowlist, so I can't take requests from you. Ask the bot's owner to add you."
 REREVIEW_NEEDS_PAPER = ("I can't look up earlier papers in Teams. Send the new version (the file or the "
                         "repository link) in the same message as the word \"re-review\", and I'll compare it "
                         "with my last review.")

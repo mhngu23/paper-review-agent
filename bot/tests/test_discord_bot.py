@@ -526,7 +526,7 @@ def test_dm_needs_no_mention(env):
 def test_allowlist_refusal_is_fixed_text_and_starts_no_model_call(model):
     async def scene(world, ch):
         msg = await world.send(ch.post(STRANGER, "hi, what can you do?"))
-        assert msg.said == ["Sorry, you're not on this bot's allowlist. To be added, send its owner "
+        assert msg.said == ["You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner "
                             f"your Discord user ID: `{STRANGER.id}`"]
         assert model.calls == []
     play(scene)
@@ -956,7 +956,7 @@ def test_a_request_the_queue_refuses_loses_its_eyes(env):
         for msg in (first, again, other):
             await world.handler.handle(msg)
         await settle()
-        assert "haven't finished the review of `p.pdf`" in again.said[0] and "full" in other.said[0]
+        assert "haven't finished the review of `p.pdf`" in again.said[0] and other.said[0] == chat_logic.QUEUE_FULL
         assert (first.reactions, again.reactions, other.reactions) == ([EYES], [], [])
         assert again.reacted == [EYES] and other.reacted == [EYES]
     play(scene)

@@ -91,6 +91,7 @@ ONE_PAPER = ("Please send one paper per message. If these files are one paper, z
 # Contains {noun} and {label}: the requester asks for a task while their earlier one runs or waits.
 STILL_BUSY = ("I haven't finished the {noun} of `{label}` yet, so I can't start another task for you now. "
               "Ask me again once it's posted.")
+QUEUE_FULL = "Too many papers are waiting right now, so I can't take another. Try again in a little while."
 # The requester asked where their task stands, and it ended while the message was looked at.
 JUST_ENDED = "That task has just ended. The result should be where you asked for it."
 # What a requester who asks to stop their task is told when the model's own reply cannot be used.
@@ -790,7 +791,7 @@ class Handler:
             await send(await replies.natural(fixed, said))
             return None
         except core.QueueFull:
-            await send(await replies.natural("The queue is full right now. Please try again later.", said))
+            await send(await replies.natural(QUEUE_FULL, said))
             return None
         if on_link is not None:
             on_link(None if action.kind == "review" else link, commit)

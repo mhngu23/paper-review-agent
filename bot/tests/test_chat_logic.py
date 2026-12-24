@@ -215,7 +215,7 @@ def test_on_link_is_called_once_the_queue_has_taken_the_job_and_not_for_one_it_r
 
         await world.carry_out(Action("fetch", link=LINK), on_link=on_link, finish=False)
         await world.carry_out(Action("review", file=0), [Upload("p.pdf")], uid="bob", on_link=on_link, finish=False)
-        assert links == [("alice/paper", 1)] and "queue is full" in world.said[-1]
+        assert links == [("alice/paper", 1)] and world.said[-1] == chat_logic.QUEUE_FULL
         await world.carry_out(Action("fetch", link=LINK), on_link=on_link, finish=False)    # alice again
         assert links == [("alice/paper", 1)]
         assert world.said[-1] == ("I haven't finished the review of `alice/paper` yet, so I can't start another "

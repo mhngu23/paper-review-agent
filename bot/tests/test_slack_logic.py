@@ -380,7 +380,7 @@ def test_an_empty_allowlist_means_nobody(env):
 def test_allowlist_refusal_is_fixed_text_with_the_member_id_and_no_download_or_model_call(model):
     async def scene(world):
         said = await world.get(dm(user="U9", text=f"hi {LINK}", files=[pdf()]))
-        assert said == ["Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack "
+        assert said == ["You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner your Slack "
                         "member ID: `U9`"]
         assert world.posts[0][:2] == ("D1", "100.1")
         assert model.calls == [] and world.downloads == [] and world.github.calls == [] and world.reviews == []
@@ -616,7 +616,7 @@ def test_a_request_refused_because_the_queue_is_full_loses_its_eyes(env):
         await world.front.on_event(dm(user="U1", files=[pdf()], ts="1.1"), BOT)
         await world.front.on_event(dm(user="U2", files=[pdf()], ts="1.2"), BOT)
         await settle()
-        assert "full" in world.posts[-1][2]
+        assert world.posts[-1][2] == slack_logic.chat_logic.QUEUE_FULL
         assert world.reactions == {("D1", "1.1"): [EYES], ("D1", "1.2"): []}
     play(scene)
 

@@ -395,7 +395,7 @@ def test_allowlist_refusal_is_fixed_text_and_starts_no_model_call(model):
     async def scene(world):
         world.handler.allowed_users = {"alice"}
         said = await world.send("stranger", "hi, what can you do?", [File("p.pdf")])
-        assert said == ["Sorry, you're not on this bot's allowlist. Ask its owner to add you."]
+        assert said == ["You're not on my allowlist, so I can't take requests from you. Ask the bot's owner to add you."]
         assert model.calls == [] and world.reviews == []
     play(scene)
 

@@ -382,7 +382,7 @@ Not verified:
 | What you see | Cause | What to do |
 |---|---|---|
 | `No CLIENTID set: running unauthenticated, for the Agents Playground only.` | `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID` is empty. | Expected for the local test. For Teams, fill in the four connection settings and restart. |
-| "Sorry, you're not on this bot's allowlist. Ask its owner to add you." | `TEAMS_ALLOWED_USER_IDS` is set and your Entra object ID is not in it. | The owner adds your ID and restarts the bot. |
+| "You're not on my allowlist, so I can't take requests from you. Ask the bot's owner to add you." | `TEAMS_ALLOWED_USER_IDS` is set and your Entra object ID is not in it. | The owner adds your ID and restarts the bot. |
 | "I couldn't download `name`. Channel files need extra permissions; please send it to me in a 1:1 chat." | The file was posted in a channel or group chat. | Send it in a 1:1 chat with the bot. |
 | "I can review .docx, .pdf, .tex, .zip files; `name` isn't one." | Wrong file type. | Convert it, or zip the LaTeX source. |
 | "`name` is over 20 MB." | File too large. | Send a zip of just the paper, or a repository link. |
@@ -393,6 +393,6 @@ Not verified:
 | "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | The owner renews `GITHUB_TOKEN` or runs `gh auth login`. |
 | "I can't see `owner/repo`." or, after you said "done", "I still can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
 | "I don't have a repository link from you that's waiting on an invitation." | You said "done", but the bot restarted since the access request, or there was none. | Send the link again. |
-| "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
+| "Too many papers are waiting right now, so I can't take another. Try again in a little while." | Five reviews are already waiting. | Try again later. |
 | "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
 | "Review incomplete" and "... something went wrong on my side.", with `SkillsetError` in the log | The default skills are missing or differ from the pinned versions. | The owner restores the bundled skills with `git checkout -- skills/default`, then runs `python scripts/sync_skills.py` to confirm. |

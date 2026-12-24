@@ -573,7 +573,7 @@ with `DISCORD_READ_UNADDRESSED` on.
 
 | What you see | Cause | What to do |
 |---|---|---|
-| "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID" | Your ID is not in `DISCORD_ALLOWED_USER_IDS`. | Send the owner the ID in the reply. The owner adds it and restarts the bot. |
+| "You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner your Discord user ID" | Your ID is not in `DISCORD_ALLOWED_USER_IDS`. | Send the owner the ID in the reply. The owner adds it and restarts the bot. |
 | No reply at all in a server | The message did not mention the bot, the channel is not in `DISCORD_ALLOWED_CHANNEL_IDS`, or the bot is not running. | Mention the bot, use an allowed channel, or check the bot's console. |
 | "I can review .docx, .pdf, .tex, .zip files; `name` isn't one." | Wrong file type. | Convert it, or zip the LaTeX source. |
 | "`name` is over 20 MB." | File too large. | Send a zip of just the paper, or a repository link. |
@@ -584,7 +584,7 @@ with `DISCORD_READ_UNADDRESSED` on.
 | "GitHub rejected the bot's token, so I can't open repos right now." | `GITHUB_TOKEN` or the `gh` login has expired or is wrong. | The owner renews `GITHUB_TOKEN` or runs `gh auth login`. |
 | "I can't see `owner/repo`." or, after you said "done", "I still can't see `owner/repo`." for a repository you invited the bot to | The invitation went to a different account, or the repository belongs to the bot account and you are not the owner. | Invite the account named in the reply. For a repository the bot account owns, only the owner can request it. |
 | "Private repos aren't set up on this bot" | The PC has no `GITHUB_TOKEN` and no `gh` login. | Send a zip, or the owner sets up a bot account. |
-| "The queue is full right now. Please try again later." | Five reviews are already waiting. | Try again later. |
+| "Too many papers are waiting right now, so I can't take another. Try again in a little while." | Five reviews are already waiting. | Try again later. |
 | "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
 | No reaction on a request | The bot lacks *Add Reactions* in that channel. The console says `could not react in Discord channel ...` once. | The owner adds the permission ([how](#if-the-bot-is-already-in-your-server)). The task runs either way. |
 | The result is a reply in the channel, with no thread and no progress updates | The bot lacks *Create Public Threads* or *Send Messages in Threads* there. | The owner adds the permissions ([how](#if-the-bot-is-already-in-your-server)). |

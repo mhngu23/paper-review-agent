@@ -92,7 +92,7 @@ READS_ALL = ("The owner has switched on reading along: when I write a reply I al
              "wrote in the thread or channel without mentioning me, and nobody else's messages. I store none of them.")
 # The opt-in to count what allowlisted members say without addressing the bot (docs/adr/0001).
 READS_ALL_SETTING = "SLACK_READ_UNADDRESSED"
-NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID: `{id}`"
+NOT_ALLOWED = "You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner your Slack member ID: `{id}`"
 REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper here to work on again. Send the new version (the "
                         "file or the repository link) in the same message as the word \"re-review\", and I'll "
                         "compare it with my last review.")

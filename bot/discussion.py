@@ -41,7 +41,7 @@ DiscussFn = Callable[..., Awaitable[DiscussionReply]]
 # raise: the reply is then written from the conversation alone.
 PaperFn = Callable[[Path], Awaitable[Path | None]]
 
-SORRY = "Sorry, I couldn't write a reply just now. Please ask me again in a moment."
+SORRY = "I couldn't write a reply just now. Ask me again in a moment."
 LEFT_OUT = "(earlier messages are left out)"
 CUT = " (cut)"
 

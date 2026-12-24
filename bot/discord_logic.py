@@ -40,7 +40,7 @@ READS_ALL = ("The owner has switched on reading along: when I write a reply I al
 # The opt-in to count what allowlisted members say without addressing the bot (docs/adr/0001). It
 # needs the Message Content intent, which the adapter asks Discord for only when this is on.
 READS_ALL_SETTING = "DISCORD_READ_UNADDRESSED"
-NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
+NOT_ALLOWED = "You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")
 NO_PAPER_IN_REPLY = ("I couldn't find a paper in the message you replied to. Reply to the "
