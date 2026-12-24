@@ -59,8 +59,24 @@ def logged():
     return []
 
 
-def start(state, commits, logged):
-    return Watching(state, latest_commit=commits, log=logged.append)
+class Counts:
+    """A fake commit count: maps a repository to the number of commits between two commits, or to
+    an exception to raise. Without an entry the count is 1. Records what was asked."""
+
+    def __init__(self, **count):
+        self.count = {name.replace("__", "/"): value for name, value in count.items()}
+        self.asked = []
+
+    def __call__(self, repository, base, head):
+        self.asked.append((repository, base, head))
+        value = self.count.get(repository, 1)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+
+def start(state, commits, logged, counts=None):
+    return Watching(state, latest_commit=commits, commits_since=counts or Counts(), log=logged.append)
 
 
 def record(w, now=DAY1, *, thread="T1", channel="C1", repository="alice/paper", branch=None,
@@ -106,7 +122,7 @@ def test_a_re_review_clears_the_offer_so_a_later_commit_is_offered_again(state, 
     record(w, DAY1 + timedelta(days=2))          # the re-review, of "bbb"
     assert w.tick(DAY1 + timedelta(days=3)) == [], "the re-review covered that commit"
     commits.head["alice/paper"] = "ccc"
-    due = w.tick(DAY1 + timedelta(days=4))
+    due = w.tick(DAY1 + timedelta(days=5))
     assert [d.kind for d in due] == [watching.OFFER]
     assert "26 Dec 2026" in due[0].text, "the offer names the date of the latest review"
 
@@ -277,7 +293,8 @@ def test_the_file_holds_no_text_from_the_review(state, logged):
     (paper,) = json.loads(raw)["papers"]
     assert set(paper) == {"platform", "channel", "thread", "name", "repository", "branch", "commit_reviewed",
                           "last_commit", "reviewed_at", "major_issues", "link", "deadline", "reminders_sent",
-                          "offer_outstanding", "last_message_day"}
+                          "offer_outstanding", "last_message_day", "commits_since",
+                          "digest_pending"}
     assert paper["major_issues"] == 3
     assert paper["reviewed_at"] == "2026-12-24T10:00:00+07:00"
     assert not list(state.parent.glob("*.tmp")), "the temporary file was replaced into place"
@@ -407,3 +424,365 @@ def test_without_credentials_nothing_is_asked_and_nothing_is_dropped(monkeypatch
         watching.github_latest_commit("alice/paper", None)
     assert not isinstance(raised.value, Unreadable)
     assert gh.calls == []
+
+
+# ---------- setting a deadline ----------
+
+def watched(state, logged, commits=None, counts=None):
+    w = start(state, commits or Commits(alice__paper="aaa"), logged, counts)
+    record(w)
+    return w
+
+
+def deadline(w, words, now=DAY1, thread="T1"):
+    return w.set_deadline("slack", "C1", thread, words, now)
+
+
+@pytest.mark.parametrize("words, read_back", [
+    ("15 Jan", "Friday 15 January 2027"),
+    ("15 January 2027", "Friday 15 January 2027"),
+    ("Jan 15", "Friday 15 January 2027"),
+    ("2027-01-15", "Friday 15 January 2027"),
+    ("  15th of jan,  ", "Friday 15 January 2027"),
+    ("January 15, 2027.", "Friday 15 January 2027"),
+    ("31 Dec", "Thursday 31 December 2026"),
+    ("24 Dec", "Thursday 24 December 2026"),          # today is not in the past
+    ("23 Dec", "Thursday 23 December 2027"),          # no year: the next occurrence
+    ("29 Feb", "Tuesday 29 February 2028"),
+])
+def test_a_deadline_is_read_back_in_full(state, logged, words, read_back):
+    w = watched(state, logged)
+    said = deadline(w, words)
+    assert read_back in said and "alice/paper" in said
+    assert json.loads(state.read_text(encoding="utf-8"))["papers"][0]["deadline"] is not None
+
+
+@pytest.mark.parametrize("words", ["", "soon", "next friday", "31 Feb", "15 Janvier", "2027-13-01", "15/01/2027",
+                                   "15 Jan 27", "Jan", "0 Jan"])
+def test_a_date_that_cannot_be_read_gets_the_accepted_forms(state, logged, words):
+    w = watched(state, logged)
+    said = deadline(w, words)
+    for form in ("15 Jan", "15 January 2027", "Jan 15", "2027-01-15"):
+        assert f"`{form}`" in said
+    assert json.loads(state.read_text(encoding="utf-8"))["papers"][0]["deadline"] is None
+
+
+@pytest.mark.parametrize("words", ["15 January 2026", "2026-12-23", "Dec 23 2026"])
+def test_a_deadline_in_the_past_is_refused(state, logged, words):
+    w = watched(state, logged)
+    deadline(w, "15 Jan")
+    said = deadline(w, words)
+    assert "in the past" in said and "2026" in said
+    assert json.loads(state.read_text(encoding="utf-8"))["papers"][0]["deadline"] == "2027-01-15", "the old one stays"
+
+
+def test_a_deadline_needs_a_watched_paper_in_the_thread(state, logged):
+    w = watched(state, logged)
+    said = deadline(w, "15 Jan", thread="T9")
+    assert "No paper is watched in this thread" in said
+
+
+def test_the_date_is_read_in_english_whatever_the_machines_locale(state, logged, monkeypatch):
+    import time
+    monkeypatch.setattr(time, "strftime", lambda *a, **k: pytest.fail("the locale was asked"))
+    monkeypatch.setattr(time, "strptime", lambda *a, **k: pytest.fail("the locale was asked"))
+    assert "Friday 15 January 2027" in deadline(watched(state, logged), "15 JANUARY")
+
+
+# ---------- reminders ----------
+
+def at(month, day, hour=9, minute=0, year=2027):
+    return datetime(year, month, day, hour, minute, tzinfo=TZ)
+
+
+def kinds(due):
+    return [d.kind for d in due]
+
+
+def reminders(due):
+    return [d for d in due if d.kind == watching.REMINDER]
+
+
+def test_reminders_come_at_nine_seven_and_two_days_before(state, logged):
+    w = watched(state, logged)
+    record(w, at(1, 5, 8))                       # keeps it watched to the deadline; 3 major issues
+    deadline(w, "20 Jan", at(1, 5, 8))
+    assert reminders(w.tick(at(1, 13, 8, 59))) == []
+
+    (seven,) = reminders(w.tick(at(1, 13, 9, 0)))
+    assert (seven.platform, seven.channel, seven.thread) == ("slack", "C1", "T1")
+    assert "`alice/paper`" in seven.text and "in 7 days" in seven.text and "Wednesday 20 January 2027" in seven.text
+    assert "3 major issues" in seven.text and "5 Jan 2027" in seven.text
+    assert "has not changed" in seven.text
+    assert '"re-review"' in seven.text and "this thread" in seven.text
+
+    assert reminders(w.tick(at(1, 13, 15))) == [], "each reminder once"
+    assert reminders(w.tick(at(1, 18, 8))) == []
+    (two,) = reminders(w.tick(at(1, 18, 9)))
+    assert "in 2 days" in two.text
+    for later in (at(1, 18, 15), at(1, 19, 9), at(1, 20, 9), at(1, 21, 9)):
+        assert reminders(w.tick(later)) == []
+
+
+def test_a_reminder_says_when_the_repository_changed_and_leaves_out_what_is_not_known(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = start(state, commits, logged)
+    record(w, at(1, 5, 8), review="The review was cut short.")
+    record(w, at(1, 5, 8), thread="T2", repository=None, name="draft-v3.pdf")
+    deadline(w, "20 Jan", at(1, 5, 8))
+    deadline(w, "20 Jan", at(1, 5, 8), thread="T2")
+    commits.head["alice/paper"] = "bbb"
+    repo, file = sorted(reminders(w.tick(at(1, 13, 9))), key=lambda d: d.thread)
+    assert "has changed since" in repo.text and "major issue" not in repo.text
+    assert "3 major issues" in file.text and "changed" not in file.text
+
+
+def test_a_reminder_found_less_than_a_day_late_is_sent_and_an_older_one_never(state, logged):
+    w = watched(state, logged)
+    record(w, at(1, 5, 8))
+    deadline(w, "20 Jan", at(1, 5, 8))
+    (late,) = reminders(w.tick(at(1, 14, 8, 59)))            # 23 h 59 min late
+    assert "in 6 days" in late.text
+
+    assert reminders(w.tick(at(1, 19, 9, 0))) == [], "the 2-day reminder is a full day late: skipped"
+    assert reminders(w.tick(at(1, 19, 9, 1))) == []
+    assert json.loads(state.read_text(encoding="utf-8"))["papers"][0]["reminders_sent"] == [7, 2], "marked"
+
+
+def test_a_reminder_is_sent_once_across_a_restart(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = watched(state, logged, commits)
+    record(w, at(1, 5, 8))
+    deadline(w, "20 Jan", at(1, 5, 8))
+    assert len(reminders(w.tick(at(1, 13, 9)))) == 1
+    again = start(state, commits, logged)
+    assert reminders(again.tick(at(1, 13, 10))) == []
+    assert len(reminders(start(state, commits, logged).tick(at(1, 18, 12)))) == 1, "sent at start, 3 hours late"
+
+
+def test_a_new_deadline_replaces_the_old_one_and_its_reminders_start_over(state, logged):
+    w = watched(state, logged)
+    record(w, at(1, 5, 8))
+    deadline(w, "20 Jan", at(1, 5, 8))
+    assert len(reminders(w.tick(at(1, 13, 9)))) == 1
+    said = deadline(w, "27 Jan", at(1, 14, 12))
+    assert "Wednesday 27 January 2027" in said and "20 Jan 2027" in said
+    assert reminders(w.tick(at(1, 18, 9))) == [], "nothing for the old deadline"
+    (seven,) = reminders(w.tick(at(1, 20, 9)))
+    assert "in 7 days" in seven.text
+    assert len(reminders(w.tick(at(1, 25, 9)))) == 1
+
+
+def test_a_deadline_set_after_a_reminder_time_does_not_send_that_reminder(state, logged):
+    w = watched(state, logged)
+    record(w, at(1, 5, 8))
+    said = deadline(w, "20 Jan", at(1, 13, 12))               # three hours after the 7-day time
+    assert "2 days before" in said and "7" not in said.split("2027")[-1]
+    assert reminders(w.tick(at(1, 13, 15))) == []
+    assert len(reminders(w.tick(at(1, 18, 9)))) == 1
+    assert "no reminder" in deadline(w, "20 Jan", at(1, 19, 12))
+
+
+def test_a_reminder_wins_over_an_offer_on_the_same_day_and_the_offer_follows(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = watched(state, logged, commits)
+    record(w, at(1, 5, 8))
+    deadline(w, "20 Jan", at(1, 5, 8))
+    commits.head["alice/paper"] = "bbb"
+    due = w.tick(at(1, 13, 9))
+    assert kinds(due) == [watching.REMINDER] and "has changed" in due[0].text
+    assert w.tick(at(1, 13, 15)) == []
+    assert kinds(w.tick(at(1, 14, 3))) == [watching.OFFER]
+
+
+def test_a_reminder_waits_when_an_offer_went_out_that_day(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = watched(state, logged, commits)
+    record(w, at(1, 5, 8))
+    deadline(w, "20 Jan", at(1, 5, 8))
+    commits.head["alice/paper"] = "bbb"
+    assert kinds(w.tick(at(1, 13, 3))) == [watching.OFFER]
+    assert w.tick(at(1, 13, 9)) == [], "one unprompted message per watched paper per day"
+    assert w.tick(at(1, 13, 21)) == []
+    (late,) = w.tick(at(1, 14, 3))
+    assert late.kind == watching.REMINDER and "in 6 days" in late.text
+
+
+def test_stop_watching_and_the_30_days_end_the_reminders(state, logged):
+    w = watched(state, logged)
+    record(w, at(1, 5, 8))
+    record(w, at(1, 5, 8), thread="T2")
+    deadline(w, "20 Jan", at(1, 5, 8))
+    deadline(w, "20 Jan", at(1, 5, 8), thread="T2")
+    w.stop("slack", "C1", "T1")
+    assert [d.thread for d in reminders(w.tick(at(1, 13, 9)))] == ["T2"]
+
+    deadline(w, "15 Feb", at(1, 14, 9), thread="T2")          # its reminders fall after the 30 days
+    assert w.tick(at(2, 8, 9)) == [] and w.tick(at(2, 13, 9)) == []
+
+
+def test_nine_is_nine_in_the_zone_of_the_time_given(state, logged):
+    w = watched(state, logged)
+    record(w, at(1, 5, 8))
+    deadline(w, "20 Jan", at(1, 5, 8))
+    utc = timezone.utc
+    assert reminders(w.tick(datetime(2027, 1, 13, 8, 59, tzinfo=utc))) == [], "08:59 there, though 15:59 at +07:00"
+    assert len(reminders(w.tick(datetime(2027, 1, 13, 9, 0, tzinfo=utc)))) == 1
+
+
+# ---------- the digest ----------
+
+MONDAY = datetime(2026, 12, 28, 9, 0, tzinfo=TZ)
+
+
+def digests(due):
+    return [d for d in due if d.kind == watching.DIGEST]
+
+
+def test_the_monday_digest_lists_the_watched_papers_of_a_channel_that_changed(state, logged):
+    commits = Commits(alice__paper="aaa", bob__thesis="xxx", carol__notes="ppp")
+    counts = Counts(alice__paper=4)
+    w = start(state, commits, logged, counts)
+    record(w)
+    record(w, thread="T2", repository=None, name="draft-v3.pdf", review="cut short", link=LINK + "2")
+    record(w, thread="T3", channel="C2", repository="bob/thesis", name="bob/thesis")
+    deadline(w, "15 Jan", DAY1 + timedelta(hours=1))
+    commits.head["alice/paper"] = "bbb"
+    assert digests(w.tick(MONDAY - timedelta(minutes=1))) == []
+
+    one, two = sorted(digests(w.tick(MONDAY)), key=lambda d: d.channel)
+    assert (one.platform, one.channel, one.thread) == ("slack", "C1", ""), "posted in the channel, not a thread"
+    assert (two.channel, two.thread) == ("C2", "")
+    first, second = [line for line in one.text.splitlines() if "`" in line]
+    for part in ("`alice/paper`", "24 Dec 2026", "3 major issues", "4 commits since", "15 Jan 2027", LINK):
+        assert part in first
+    for part in ("`draft-v3.pdf`", "24 Dec 2026", LINK + "2"):
+        assert part in second
+    assert "major" not in second and "commit" not in second and "deadline" not in second
+    assert "`bob/thesis`" in two.text and "no commits since" in two.text and "alice" not in two.text
+    assert counts.asked == [("alice/paper", "aaa", "bbb")], "counted once, and only where the commit moved"
+
+
+def test_commits_that_cannot_be_counted_are_named_without_a_number(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = start(state, commits, logged, Counts(alice__paper=OSError("down")))
+    record(w)
+    commits.head["alice/paper"] = "bbb"
+    (digest,) = digests(w.tick(MONDAY))
+    assert "new commits since" in digest.text and not any(ch.isdigit() for ch in digest.text.split("since")[1][:3])
+
+
+def test_one_commit_is_counted_in_the_singular(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = start(state, commits, logged, Counts(alice__paper=1))
+    record(w)
+    commits.head["alice/paper"] = "bbb"
+    assert "1 commit since" in digests(w.tick(MONDAY))[0].text
+
+
+def test_no_digest_in_a_week_where_nothing_changed(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = watched(state, logged, commits)
+    assert len(digests(w.tick(MONDAY))) == 1, "the review itself"
+    assert digests(w.tick(MONDAY + timedelta(hours=6))) == [], "one digest a week"
+    assert digests(w.tick(MONDAY + timedelta(days=7))) == [], "nothing changed since the previous digest"
+
+    commits.head["alice/paper"] = "bbb"
+    w.tick(MONDAY + timedelta(days=8))                        # the offer
+    assert len(digests(w.tick(MONDAY + timedelta(days=14)))) == 1
+
+
+@pytest.mark.parametrize("change", ["deadline", "reminder", "re-review"])
+def test_a_deadline_change_a_reminder_or_a_re_review_puts_a_paper_in_the_next_digest(state, logged, change):
+    w = watched(state, logged)
+    if change == "reminder":
+        deadline(w, "10 Jan")                                 # set before this week's digest
+    assert len(digests(w.tick(MONDAY))) == 1
+    if change == "deadline":
+        deadline(w, "20 Jan", MONDAY + timedelta(days=1))
+    elif change == "re-review":
+        record(w, MONDAY + timedelta(days=1))
+    else:
+        assert len(reminders(w.tick(MONDAY + timedelta(days=6)))) == 1     # 3 Jan 09:00, 7 days before
+    (digest,) = digests(w.tick(MONDAY + timedelta(days=7)))
+    assert "`alice/paper`" in digest.text
+
+
+def test_a_digest_found_less_than_a_day_late_is_sent_and_an_older_one_never(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = watched(state, logged, commits)
+    assert len(digests(w.tick(MONDAY + timedelta(hours=23, minutes=59)))) == 1
+
+    record(w, MONDAY + timedelta(days=2))
+    assert digests(w.tick(MONDAY + timedelta(days=8))) == [], "a day late: this week's digest is skipped"
+    assert digests(start(state, commits, logged).tick(MONDAY + timedelta(days=8, hours=6))) == []
+    (digest,) = digests(w.tick(MONDAY + timedelta(days=14)))
+    assert "30 Dec 2026" in digest.text, "what changed is carried to the next digest"
+
+
+def test_a_digest_is_sent_once_across_a_restart(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = watched(state, logged, commits)
+    assert len(digests(w.tick(MONDAY))) == 1
+    assert digests(start(state, commits, logged).tick(MONDAY + timedelta(hours=2))) == []
+
+
+def test_a_paper_reviewed_after_nine_on_monday_waits_for_the_next_digest(state, logged):
+    w = start(state, Commits(alice__paper="aaa"), logged)
+    record(w, MONDAY + timedelta(hours=1))
+    assert digests(w.tick(MONDAY + timedelta(hours=3))) == []
+    assert len(digests(w.tick(MONDAY + timedelta(days=7)))) == 1
+
+
+def test_a_paper_no_longer_watched_has_no_digest_entry(state, logged):
+    w = watched(state, logged)
+    record(w, thread="T2", name="bob/thesis")
+    w.stop("slack", "C1", "T1")
+    (digest,) = digests(w.tick(MONDAY))
+    assert "bob/thesis" in digest.text and "alice/paper" not in digest.text
+    w.stop("slack", "C1", "T2")
+    record(w, MONDAY + timedelta(days=1), thread="T3")
+    w.stop("slack", "C1", "T3")
+    assert w.tick(MONDAY + timedelta(days=7)) == []
+
+
+def test_an_offer_for_a_paper_in_the_digest_waits_a_day_but_a_reminder_does_not(state, logged):
+    commits = Commits(alice__paper="aaa", bob__thesis="xxx")
+    w = watched(state, logged, commits)
+    record(w, thread="T2", repository="bob/thesis", name="bob/thesis")
+    deadline(w, "4 Jan", DAY1, thread="T2")                   # its 7-day reminder is due with the digest
+    commits.head["alice/paper"] = "bbb"
+    due = w.tick(MONDAY)
+    assert sorted(kinds(due)) == [watching.DIGEST, watching.REMINDER]
+    assert kinds(w.tick(MONDAY + timedelta(hours=6))) == []
+    assert kinds(w.tick(MONDAY + timedelta(hours=18))) == [watching.OFFER]
+
+
+def test_the_file_holds_no_text_from_a_review_after_deadlines_and_digests(state, logged):
+    commits = Commits(alice__paper="aaa")
+    w = watched(state, logged, commits, Counts(alice__paper=2))
+    deadline(w, "4 Jan")
+    commits.head["alice/paper"] = "bbb"
+    assert len(w.tick(MONDAY)) == 2
+    raw = state.read_text(encoding="utf-8")
+    for words in ("zebra", "Sparse Probes", "baseline", "untuned", "variance", "Major issues", "typo", "due in"):
+        assert words not in raw
+    data = json.loads(raw)
+    assert data["channels"] == {"slack/C1": {"digest_done": "2026-12-28"}}
+    assert data["papers"][0]["deadline"] == "2027-01-04" and data["papers"][0]["commits_since"] == 2
+
+
+# ---------- the real commit count, with GitHub replaced ----------
+
+def test_commits_since_are_counted_by_one_compare_call_as_the_bot_account(monkeypatch):
+    gh = FakeApi(monkeypatch, {"/repos/alice/paper/compare/aaa...bbb": (200, {"ahead_by": 4, "status": "ahead"})})
+    assert watching.github_commits_since("alice/paper", "aaa", "bbb") == 4
+    assert gh.calls == [("GET", "/repos/alice/paper/compare/aaa...bbb", "test-token")]
+
+
+@pytest.mark.parametrize("answer", [(404, None), (200, {"status": "ahead"}), (200, {"ahead_by": True}),
+                                    watching.sources.SourceError("I couldn't reach GitHub: timeout")])
+def test_a_count_github_does_not_give_is_an_error_not_a_guess(monkeypatch, answer):
+    FakeApi(monkeypatch, {"/repos/alice/paper/compare/aaa...bbb": answer})
+    with pytest.raises(Exception):
+        watching.github_commits_since("alice/paper", "aaa", "bbb")
