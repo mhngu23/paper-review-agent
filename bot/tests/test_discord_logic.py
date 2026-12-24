@@ -86,7 +86,7 @@ def test_a_bare_mention_gets_the_help_text_and_asks_for_no_lookup():
 
 # ---------- which earlier review a task is compared with ----------
 
-def test_a_new_paper_sent_as_a_reply_to_a_review_is_compared_with_that_review_without_a_re_review_word():
+def test_a_new_paper_sent_as_a_reply_to_a_review_is_compared_with_that_review_without_the_re_review_words():
     action = decide("new version", [PDF], reply_to=REVIEW)
     assert (action.kind, action.rereview, action.no_previous) == ("review", True, False)
     assert decide(f"here {LINK}", [], reply_to=REVIEW).rereview is True
@@ -215,7 +215,7 @@ def test_a_bare_mention_where_an_earlier_result_is_gets_the_help_text():
     assert decide(f"<@{ME}>", [], bot_name=ME, earlier_result=True).text == PLATFORM.help
 
 
-def test_a_re_review_word_or_a_task_word_is_never_a_discussion():
+def test_the_re_review_words_or_a_task_word_are_never_a_discussion():
     for text in ("re-review", "summarize it", "check it again"):
         assert needs(decide(text, [], earlier_result=True)) == EARLIER_PAPER
 
@@ -248,7 +248,7 @@ def test_the_same_reply_to_a_paper_that_has_no_result_yet_starts_the_task_with_t
 
 @pytest.mark.parametrize("text", ["", "summarize it", "check the references", "re-review", "check it again",
                                   "look at this once more", "re-review, the baseline is in Table 2 now"])
-def test_a_reply_to_a_paper_with_no_words_a_task_word_or_a_re_review_command_is_the_task_whatever_result_it_has(text):
+def test_a_reply_to_a_paper_with_no_words_a_task_word_or_the_re_review_words_is_the_task_whatever_result_it_has(text):
     # Nothing to discuss, so the front end is not even asked whether the paper has a result.
     assert needs(decide(text, [], reply_to=MESSAGE)) == EARLIER_PAPER
     action = decide(text, [PDF], earlier_file=True, reply_to=MESSAGE, earlier_result=True, looked_up=[EARLIER_PAPER])
@@ -268,7 +268,7 @@ def test_a_bare_reply_to_a_paper_reviews_it():
     assert (action.kind, action.file, action.note, action.task) == ("review", 0, None, "review")
 
 
-def test_a_reply_to_a_paper_is_compared_with_the_earlier_review_of_it_without_a_re_review_word():
+def test_a_reply_to_a_paper_is_compared_with_the_earlier_review_of_it_without_the_re_review_words():
     looked = [EARLIER_RESULT, EARLIER_PAPER]
     again = decide("focus on the proofs", [PDF], earlier_file=True, reply_to=MESSAGE, remembered=True, looked_up=looked)
     assert (again.kind, again.rereview, again.no_previous) == ("review", True, False)

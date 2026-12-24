@@ -270,7 +270,7 @@ def test_logging_never_raises_whatever_the_text_or_the_console(monkeypatch):
 # ---------- the re-review words: one rule for every front end ----------
 
 BOTH = pytest.mark.parametrize("decide_for", [slack_logic.decide, teams_logic.decide], ids=["slack", "teams"])
-COMMANDS = ["re-review", "re-check", "review this", "check it again", "look at this once more", "and again",
+RE_REVIEW_WORDS = ["re-review", "re-check", "review this", "check it again", "look at this once more", "and again",
             "try again", "Check it again, please.", "please review this", "re-review please",
             "could you re-check the proof in section 3?"]
 SENTENCES = ["In your review it says the baseline is missing, but it is in Table 2",
@@ -280,8 +280,8 @@ SENTENCES = ["In your review it says the baseline is missing, but it is in Table
 
 
 @BOTH
-@pytest.mark.parametrize("text", COMMANDS)
-def test_a_short_command_with_a_new_version_is_a_re_review(decide_for, text):
+@pytest.mark.parametrize("text", RE_REVIEW_WORDS)
+def test_the_re_review_words_with_a_new_version_are_a_re_review(decide_for, text):
     action = decide_for(text, [PDF], remembered=True)
     assert (action.kind, action.task, action.rereview) == ("review", "review", True)
 
@@ -293,8 +293,8 @@ def test_a_sentence_that_only_talks_about_the_review_or_asks_a_question_is_no_re
     assert (action.kind, action.rereview, action.no_previous) == ("review", False, False)
 
 
-@pytest.mark.parametrize("text", COMMANDS)
-def test_a_short_command_with_nothing_attached_is_a_re_review_of_the_earlier_paper(text):
+@pytest.mark.parametrize("text", RE_REVIEW_WORDS)
+def test_the_re_review_words_with_nothing_attached_are_a_re_review_of_the_earlier_paper(text):
     action = decide(text, [], earlier_result=True, remembered=True, earlier_link=slack_logic.core.find_github_link(LINK))
     assert (action.kind, action.task, action.rereview) == ("fetch", "review", True)
 
@@ -306,8 +306,8 @@ def test_a_sentence_about_the_review_is_a_discussion_where_an_earlier_result_is(
 
 
 @BOTH
-@pytest.mark.parametrize("text", [c for c in COMMANDS if c != "try again"])
-def test_a_short_command_with_no_paper_to_be_found_asks_for_the_new_version(decide_for, text):
+@pytest.mark.parametrize("text", [c for c in RE_REVIEW_WORDS if c != "try again"])
+def test_the_re_review_words_with_no_paper_to_be_found_ask_for_the_new_version(decide_for, text):
     module = slack_logic if decide_for is slack_logic.decide else teams_logic
     action = decide_for(text, [], remembered=True)
     assert (action.kind, action.text) == ("say", module.PLATFORM.rereview_needs_paper)

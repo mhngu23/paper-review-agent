@@ -2,8 +2,12 @@
 
 Driven with the fake messages of test_discord_bot.py, which here also note every read the
 handler makes: a walk through a channel's or thread's history, a message or a thread fetched by
-ID, a file of an earlier message downloaded. The numbers are what the handler read on commit
-655c841, before it decided through bot/discord_logic.py. A change that reads more fails here.
+ID, a file of an earlier message downloaded. The numbers are what the handler read before it
+decided through bot/discord_logic.py, with one exception: a reply with words to a paper whose
+thread holds no complete result reads that thread once more than it did (four walks, not three).
+Since a question written as a reply to a paper became a discussion, the thread is read to see
+whether the paper has a result, and then again for an earlier review. A change that reads more
+than these numbers fails here.
 """
 
 import asyncio
@@ -169,8 +173,8 @@ def test_a_reply_to_a_paper_reads_no_more_than_before(seen):
 
 
 def test_a_question_as_a_reply_to_a_paper_that_has_a_result_reads_its_thread_once(seen):
-    # Until ticket 06 this message ("focus on the method" as a reply to the paper) started a
-    # re-review, which read the same: the thread once for the review, and the review's file.
+    # Before a question as a reply to a paper was a discussion, this message started a re-review,
+    # which read the same: the thread once for the review, and the review's file.
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         del seen[:]
@@ -190,9 +194,9 @@ def test_a_reply_with_words_to_a_paper_that_has_no_thread_reads_no_more_than_bef
 
 
 def test_a_reply_with_words_to_a_paper_whose_thread_holds_no_result_reads_that_thread_once_more(seen):
-    # The one case that reads more since ticket 06: the thread on the paper is read to see
-    # whether the paper has a result (it has only a failed one), then again for an earlier
-    # review, as before. Before ticket 06 (6694bd9) it read {"history": 3}.
+    # The one case that reads more than before (it read {"history": 3}): the thread on the paper
+    # is read to see whether the paper has a result (it has only a failed one), then again for an
+    # earlier review.
     async def scene(world, ch):
         world.fail_next = True
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))

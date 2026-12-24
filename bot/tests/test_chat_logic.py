@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chat_logic  # noqa: E402
 import core  # noqa: E402
 import replies  # noqa: E402
+import slack_logic  # noqa: E402
 import teams_logic  # noqa: E402
 from chat_logic import Action  # noqa: E402
 
@@ -132,6 +133,26 @@ def test_no_copy_is_left_when_a_file_cannot_save_itself(env):
     play(scene)
 
 
+@pytest.mark.parametrize("error", [core.SourceError("GitHub didn't answer."), core.AccessNeeded(LINK, "review-bot"),
+                                   RuntimeError("bad archive")])
+def test_no_copy_is_left_when_the_fetch_fails_after_it_wrote_something(env, error):
+    async def scene(world):
+        def broken(link, dest, *, requester_is_owner=False):
+            (Path(dest) / "repo-download.zip").write_bytes(b"PK the paper")
+            raise error
+        world.handler.fetch = broken
+        before, states = inboxes(), []
+        try:
+            await world.carry_out(Action("fetch", link=LINK), on_state=states.append)
+        except RuntimeError:
+            assert world.said == []                   # an unexpected error is not explained away
+        else:
+            assert world.said == [str(error)]
+        assert inboxes() == before and world.reviews == []
+        assert states == [core.RECEIVED, core.DROPPED]
+    play(scene)
+
+
 def test_the_front_end_is_told_of_an_access_request_before_it_is_sent_and_nothing_is_remembered(env):
     async def scene(world):
         await world.carry_out(Action("fetch", link=LINK), on_access_needed=lambda: world.events.append("needed"))
@@ -178,6 +199,7 @@ def test_the_first_reply_to_a_requesters_first_task_ends_with_the_platforms_cons
 
 def test_the_consent_note_of_teams_and_slack_is_the_shared_one_after_an_empty_line():
     assert teams_logic.PLATFORM.consent == "\n\n" + chat_logic.CONSENT_NOTE
+    assert slack_logic.PLATFORM.consent == "\n\n" + chat_logic.CONSENT_NOTE
 
 
 def test_on_link_is_called_once_the_queue_has_taken_the_job_and_not_for_one_it_refuses(env):

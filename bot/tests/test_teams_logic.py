@@ -292,6 +292,19 @@ def test_private_repository_gets_an_access_request_and_done_retries_it_as_a_norm
     play(scene)
 
 
+@pytest.mark.parametrize("words", ["done, re-review", "ok try again"])
+def test_a_note_that_says_done_and_re_review_retries_the_link_that_waits_as_it_was_asked_for(env, words):
+    async def scene(world):
+        await world.send("alice", "", [File("old.pdf")])           # an earlier review is remembered
+        await world.send("alice", f"<at>Bot</at> {LINK} focus on the method")
+        world.github.visible.add("alice/paper")
+        said = await world.send("alice", words)
+        assert [(r["paper"], r["note"], r["previous"]) for r in world.reviews][1:] == [
+            ("repo.zip", "focus on the method", None)]
+        assert len(said) == 1 and teams_logic.NO_EARLIER_REVIEW not in said[0]
+    play(scene)
+
+
 def test_done_when_the_repository_is_still_invisible_asks_again(env):
     async def scene(world):
         await world.send("alice", LINK)
