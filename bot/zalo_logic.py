@@ -61,17 +61,16 @@ READS = ("To follow a conversation I keep what was said to me in it and what I a
          "restarted. Nothing of it is written to disk, and of a result only that it was posted.")
 NOT_ALLOWED = ("You're not on my allowlist, so I can't take requests from you. Ask the bot's owner to add your "
                "Zalo ID: `{id}`.")
-NEEDS_PAPER = ("Send me the paper next, as a file or a GitHub link, and I'll do that with it. For a re-review, send "
-               "the new version.")
+NEEDS_PAPER = "Send me the paper now, as a file or a GitHub link, and I'll do that. For a re-review, send the new version."
 CANT_DOWNLOAD = "I couldn't download `{name}` from Zalo. Please send the file again, or a GitHub link."
-HELD = ("Got `{name}`. I'll start a full review in about {seconds:.0f} seconds. If you'd rather have a summary, a "
-        "writing check or a reference check, or want me to focus on something, tell me now.")
+HELD = ("Got `{name}`. I'll start a full review in about {seconds:.0f} seconds. Want a summary, a writing check or a "
+        "reference check instead, or a focus on one part? Tell me now.")
 NOT_STARTED = "OK, I won't start on `{name}`. My copy is deleted."
 NOT_READ = ("There's nothing I can read in that message. I take text, a GitHub link, or a paper as a .pdf, .docx, "
             ".tex or .zip file. If you did send one of those, Zalo didn't pass it on: try it as a .zip or a GitHub "
             "link.")
-RESULT_REFUSED = ("The {noun} of `{label}` is finished, but Zalo refused to post all of it here (error {code}). "
-                  "The bot's owner can look into it.")
+RESULT_REFUSED = ("The {noun} of `{label}` has ended, but Zalo refused to post all of the result here (error {code}). "
+                  "Ask the bot's owner to look into it.")
 RESULT_GOES = "The result will be posted in the chat where the task was asked for."
 AI_LABEL = "Written by an AI model."
 
