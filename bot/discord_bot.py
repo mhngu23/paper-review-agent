@@ -19,8 +19,10 @@ review, and only files named review-*.md are taken for the bot's earlier reviews
 A message that asks for a task carries one state reaction of the bot (bot/reactions.py): eyes as
 soon as it is seen to be a task request, the hourglass while the task waits behind another, then
 a check mark or a warning; the eyes come off again if no task starts (an access request, a
-paper that could not be fetched). Needs the Add Reactions permission; without it only the
-reaction is lost.
+paper that could not be fetched). A message that brings its own paper gets the eyes before
+anything else is looked up. Needs the Add Reactions permission; without it only the
+reaction is lost. From the eyes until the first reply is written the bot shows as typing.
+Each first reply is timed (replies.start_timing) and one line is printed for it.
 
 Other bots are ignored, except the test bots listed in DISCORD_TEST_BOT_IDS, which are
 treated like any requester (they still have to be on the allowlist).
@@ -36,6 +38,7 @@ attributes the tests' fakes provide. `ReviewBot` is the thin discord.py client a
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import os
 import re
@@ -198,7 +201,9 @@ class Handler:
         """Send a first reply: fixed, reworded as an answer to what the requester wrote."""
         async with msg.channel.typing():
             text = await replies.natural(fixed, self._note(msg))
-        return await msg.reply(text)
+        sent = await msg.reply(text)
+        replies.reply_sent()
+        return sent
 
     def _state_reaction(self, msg) -> core.StateFn:
         """The state callback for the request in msg: it keeps the bot's one state reaction on
@@ -226,80 +231,93 @@ class Handler:
             return
         if not self._addressed(msg):
             return
+        replies.start_timing("discord")
         if str(msg.author.id) not in self.allowed_users:
             await msg.reply(NOT_ALLOWED.format(id=msg.author.id))    # fixed text: strangers get no model call
+            replies.reply_sent()
             print(f"refused user {msg.author} (id {msg.author.id}): not on the allowlist")
             return
 
         found, note = self._paper_and_note(msg)
         source_msg, previous = msg, None
-        referenced = await self._referenced(msg)
         key = (msg.channel.id, msg.author.id)
         waiting = self.pending.get(key)
         says_done = bool(note and DONE_WORDS.search(note))
 
-        if found and found[0] == "bad":
-            await self._say(msg, found[1])
-            return
-        if found:                                  # new paper in this message
-            if referenced and self._is_review(referenced):
-                previous = await self._review_text(referenced)   # new version of a reviewed paper
-        elif core.has_overleaf_link(msg.content or ""):
-            await self._say(msg, core.OVERLEAF_HELP)
-            return
-        elif waiting and (referenced.id == waiting[0] if referenced else says_done):
-            source_msg = waiting[1]                # the invitation is done: a normal review of that link
-            found, note = self._paper_and_note(source_msg)
-        elif referenced:                           # "review this" as a reply
-            if self._is_review(referenced):
-                previous = await self._review_text(referenced)
-                referenced = await self._referenced(referenced)
-            source_msg, found = await self._paper_for_request(referenced)
-            if found is None:
-                await self._say(msg, "I couldn't find a paper in the message you replied to. Reply to the "
-                                     "message with the file or link, or send the paper again.")
-                return
-            if previous is None:
-                review_msg = await self._latest_review_for(msg)
-                previous = await self._review_text(review_msg) if review_msg else None
-        elif note and (REREVIEW_WORDS.search(note) or core.tasks.choose(note) != core.tasks.DEFAULT):
-            # "re-review" or "summarize" with nothing attached
-            source_msg, found = await self._paper_for_request(msg)
-            if found is None:
-                await self._say(msg, f"I couldn't find a paper from you in the last {HISTORY_LIMIT} messages "
-                                     "here. Send it again, or reply to the message that has it.")
-                return
-            review_msg = await self._latest_review_for(msg)
-            previous = await self._review_text(review_msg) if review_msg else None
-        elif says_done:                            # "done", but the access request was before a restart
-            source_msg = await self._unreviewed_link_msg(msg)
-            if source_msg is None:
-                await self._say(msg, NOTHING_WAITING)
-                return
-            found, note = self._paper_and_note(source_msg)
-        else:
-            await self._say(msg, HELP)
-            return
+        on_state, begun, job = self._state_reaction(msg), False, None
 
-        # msg is a task request: the eyes go on now, before the paper is fetched and before any model call.
-        on_state = self._state_reaction(msg)
-        on_state(core.RECEIVED)
-        await asyncio.sleep(0)
-        job = None
-        try:
-            job = await self._job(msg, key, source_msg, found, note, previous, on_state)
-        finally:
+        async def begin() -> None:
+            """msg is a task request: the eyes go on and the bot shows as typing, before the paper
+            is fetched and before any model call."""
+            nonlocal begun
+            if not begun:
+                begun = True
+                on_state(core.RECEIVED)
+                await asyncio.sleep(0)             # the reaction goes out first
+                await typing.enter_async_context(msg.channel.typing())
+
+        async with contextlib.AsyncExitStack() as typing:
+            try:
+                if found and found[0] != "bad":
+                    await begin()                          # it brings its own paper: before anything is looked up
+                referenced = await self._referenced(msg)
+                if found and found[0] == "bad":
+                    await self._say(msg, found[1])
+                    return
+                if found:                                  # new paper in this message
+                    if referenced and self._is_review(referenced):
+                        previous = await self._review_text(referenced)   # new version of a reviewed paper
+                elif core.has_overleaf_link(msg.content or ""):
+                    await self._say(msg, core.OVERLEAF_HELP)
+                    return
+                elif waiting and (referenced.id == waiting[0] if referenced else says_done):
+                    source_msg = waiting[1]                # the invitation is done: a normal review of that link
+                    found, note = self._paper_and_note(source_msg)
+                elif referenced:                           # "review this" as a reply
+                    if self._is_review(referenced):
+                        previous = await self._review_text(referenced)
+                        referenced = await self._referenced(referenced)
+                    source_msg, found = await self._paper_for_request(referenced)
+                    if found is None:
+                        await self._say(msg, "I couldn't find a paper in the message you replied to. Reply to the "
+                                             "message with the file or link, or send the paper again.")
+                        return
+                    if previous is None:
+                        review_msg = await self._latest_review_for(msg)
+                        previous = await self._review_text(review_msg) if review_msg else None
+                elif note and (REREVIEW_WORDS.search(note) or core.tasks.choose(note) != core.tasks.DEFAULT):
+                    # "re-review" or "summarize" with nothing attached
+                    source_msg, found = await self._paper_for_request(msg)
+                    if found is None:
+                        await self._say(msg, f"I couldn't find a paper from you in the last {HISTORY_LIMIT} messages "
+                                             "here. Send it again, or reply to the message that has it.")
+                        return
+                    review_msg = await self._latest_review_for(msg)
+                    previous = await self._review_text(review_msg) if review_msg else None
+                elif says_done:                            # "done", but the access request was before a restart
+                    source_msg = await self._unreviewed_link_msg(msg)
+                    if source_msg is None:
+                        await self._say(msg, NOTHING_WAITING)
+                        return
+                    found, note = self._paper_and_note(source_msg)
+                else:
+                    await self._say(msg, HELP)
+                    return
+
+                await begin()
+                job = await self._job(msg, key, source_msg, found, note, previous, on_state)
+            finally:
+                if job is None and begun:
+                    on_state(core.DROPPED)
             if job is None:
-                on_state(core.DROPPED)
-        if job is None:
-            return
-        label, ahead, previous, task = job
-        async with msg.channel.typing():
+                return
+            label, ahead, previous, task = job
             text = await replies.ack(label, ahead, followup=previous is not None, note=note, task=task)
         if msg.author.id not in self.greeted:
             self.greeted.add(msg.author.id)
             text += f"\n-# {CONSENT_NOTE}"
         await msg.reply(text)
+        replies.reply_sent()
 
     async def _job(self, msg, key, source_msg, found, note: str | None, previous: str | None,
                    on_state: core.StateFn):

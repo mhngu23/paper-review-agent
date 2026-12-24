@@ -82,6 +82,7 @@ class World:
         self.threads, self.thread_reads, self.thread_error = {}, [], None
         self.fail_next = self.upload_fails = False
         self.reactions, self.reacted, self.seen_while_running, self.react_error = {}, [], [], None
+        self.seen_at_download = []          # what `reactions` was at each download
         self.handler = slack_logic.Handler(core.ReviewQueue(review_fn=self._review), fetch=self.github)
         self.front = slack_logic.Front(self.handler, download=self._download, post=self._post, upload=self._upload,
                                        thread=self._thread, react=self._react, unreact=self._unreact)
@@ -110,6 +111,7 @@ class World:
 
     async def _download(self, url):
         self.downloads.append(url)
+        self.seen_at_download.append({at: list(names) for at, names in self.reactions.items()})
         return self.served.get(url, self.content)
 
     async def _thread(self, channel, root_ts):
@@ -474,6 +476,45 @@ def test_a_message_that_starts_no_task_gets_no_reaction(env):
         await world.get(dm(text="done", ts="1.4"))                               # nothing is waiting
         assert len(world.posts) == 4 and world.reviews == []
         assert world.reacted == [] and world.reactions == {}
+    play(scene)
+
+
+def test_eyes_is_on_an_uploaded_paper_before_it_is_downloaded(env):
+    async def scene(world):
+        await world.get(dm(files=[pdf()]))
+        assert world.seen_at_download == [{("D1", "100.1"): [EYES]}]
+        assert world.reactions == {("D1", "100.1"): [CHECK]}
+    play(scene)
+
+
+def test_a_request_whose_paper_cannot_be_downloaded_loses_its_eyes(env):
+    async def scene(world):
+        world.content = None
+        said = await world.get(dm(files=[pdf()]))
+        assert "couldn't download `p.pdf`" in said[0] and world.reviews == []
+        assert world.reacted == [("D1", "100.1", EYES)] and world.reactions == {("D1", "100.1"): []}
+    play(scene)
+
+
+def test_a_request_whose_download_raises_loses_its_eyes(env):
+    async def scene(world):
+        async def broken(url):
+            raise RuntimeError("connection reset")
+
+        world.front.download = broken
+        with pytest.raises(RuntimeError):
+            await world.front.on_event(dm(files=[pdf()]), BOT)
+        await settle()
+        assert world.reacted == [("D1", "100.1", EYES)] and world.reactions == {("D1", "100.1"): []}
+    play(scene)
+
+
+def test_a_paper_that_turns_out_too_big_once_downloaded_loses_its_eyes(env, monkeypatch):
+    async def scene(world):
+        world.content = b"x" * 2000
+        monkeypatch.setattr(core, "MAX_FILE_BYTES", 1500)
+        await world.get(dm(files=[pdf()]))
+        assert world.reviews == [] and world.reactions == {("D1", "100.1"): []}
     play(scene)
 
 
@@ -1060,3 +1101,43 @@ def test_the_adapter_downloads_nothing_from_a_host_that_is_not_slack(capsys):
     import slack_bot
     assert asyncio.run(slack_bot.download("https://example.invalid/p.pdf", "xoxb-secret")) is None
     assert "xoxb-secret" not in "".join(capsys.readouterr())
+
+
+# ---------- how long the first reply took ----------
+
+def first_reply_lines(capsys):
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith("first reply on ")]
+
+
+def test_each_first_reply_logs_its_time_and_the_part_spent_in_the_model_call(model, capsys):
+    async def scene(world):
+        model.answer = "Got p.pdf, starting now."
+        await world.get(dm(files=[pdf()], ts="1.1"))                 # the "got your paper" reply
+        model.answer = ""
+        await world.get(dm(text="hi, what can you do?", ts="1.2"))   # the help text, the rewording unusable
+        await world.get(dm(text=LINK, ts="1.3"))                     # an access request
+        assert len(world.posts) == 3 and len(world.uploads) == 1
+    play(scene)
+    lines = first_reply_lines(capsys)
+    assert len(lines) == 3 and all(line.startswith("first reply on slack: ") for line in lines)
+    assert all("s from message to reply, " in line and "s in the model call (" in line for line in lines)
+    assert lines[0].endswith("(model-written)") and "fixed text" in lines[1] and "fixed text" in lines[2]
+
+
+def test_a_first_reply_as_fixed_text_logs_that_no_model_call_was_made(env, capsys):
+    play(lambda world: world.get(dm(files=[pdf()])))
+    assert [line.rsplit("(")[1] for line in first_reply_lines(capsys)] == ["fixed text: no model call)"]
+
+
+def test_a_slow_model_call_is_cut_off_and_the_fixed_text_is_the_first_reply(env, capsys):
+    async def scene(world):
+        async def slow(system, prompt):
+            await asyncio.sleep(30)
+
+        env.setattr(replies, "_ask", slow)
+        env.delenv("ACK_STYLE")
+        env.setenv("ACK_TIMEOUT_SECONDS", "0.05")
+        said = await world.get(dm(files=[pdf()]))
+        assert "`p.pdf`" in said[0] and len(world.reviews) == 1
+    play(scene)
+    assert first_reply_lines(capsys)[0].endswith("(fixed text: the model call timed out)")

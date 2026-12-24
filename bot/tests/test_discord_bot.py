@@ -100,6 +100,7 @@ class Channel:
     def __init__(self, id=500, dm=False):
         self.id, self.guild, self.messages = id, (None if dm else object()), []
         self.react_error = None
+        self.typing_now = 0                      # how many typing indicators of the bot are on
 
     def post(self, author, content="", *, attachments=(), reply_to=None, mention=True):
         """A message from author; in a server it @mentions the review bot unless mention=False."""
@@ -119,7 +120,11 @@ class Channel:
 
     @contextlib.asynccontextmanager
     async def typing(self):
-        yield
+        self.typing_now += 1
+        try:
+            yield
+        finally:
+            self.typing_now -= 1
 
 
 class GitHub:
@@ -649,6 +654,64 @@ def test_eyes_is_on_the_request_before_the_first_reply_is_asked_of_the_model(env
     play(scene)
 
 
+def test_the_bot_is_typing_and_the_eyes_are_on_before_the_first_reply_is_asked_of_the_model(env):
+    async def scene(world, ch):
+        msg, seen = ch.post(ALICE, LINK), []
+        world.github.visible.add("alice/paper")
+
+        async def fake_ask(system, prompt):
+            seen.append((list(msg.reactions), ch.typing_now > 0))
+            return ""
+
+        env.setattr(replies, "_ask", fake_ask)
+        env.delenv("ACK_STYLE")
+        await world.send(msg)
+        assert seen == [([EYES], True)] and ch.typing_now == 0
+    play(scene)
+
+
+def test_the_bot_is_typing_while_the_repository_is_fetched(env):
+    async def scene(world, ch):
+        msg, seen = ch.post(ALICE, LINK), []
+        world.github.visible.add("alice/paper")
+        world.github.before_call = lambda: seen.append(ch.typing_now > 0)
+        await world.send(msg)
+        assert seen == [True] and ch.typing_now == 0
+    play(scene)
+
+
+def test_eyes_is_on_a_new_version_before_the_earlier_review_is_read(env):
+    async def scene(world, ch):
+        review = (await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))).replies[-1]
+        msg, seen = ch.post(ALICE, attachments=[Attachment("p2.pdf")], reply_to=review), []
+        read = review.attachments[0].read
+
+        async def reading():
+            seen.append(list(msg.reactions))
+            return await read()
+
+        review.attachments[0].read = reading
+        await world.send(msg)
+        assert seen == [[EYES]] and world.reviews[-1]["previous"] == "# Review 1" and msg.reactions == [CHECK]
+    play(scene)
+
+
+def test_a_request_loses_its_eyes_when_the_earlier_review_cannot_be_read(env):
+    async def scene(world, ch):
+        review = (await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))).replies[-1]
+        msg = ch.post(ALICE, attachments=[Attachment("p2.pdf")], reply_to=review)
+
+        async def gone():
+            raise RuntimeError("the attachment is gone")
+
+        review.attachments[0].read = gone
+        with pytest.raises(RuntimeError):
+            await world.handler.handle(msg)
+        await settle()
+        assert msg.reacted == [EYES] and msg.reactions == [] and ch.typing_now == 0
+    play(scene)
+
+
 def test_a_request_behind_another_task_gets_the_hourglass_until_its_own_task_starts(env):
     async def scene(world, ch):
         first = ch.post(ALICE, attachments=[Attachment("p.pdf")])
@@ -743,3 +806,39 @@ def test_a_task_runs_when_discord_refuses_the_reaction_and_that_is_logged_once_p
     play(scene)
     lines = [line for line in capsys.readouterr().out.splitlines() if "react" in line]
     assert len(lines) == 2 and "500" in lines[0] and "600" in lines[1] and "Forbidden" in lines[0]
+
+
+# ---------- how long the first reply took ----------
+
+def first_reply_lines(capsys):
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith("first reply on ")]
+
+
+def test_each_first_reply_logs_its_time_and_the_part_spent_in_the_model_call(model, capsys):
+    async def scene(world, ch):
+        model.answer = "Got p.pdf, starting now."
+        paper = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))   # the "got your paper" reply
+        model.answer = ""
+        hello = await world.send(ch.post(ALICE, "hi, what can you do?"))      # the help text, the rewording unusable
+        link = await world.send(ch.post(ALICE, LINK))                         # an access request
+        assert [len(m.said) for m in (paper, hello, link)] == [2, 1, 1]
+        await world.send(ch.post(ALICE, "hello", mention=False))              # not for the bot: no reply, no line
+    play(scene)
+    lines = first_reply_lines(capsys)
+    assert len(lines) == 3 and all(line.startswith("first reply on discord: ") for line in lines)
+    assert all("s from message to reply, " in line and "s in the model call (" in line for line in lines)
+    assert lines[0].endswith("(model-written)") and "fixed text" in lines[1] and "fixed text" in lines[2]
+
+
+def test_a_slow_model_call_is_cut_off_and_the_fixed_text_is_the_first_reply(env, capsys):
+    async def scene(world, ch):
+        async def slow(system, prompt):
+            await asyncio.sleep(30)
+
+        env.setattr(replies, "_ask", slow)
+        env.delenv("ACK_STYLE")
+        env.setenv("ACK_TIMEOUT_SECONDS", "0.05")
+        msg = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert "`p.pdf`" in msg.said[0] and len(world.reviews) == 1
+    play(scene)
+    assert first_reply_lines(capsys)[0].endswith("(fixed text: the model call timed out)")

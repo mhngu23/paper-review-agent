@@ -6,8 +6,10 @@ events that are not for the bot, handles a message once even when Slack sends it
 `app_mention` and `message`, refuses strangers before any download, downloads the one paper,
 and posts first replies and the result in a thread on the requester's message. A message that
 asks for a task carries one state reaction of the bot (bot/reactions.py): eyes as soon as it is
-seen to be a task request, the hourglass while the task waits behind another, then a check mark
-or a warning; the eyes come off again if no task starts. When
+seen to be a task request (for a message that brings one acceptable file or a GitHub link that
+is before the file is downloaded), the hourglass while the task waits behind another, then a
+check mark or a warning; the eyes come off again if no task starts. Each first reply is timed
+(replies.start_timing) and one line is printed for it. When
 "re-review" is said inside a thread, it reads that thread for the most recent paper an
 allowlisted member sent there and the bot's most recent complete review in it, so co-authors
 in a thread can ask about each other's paper. Another task named in a thread without a paper
@@ -19,6 +21,7 @@ remove a reaction.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import re
 import urllib.parse
@@ -30,6 +33,7 @@ from typing import Awaitable, Callable, Mapping, Sequence
 import chat_logic
 import core
 import reactions
+import replies
 from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 
 # The shared wording is re-exported so the adapter and the tests only import this module.
@@ -284,6 +288,15 @@ class Front:
 
         return reactions.state_reaction(STATE_REACTIONS, add, remove)
 
+    @staticmethod
+    def _brings_a_paper(shared: Sequence[Mapping], text: str) -> bool:
+        """True if a message is a task request by what it carries alone, before any download:
+        exactly one acceptable file by name and declared size, or no file and a GitHub link."""
+        if shared:
+            names = [(f.get("name") or f.get("title") or "file", int(f.get("size") or 0)) for f in shared]
+            return sum(not core.check_file(*n) for n in names) == 1
+        return bool(core.find_github_link(text))
+
     async def on_event(self, event: Mapping, bot_id: str | None) -> None:
         """Handle one `message` or `app_mention` event. bot_id is the bot's own member ID."""
         if not self._for_me(event, bot_id):
@@ -293,9 +306,11 @@ class Front:
             return
         self._seen.append((channel, event["ts"]))
         thread = event.get("thread_ts") or event["ts"]
+        timing = replies.start_timing("slack")
 
-        async def send(text: str) -> None:
+        async def send(text: str) -> None:           # only ever a first reply
             await self.post(channel, thread, to_mrkdwn(text))
+            timing.sent()
 
         async def deliver(label: str, result: core.ReviewResult) -> None:
             await self._send_review(channel, thread, uid, label, result)
@@ -304,15 +319,22 @@ class Front:
             await send(self.handler.refusal(uid))
             print(f"refused Slack user {uid}: not on the allowlist")
             return
-        files, failed = await self._files(event.get("files") or [])
         text = plain(event.get("text"))
-        has_paper = bool(files or failed or core.find_github_link(text) or core.has_overleaf_link(text))
-        found = await self._earlier(event, bot_id, text, has_paper)
+        on_state = self._state_reaction(channel, event["ts"])
+        if on_state and self._brings_a_paper(event.get("files") or [], text):
+            on_state(core.RECEIVED)                  # the eyes go on before the download
+            await asyncio.sleep(0)
+        try:
+            files, failed = await self._files(event.get("files") or [])
+            has_paper = bool(files or failed or core.find_github_link(text) or core.has_overleaf_link(text))
+            found = await self._earlier(event, bot_id, text, has_paper)
+        except BaseException:
+            core.report(on_state, core.DROPPED)
+            raise
         from_thread = bool(found.files or found.failed or found.link)
         await self.handler.handle(uid, text, files or found.files, failed or found.failed, send, deliver,
                                   bot_name=bot_id, previous=found.previous, earlier_link=found.link,
-                                  earlier=from_thread, place=channel,
-                                  on_state=self._state_reaction(channel, event["ts"]))
+                                  earlier=from_thread, place=channel, on_state=on_state)
 
     async def _send_review(self, channel: str, thread: str, uid: str, label: str,
                            result: core.ReviewResult) -> None:

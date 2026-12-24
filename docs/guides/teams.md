@@ -112,7 +112,8 @@ the prefix `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__`, shortened to `...__` i
 | `PORT` | The local port the bot listens on (`localhost`). | 3978. |
 
 Settings shared by every connector (`REVIEW_MAX_BUDGET_USD`, `REVIEW_MAX_TURNS`,
-`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `ACK_STYLE`, `ACK_MODEL`, `GITHUB_TOKEN`,
+`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `ACK_STYLE`, `ACK_MODEL`, `ACK_TIMEOUT_SECONDS`,
+`GITHUB_TOKEN`,
 `ANTHROPIC_API_KEY`) are listed in the [README](../settings.md#shared-settings).
 
 ## 4. Run it

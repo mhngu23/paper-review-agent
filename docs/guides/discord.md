@@ -66,7 +66,8 @@ All of these go in `.env`. IDs are separated by commas.
 | `DISCORD_TEST_TOKEN` | The test bot's own token. Only `scripts/discord_smoke.py` reads it. | The smoke script can't run. The review bot is unaffected. |
 
 Settings shared by every connector (`REVIEW_MAX_BUDGET_USD`, `REVIEW_MAX_TURNS`,
-`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `ACK_STYLE`, `ACK_MODEL`, `GITHUB_TOKEN`,
+`REVIEW_MAX_TOOL_CALLS`, `REVIEW_MODEL`, `ACK_STYLE`, `ACK_MODEL`, `ACK_TIMEOUT_SECONDS`,
+`GITHUB_TOKEN`,
 `ANTHROPIC_API_KEY`) are listed in the [README](../settings.md#shared-settings).
 
 ## 4. Run it

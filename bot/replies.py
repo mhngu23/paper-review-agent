@@ -6,24 +6,103 @@ re-review). It always names the task, so a requester can tell when the bot picke
 covers every other first reply (help, access request, a refused file, ...): it rewords a
 fixed message in answer to what the requester wrote, and the result is used only if it
 kept every name, link and command of the fixed message. If the model call fails or takes
-longer than ACK_TIMEOUT_S, the fixed text is sent instead.
+longer than ACK_TIMEOUT_SECONDS (a setting, 2 seconds unless set), the fixed text is sent instead.
 Set ACK_STYLE=template in .env to skip the model calls entirely.
+
+A front end that wants to know how long its first replies take calls `start_timing` when a
+message arrives and `sent()` on what it returns (or `reply_sent()`) once the first reply is posted. That prints one
+line with the time from message to reply, the part spent in the model call, and whether the
+reply was model-written or the fixed text.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import math
 import os
 import random
 import re
 import sys
+import time
 from pathlib import Path
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 import tasks  # noqa: E402
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, TextBlock, query
 
-ACK_TIMEOUT_S = 12
+DEFAULT_ACK_TIMEOUT_SECONDS = 2.0
+
+
+def ack_timeout() -> float:
+    """The longest a first-reply model call may take, in seconds: the ACK_TIMEOUT_SECONDS
+    setting, or 2 when it is unset or not a number above zero."""
+    try:
+        seconds = float(os.environ.get("ACK_TIMEOUT_SECONDS") or "")
+    except ValueError:
+        return DEFAULT_ACK_TIMEOUT_SECONDS
+    return seconds if math.isfinite(seconds) and seconds > 0 else DEFAULT_ACK_TIMEOUT_SECONDS
+
+
+MODEL_WRITTEN = "model-written"
+NO_MODEL_CALL = "fixed text: no model call"
+TIMED_OUT = "fixed text: the model call timed out"
+UNUSABLE = "fixed text: the model call failed or its reply was unusable"
+
+
+class Timing:
+    """The clock of one first reply, from the message's arrival to the reply being sent."""
+
+    def __init__(self, platform: str, clock: Callable[[], float] = time.monotonic) -> None:
+        self.platform, self.clock = platform, clock
+        self.received = clock()
+        self.model_seconds = 0.0         # spent waiting for the model, whatever came of it
+        self.outcome = NO_MODEL_CALL     # where the text of the reply came from
+
+    def sent(self) -> None:
+        """The first reply has been posted: print the line for it."""
+        print(f"first reply on {self.platform}: {self.clock() - self.received:.2f}s from message to reply, "
+              f"{self.model_seconds:.2f}s in the model call ({self.outcome})")
+
+
+_timing: contextvars.ContextVar[Timing | None] = contextvars.ContextVar("first_reply_timing", default=None)
+
+
+def start_timing(platform: str, clock: Callable[[], float] = time.monotonic) -> Timing:
+    """Start the clock for the message being handled in the current asyncio task. The model
+    calls `ack` and `natural` make in that task from now on are counted in it."""
+    timing = Timing(platform, clock)
+    _timing.set(timing)
+    return timing
+
+
+def reply_sent() -> None:
+    """The first reply to the message being handled in the current asyncio task has been
+    posted: print its line. The same as `sent()` on what `start_timing` returned; nothing
+    happens when no clock was started."""
+    timing = _timing.get()
+    if timing:
+        timing.sent()
+
+
+async def _within_cutoff(call):
+    """The result of a first-reply model call, or its exception; TimeoutError when it takes
+    longer than the cutoff. The time it took goes to the timing of the current message."""
+    timing = _timing.get()
+    began = timing.clock() if timing else 0.0
+    outcome = UNUSABLE
+    try:
+        text = await asyncio.wait_for(call, ack_timeout())
+        outcome = MODEL_WRITTEN
+        return text
+    except TimeoutError:
+        outcome = TIMED_OUT
+        raise
+    finally:
+        if timing:
+            timing.model_seconds += timing.clock() - began
+            timing.outcome = outcome
 
 _SYSTEM = """\
 You write the first, immediate reply of a research-paper bot in a chat app. The bot does one
@@ -128,7 +207,7 @@ async def natural(fixed: str, said: str | None = None) -> str:
     if _template_mode():
         return fixed
     try:
-        return await asyncio.wait_for(_model_natural(fixed, said), ACK_TIMEOUT_S)
+        return await _within_cutoff(_model_natural(fixed, said))
     except Exception:
         return fixed
 
@@ -139,6 +218,6 @@ async def ack(label: str, ahead: int, *, followup: bool = False, note: str | Non
     if _template_mode():
         return template_ack(label, ahead, followup=followup, note=note, task=task)
     try:
-        return await asyncio.wait_for(_model_ack(label, ahead, followup, note, task), ACK_TIMEOUT_S)
+        return await _within_cutoff(_model_ack(label, ahead, followup, note, task))
     except Exception:
         return template_ack(label, ahead, followup=followup, note=note, task=task)

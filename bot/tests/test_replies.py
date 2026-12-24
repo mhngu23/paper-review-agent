@@ -34,6 +34,7 @@ def model(monkeypatch):
 
     monkeypatch.setattr(replies, "_ask", fake_ask)
     monkeypatch.delenv("ACK_STYLE", raising=False)
+    monkeypatch.delenv("ACK_TIMEOUT_SECONDS", raising=False)
     return m
 
 
@@ -89,15 +90,24 @@ def test_failing_model_call_falls_back(model):
     assert asyncio.run(replies.ack("p.pdf", 0)).count("`p.pdf`") == 1
 
 
-def test_slow_model_call_falls_back_within_the_timeout(model, monkeypatch):
+def test_a_model_call_slower_than_the_cutoff_falls_back_to_the_fixed_text(model, monkeypatch):
     async def slow():
         await asyncio.sleep(30)
         return ACCESS
 
     model.answer = slow
-    monkeypatch.setattr(replies, "ACK_TIMEOUT_S", 0.05)
+    monkeypatch.setenv("ACK_TIMEOUT_SECONDS", "0.05")
     assert natural(ACCESS, "hi") == ACCESS
     assert "`p.pdf`" in asyncio.run(replies.ack("p.pdf", 2))
+
+
+@pytest.mark.parametrize("value, seconds", [(None, 2), ("", 2), ("0.5", 0.5), ("4", 4), ("soon", 2), ("0", 2),
+                                            ("-1", 2), ("nan", 2), ("inf", 2)])
+def test_the_cutoff_is_two_seconds_unless_the_setting_gives_a_usable_number(monkeypatch, value, seconds):
+    monkeypatch.delenv("ACK_TIMEOUT_SECONDS", raising=False)
+    if value is not None:
+        monkeypatch.setenv("ACK_TIMEOUT_SECONDS", value)
+    assert replies.ack_timeout() == seconds
 
 
 def test_message_with_no_text_still_gets_a_reworded_reply(model):
@@ -145,3 +155,76 @@ def test_a_model_reply_that_does_not_name_the_task_falls_back_to_the_fixed_text(
     text = asyncio.run(replies.ack("p.pdf", 0, task="references"))
     assert text != model.answer and "reference check" in text
     assert asyncio.run(replies.ack("p.pdf", 0)) == model.answer        # a review needs no naming
+
+
+# ---------- how long a first reply took ----------
+
+class Clock:
+    """A clock that only moves when told to."""
+
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def timed(model, capsys, write, *, model_takes=1.5, rest_takes=0.25):
+    """Write one first reply under a timing whose clock the fake model moves; return the log line."""
+    clock = Clock()
+    answer = model.answer
+
+    async def answering():
+        clock.now += model_takes
+        if isinstance(answer, Exception):
+            raise answer
+        return await answer() if callable(answer) else answer
+
+    model.answer = answering
+
+    async def go():
+        timing = replies.start_timing("discord", clock=clock)
+        await write()
+        clock.now += rest_takes
+        timing.sent()
+
+    asyncio.run(go())
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("first reply")]
+    assert len(lines) == 1
+    return lines[0]
+
+
+def test_a_first_reply_logs_the_time_to_the_reply_and_the_part_spent_in_the_model_call(model, capsys):
+    model.answer = "Got p.pdf, starting now."
+    line = timed(model, capsys, lambda: replies.ack("p.pdf", 0))
+    assert line == "first reply on discord: 1.75s from message to reply, 1.50s in the model call (model-written)"
+
+
+def test_the_log_line_says_when_the_fixed_text_was_sent_because_the_model_call_timed_out(model, capsys, monkeypatch):
+    async def slow():
+        await asyncio.sleep(30)
+
+    model.answer = slow
+    monkeypatch.setenv("ACK_TIMEOUT_SECONDS", "0.05")
+    line = timed(model, capsys, lambda: replies.natural(ACCESS, "hi"), model_takes=2.0)
+    assert line == ("first reply on discord: 2.25s from message to reply, 2.00s in the model call "
+                    "(fixed text: the model call timed out)")
+
+
+def test_the_log_line_says_when_the_fixed_text_was_sent_because_the_model_reply_was_unusable(model, capsys):
+    model.answer = "Invite the bot."                    # drops the account name
+    line = timed(model, capsys, lambda: replies.natural(ACCESS, "hi"))
+    assert line.endswith("1.50s in the model call (fixed text: the model call failed or its reply was unusable)")
+
+
+def test_the_log_line_of_a_first_reply_without_a_model_call_says_so(model, capsys, monkeypatch):
+    monkeypatch.setenv("ACK_STYLE", "template")
+    line = timed(model, capsys, lambda: replies.natural(ACCESS, "hi"))
+    assert line == ("first reply on discord: 0.25s from message to reply, 0.00s in the model call "
+                    "(fixed text: no model call)")
+
+
+def test_a_first_reply_written_without_a_timing_logs_nothing(model, capsys):
+    model.answer = "Got p.pdf, starting now."
+    assert asyncio.run(replies.ack("p.pdf", 0)) == model.answer
+    assert capsys.readouterr().out == ""

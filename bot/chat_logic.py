@@ -150,8 +150,10 @@ class Handler:
         on_state, if the front end gives one, is called with each state of the request: with
         core.RECEIVED as soon as the message is seen to ask for a task, before a repository is
         fetched and before any model call, then by the review queue for the job (core.QUEUED, ...),
-        or with core.DROPPED if the request ends without a job. A message that only gets a fixed
-        reply reports nothing."""
+        or with core.DROPPED if the request ends without a job. A front end that can tell earlier
+        that a message asks for a task (Slack, before it downloads the file) may report
+        core.RECEIVED itself first; a message that then only gets a fixed reply is reported as
+        core.DROPPED."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
@@ -163,6 +165,7 @@ class Handler:
                         earlier_link=earlier_link)
         said = action.note
         if action.kind == "say":
+            core.report(on_state, core.DROPPED)       # the front end may have reported RECEIVED already
             await send(await replies.natural(action.text, said))
             return
 

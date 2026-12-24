@@ -22,7 +22,9 @@ the [main README](../docs/github-links.md).
 - `core.py`: the queue, the file checks, the inbox folders and their deletion. It re-exports
   what the front ends need from `backend/`.
 - `replies.py`: first replies. A small model writes them, with fixed text as the fallback;
-  `ACK_STYLE=template` turns the model off. The allowlist refusal is always fixed text.
+  `ACK_STYLE=template` turns the model off, and a model call slower than `ACK_TIMEOUT_SECONDS`
+  is dropped for the fixed text. The allowlist refusal is always fixed text. It also times each
+  first reply for the Discord and Slack front ends and prints one line per reply.
 - `discord_bot.py`: the Discord adapter and its `Handler`. Discord lets the bot read the
   chat, so a re-review finds the earlier paper and review there. It ignores other bots except
   those in `DISCORD_TEST_BOT_IDS`.
