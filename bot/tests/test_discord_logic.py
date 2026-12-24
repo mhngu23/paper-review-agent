@@ -14,7 +14,7 @@ import core  # noqa: E402
 import discord_logic  # noqa: E402
 import slack_logic  # noqa: E402
 import teams_logic  # noqa: E402
-from chat_logic import ACCESS_REQUEST, EARLIER_PAPER, EARLIER_RESULT, MESSAGE, REVIEW, WAITING_LINK  # noqa: E402
+from chat_logic import ACCESS_REQUEST, EARLIER_PAPER, EARLIER_RESULT, MESSAGE, REVIEW, UNREADABLE, WAITING_LINK  # noqa: E402
 from discord_logic import PLATFORM, decide  # noqa: E402
 
 LINK = "https://github.com/alice/paper"
@@ -298,6 +298,22 @@ def test_a_reply_with_no_paper_to_be_found_says_so_in_discords_words():
         for text in ("", "re-review", "summarize it", "try again"):
             action = decide(text, [], looked_up=[EARLIER_PAPER], **known)
             assert action.kind == "say" and action.text.startswith("I couldn't find a paper in the message you replied to.")
+
+
+@pytest.mark.parametrize("text", ["", "review this", "focus on the proofs", "re-review", "summarize it", "done"])
+def test_a_reply_to_a_message_discord_hides_is_told_why_and_no_other_paper_is_looked_for(text):
+    action = decide(text, [], reply_to=UNREADABLE, looked_up=[EARLIER_RESULT])
+    assert action.kind == "say"
+    assert action.text.startswith("Discord doesn't show me what's in the message you replied to")
+    assert "with an @mention" in action.text and "bot's owner" in action.text
+
+
+def test_a_reply_to_a_hidden_message_is_still_a_request_or_a_discussion_when_it_can_be():
+    assert decide("review this", [PDF], reply_to=UNREADABLE).kind == "review"      # it brings its own paper
+    assert decide(LINK, [], reply_to=UNREADABLE).kind == "fetch"
+    assert needs(decide("why is issue 1 major?", [], reply_to=UNREADABLE)) == EARLIER_RESULT
+    assert decide("why is issue 1 major?", [], reply_to=UNREADABLE, earlier_result=True).kind == "discuss"
+    assert decide("help", [], reply_to=UNREADABLE).kind == "help"
 
 
 def test_a_reply_to_an_access_request_with_no_link_waiting_is_a_reply_like_any_other():

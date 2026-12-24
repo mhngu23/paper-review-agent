@@ -132,6 +132,7 @@ DONE_WORDS = core.DONE_WORDS
 ACCESS_REQUEST = "access request"     # the access request for the link that is waiting
 REVIEW = "review"                     # one of the bot's reviews
 MESSAGE = "message"                   # any other earlier message; its paper has to be looked up
+UNREADABLE = "unreadable"             # a message whose text and files the chat app keeps from the bot
 # What `decide` can ask a front end that reads history to look up before it is asked again.
 WAITING_LINK = "waiting link"         # a link from before a restart that still waits on an invitation
 EARLIER_RESULT = "earlier result"     # whether the conversation holds an earlier result of the bot
@@ -186,6 +187,7 @@ class Platform:
     # it is False only a note that is also one of the re-review words ("try again") goes first.
     waiting_link_first: bool = False
     reply_needs_paper: str | None = None      # looks_up: no paper was found from the message replied to
+    reply_unreadable: str | None = None       # looks_up: the message replied to is one the bot cannot read
     # False where the earlier review comes from history: a re-review without one is a plain review.
     says_no_earlier_review: bool = True
     # What the first reply to a requester's first task ends with: the consent note, as the chat app shows it.
@@ -257,7 +259,9 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     What a front end that sees replies or reads history reports (reply_to: only Discord):
     reply_to: what the message points at: ACCESS_REQUEST (the access request for the waiting
     link: the link is retried whatever the note says), REVIEW (one of the bot's reviews: a review
-    is compared with it, with the re-review words or without) or MESSAGE (anything else). A reply without a
+    is compared with it, with the re-review words or without), UNREADABLE (the chat app does not
+    show the bot what is in it: a reply that would need its paper is told so, and no other paper is
+    taken for it) or MESSAGE (anything else). A reply without a
     paper of its own is about the earlier paper found from the message it points at, also with
     no words, unless it is a control word or a discussion. With words that name no task and are
     not the re-review words it is the task only when that paper has no result yet (earlier_result),
@@ -352,6 +356,8 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         if discuss:
             return discussion()
         if replies_to or names_task:
+            if reply_to == UNREADABLE:
+                return Action("say", note, text=platform.reply_unreadable)
             if earlier:
                 return on_earlier()
             if EARLIER_PAPER not in looked_up:

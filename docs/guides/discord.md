@@ -381,7 +381,9 @@ Things to know:
   and the bot says so instead of taking your latest paper from the channel (unit tests only).
 - A new paper sent as an ordinary message, not as a reply to a review, is always a normal
   review, even if the note says "re-review".
-- In a server the bot can only read earlier messages that mentioned it, and its own.
+- In a server the bot can only read earlier messages that mentioned it, and its own. A reply that
+  points at any other message is told so, and no other paper is reviewed in its place (unit
+  tests only).
 - Results are in threads, so the bot also looks in the thread you are writing in and in the
   threads on your own messages in the channel. "re-review" said inside a paper's thread finds
   that paper and the latest review there, whichever allowlisted requester asked for it, so a
@@ -627,6 +629,7 @@ with `DISCORD_READ_UNADDRESSED` on.
 | "Private repos aren't set up on this bot" | The PC has no `GITHUB_TOKEN` and no `gh` login. | Send a zip, or the owner sets up a bot account. |
 | "Too many papers are waiting right now, so I can't take another. Try again in a little while." | Five reviews are already waiting. | Try again later. |
 | "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
+| "Discord doesn't show me what's in the message you replied to, because it doesn't mention me." | You replied to a server message that did not mention the bot. Discord gives the bot such a message without its text and files (unit tests only). | Send the file or link again with a mention. The owner can also let the bot [read along](#what-the-bot-knows-of-the-conversation). |
 | No reaction on a request | The bot lacks *Add Reactions* in that channel. The console says `could not react in Discord channel ...` once. | The owner adds the permission ([how](#if-the-bot-is-already-in-your-server)). The task runs either way. |
 | The result is a reply in the channel, with no thread and no progress updates | The bot lacks *Create Public Threads* or *Send Messages in Threads* there. | The owner adds the permissions ([how](#if-the-bot-is-already-in-your-server)). |
 | A short reply that says nothing about the paper when you asked about a result | The message did not mention the bot in the result's thread, or the bot found no complete result in the conversation. | Mention the bot in the thread of the result. |

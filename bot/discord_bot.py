@@ -106,7 +106,7 @@ import progress  # noqa: E402
 import reactions  # noqa: E402
 import replies  # noqa: E402
 import watching  # noqa: E402
-from chat_logic import ACCESS_REQUEST, EARLIER_RESULT, MESSAGE, REVIEW, WAITING_LINK  # noqa: E402
+from chat_logic import ACCESS_REQUEST, EARLIER_RESULT, MESSAGE, REVIEW, UNREADABLE, WAITING_LINK  # noqa: E402
 from discord_logic import HISTORY_LIMIT, PLATFORM, Action  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -166,6 +166,14 @@ class Handler:
         channel_id = str(getattr(msg.channel, "parent_id", None) or msg.channel.id)
         return not self.allowed_channels or channel_id in self.allowed_channels \
             or str(msg.channel.id) in self.allowed_channels
+
+    def _hidden(self, msg) -> bool:
+        """True if Discord keeps the content of msg from the bot: without the Message Content
+        intent a server message of someone else that does not mention the bot arrives with no text
+        and no files (a sticker is still shown)."""
+        return not (self._mine(msg) or msg.guild is None or core.is_on(discord_logic.READS_ALL_SETTING)
+                    or any(u.id == self.me.id for u in msg.mentions)
+                    or msg.content or msg.attachments or getattr(msg, "stickers", None))
 
     def _note(self, msg) -> str | None:
         return discord_logic.note_of(msg.content, self.me.id)
@@ -696,7 +704,8 @@ class Handler:
                 referenced = await self._referenced(msg)
                 if referenced is not None:
                     known["reply_to"] = (ACCESS_REQUEST if waiting and referenced.id == waiting[0]
-                                         else REVIEW if self._is_review(referenced) else MESSAGE)
+                                         else REVIEW if self._is_review(referenced)
+                                         else UNREADABLE if self._hidden(referenced) else MESSAGE)
                     action = discord_logic.decide(msg.content, files, **known)
                 # papers: what `files` names, as Discord gives it. An `Action` names its file by its place there.
                 papers, source_msg, own, previous, link_msg, talk = list(msg.attachments), msg, True, None, None, None

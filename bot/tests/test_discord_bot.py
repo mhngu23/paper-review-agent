@@ -1450,6 +1450,34 @@ def test_a_reply_to_a_paper_that_has_no_result_yet_is_still_a_request_to_review_
     play(scene)
 
 
+@pytest.mark.parametrize("words", ["", "review this", "re-review"])
+def test_a_reply_to_a_message_the_bot_cannot_read_is_told_why_and_no_other_paper_is_reviewed(env, words):
+    """Live: "I couldn't find a paper in the message you replied to", which had one. Discord gives
+    the bot a message that does not mention it without its text and its files."""
+    env.delenv("DISCORD_READ_UNADDRESSED", raising=False)
+
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))          # another paper, reviewed
+        hidden = ch.post(ALICE, "", mention=False)                                   # q.pdf, as Discord shows it
+        ask = await world.send(ch.post(ALICE, words, reply_to=hidden))
+        assert ask.said == [discord_logic.UNREADABLE_REPLY]
+        assert [r["paper"] for r in world.reviews] == ["p.pdf"] and ask.reactions == []
+    play(scene)
+
+
+def test_a_reply_to_a_message_with_no_paper_that_the_bot_can_read_is_told_there_is_none(env):
+    env.delenv("DISCORD_READ_UNADDRESSED", raising=False)
+
+    async def scene(world, ch):
+        addressed = ch.post(ALICE, "")                                    # it mentions the bot
+        ask = await world.send(ch.post(ALICE, "review this", reply_to=addressed))
+        assert ask.said == [discord_logic.NO_PAPER_IN_REPLY]
+        env.setenv("DISCORD_READ_UNADDRESSED", "on")                      # then nothing is hidden
+        ask = await world.send(ch.post(ALICE, "review this", reply_to=ch.post(STRANGER, "", mention=False)))
+        assert ask.said == [discord_logic.NO_PAPER_IN_REPLY]
+    play(scene)
+
+
 def test_a_result_posted_in_the_channel_because_the_thread_was_refused_counts(env):
     async def scene(world, ch):
         ch.thread_error = Refused("403 Forbidden: Missing Permissions")
