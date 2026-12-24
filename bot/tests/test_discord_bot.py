@@ -399,9 +399,14 @@ def test_a_done_retry_ignores_an_older_review_of_another_paper(env):
 
 def test_done_when_the_repository_is_still_invisible_asks_again(env):
     async def scene(world, ch):
-        await world.send(ch.post(ALICE, LINK))
+        first = await world.send(ch.post(ALICE, LINK))
         done = await world.send(ch.post(ALICE, "done"))
-        assert "`review-bot`" in done.said[0] and world.reviews == []
+        assert done.said == ["I still can't see `alice/paper`. Check that the invitation went to `review-bot`. "
+                 "If the repository is public, the link may have a typo."] and world.reviews == []
+        assert first.said[0].startswith("I can't see `alice/paper`.")
+        world.handler.pending.clear()                       # after a restart the link is found in history
+        again = await world.send(ch.post(ALICE, "done"))
+        assert again.said[0].startswith("I still can't see `alice/paper`.")
         world.github.visible.add("alice/paper")
         await world.send(ch.post(ALICE, "done"))
         assert len(world.reviews) == 1

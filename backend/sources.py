@@ -226,6 +226,13 @@ class AccessNeeded(SourceError):
             f"(on GitHub: Settings → Collaborators → Add people, read access is enough), then send the link "
             f"again or just tell me it's done. If it's public, check the link for a typo.")
 
+    @property
+    def still(self) -> str:
+        """What to say when the requester said the invitation was done and the repository still
+        cannot be seen: not the access request again, but that, and the one thing to check."""
+        return (f"I still can't see `{self.link.owner}/{self.link.repo}`. Check that the invitation went to "
+                f"`{self.account}`. If the repository is public, the link may have a typo.")
+
 
 def github_token() -> str | None:
     """GITHUB_TOKEN from the environment, else the GitHub CLI's login if there is one."""

@@ -75,7 +75,7 @@ HELP = ("Send me a paper in a direct message, or @mention me with it in a channe
         "review, send it with the word \"re-review\"; to have the paper of a thread reviewed again, say "
         f"\"re-review\" in that thread. {watching.HELP_LINES} {CONSENT_NOTE}")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID: `{id}`"
-REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper in this thread to review again. Send the new version (the "
+REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper here to work on again. Send the new version (the "
                         "file or the repository link) in the same message as the word \"re-review\", and I'll "
                         "compare it with my last review.")
 CANT_DOWNLOAD = "I couldn't download `{name}` from Slack. Please send it again, or send it to me in a direct message."

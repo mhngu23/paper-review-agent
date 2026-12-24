@@ -2087,3 +2087,17 @@ def test_thanks_in_the_thread_of_a_result_gets_one_short_line_and_no_discussion_
         assert await world.get(ask("thanks!")) == [chat_logic.WELCOME]
         assert world.discussed == [] and world.posts[-1][:2] == ("C1", "300.1") and world.reacted == []
     play(scene)
+
+
+def test_done_when_the_repository_is_still_invisible_does_not_repeat_the_access_request(env):
+    """Live: the retry answered with the access request again, ending "just tell me it's done"."""
+    async def scene(world):
+        first = await world.get(dm(text="https://github.com/alice/paper"))
+        said = await world.get(dm(text="done", ts="100.2"))
+        assert first[0].startswith("I can't see `alice/paper`.")
+        assert said == ["I still can't see `alice/paper`. Check that the invitation went to `review-bot`. "
+                 "If the repository is public, the link may have a typo."]
+        world.github.visible.add("alice/paper")
+        await world.get(dm(text="done", ts="100.3"))             # and the link still waits
+        assert len(world.reviews) == 1
+    play(scene)

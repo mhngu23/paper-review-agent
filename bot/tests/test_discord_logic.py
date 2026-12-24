@@ -66,7 +66,8 @@ def test_a_bad_attachment_is_answered_with_the_reason_whatever_else_the_message_
     bad = decide(f"deadline 5 May {LINK}", [("notes.txt", 10)], watching=True, pending=True, reply_to=ACCESS_REQUEST)
     assert (bad.kind, bad.text) == ("say", core.check_file("notes.txt", 10))
     two = decide("", [PDF, ("q.pdf", 10)])
-    assert (two.kind, two.text) == ("say", "Please send one paper per message (zip several files together).")
+    assert (two.kind, two.text) == ("say", "Please send one paper per message. If these files are one paper, zip them "
+                                   "together; if they are separate papers, send them one at a time.")
 
 
 def test_an_overleaf_link_gets_the_overleaf_text_before_a_retry_a_control_word_or_a_discussion():

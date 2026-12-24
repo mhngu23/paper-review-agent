@@ -108,8 +108,51 @@ def test_looking_into_the_paper_folder_is_reading_the_paper(call):
     assert run("review", [call]) == ["reading the paper"]
 
 
-def test_loading_a_citation_skill_starts_the_reference_stage():
-    assert run("review", [("Skill", {"skill": "kalaris-citation-verification"})]) == ["checking references"]
+def test_loading_a_citation_skill_is_not_yet_checking_references():
+    """Live: a reference check loaded its skills, then read the paper, then ran the lookup, and
+    the progress update during the lookup said "reading the paper". The stage begins with the
+    work (a script, a search, the list being written), not with a skill being loaded."""
+    assert run("review", [("Skill", {"skill": "kalaris-citation-verification"})]) == []
+    assert run("references", [
+        ("Skill", {"skill": "citation-lookup"}),
+        ("Skill", {"skill": "kalaris-citation-verification"}),
+        ("Read", {"file_path": "paper/main.tex"}),
+        ("Bash", {"command": f"{VERIFY} paper/refs.bib"}),
+    ]) == ["reading the paper", "checking references"]
+
+
+def test_the_count_is_given_for_the_papers_own_list_when_the_run_can_say_how_long_it_is():
+    """The tracker reads no file itself: whoever runs it may give it a way to count the entries
+    of a .bib file a script is run on."""
+    asked = []
+
+    def entries(path):
+        asked.append(path)
+        return {"paper/refs.bib": 5}.get(path)
+
+    def stages_of(calls):
+        tracker = stages.Tracker("references", entries)
+        seen = (tracker.tool(name, tool_input) for name, tool_input in calls)
+        return [stages.describe(s, "references") for s in seen if s is not None]
+
+    assert stages_of([("Read", {"file_path": "paper/main.tex"}),
+                      ("Bash", {"command": f"{VERIFY} paper/refs.bib --json scratch/citations.json"})]) \
+        == ["reading the paper", "checking 5 references"]
+    assert asked == ["paper/refs.bib"]
+    assert stages_of([("Bash", {"command": f"{VERIFY} paper/other.bib"})]) == ["checking references"]
+    assert stages_of([("Bash", {"command": f"{VERIFY} paper/a.bib paper/refs.bib"})]) == ["checking references"]
+    # The list the run wrote itself is counted from what it wrote, as before.
+    assert stages_of([("Write", {"file_path": "scratch/refs.bib", "content": BIB}),
+                      ("Bash", {"command": f"{VERIFY} scratch/refs.bib"})]) == ["checking 3 references"]
+
+
+def test_a_counter_that_fails_costs_only_the_count():
+    def broken(path):
+        raise OSError("gone")
+
+    tracker = stages.Tracker("references", broken)
+    stage = tracker.tool("Bash", {"command": f"{VERIFY} paper/refs.bib"})
+    assert stages.describe(stage, "references") == "checking references"
 
 
 @pytest.mark.parametrize("task, words", [

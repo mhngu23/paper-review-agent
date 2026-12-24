@@ -210,7 +210,7 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
             # review" is known when the result begins, not when it is complete.
             include_partial_messages=on_stage is not None,
         )
-        tracker = stages.Tracker(task)
+        tracker = stages.Tracker(task, lambda path: bib_entries(workspace, path))
 
         def follow(step, *args) -> None:
             """Give the tracker one thing the run did, and the callback the stage it reached."""
@@ -277,6 +277,17 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
                             result.subtype, task)
     finally:
         _rmtree(workspace)
+
+
+def bib_entries(workspace: Path, path: str) -> int | None:
+    """How many entries the .bib file at path (as a command in the workspace names it) holds;
+    None when it is not a file inside the workspace or holds none. For the progress update
+    "checking N references": only the count is taken from the file."""
+    root = workspace.resolve()
+    file = (root / path.replace("\\", "/")).resolve()
+    if not file.is_relative_to(root) or not file.is_file():
+        return None
+    return len(stages.BIB_ENTRY.findall(file.read_text(encoding="utf-8", errors="ignore"))) or None
 
 
 def _whole_text(msg: AssistantMessage) -> str:

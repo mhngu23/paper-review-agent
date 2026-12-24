@@ -75,12 +75,13 @@ import replies
 import watching
 
 CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
-                "I delete my copy when the review is done.")
+                "I delete my copy when I'm done with it.")
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation. "
                    "Send the link again and I'll start the review.")
 NO_EARLIER_REVIEW = ("I don't have an earlier review of yours to compare with (I only remember my last one, "
                      "and not across restarts), so this will be a regular review.")
-ONE_PAPER = "Please send one paper per message (zip several files together)."
+ONE_PAPER = ("Please send one paper per message. If these files are one paper, zip them together; if they are "
+             "separate papers, send them one at a time.")
 # Contains {noun} and {label}: the requester asks for a task while their earlier one runs or waits.
 STILL_BUSY = ("I haven't finished the {noun} of `{label}` yet, so I can't start another task for you now. "
               "Ask me again once it's posted.")
@@ -170,6 +171,7 @@ class Action:
     task: str = core.tasks.DEFAULT   # review, fetch: what to do with the paper
     word: tuple[str, str] | None = None   # control: ("deadline", the words after it) or ("stop", "")
     needs: str | None = None     # look up: WAITING_LINK, EARLIER_RESULT or EARLIER_PAPER
+    retry: bool = False          # fetch: the link waited on an invitation that the requester says is done
 
 
 def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]], *,
@@ -359,7 +361,7 @@ def retried(link: object, note: str | None) -> Action:
     review or the other task its own note asked for. note: the note the link was sent with,
     without the link. Whoever remembers the waiting link (`Handler.handle`, or a front end that
     decides itself) hands over both."""
-    return Action("fetch", note, link=link, task=core.tasks.choose(note))
+    return Action("fetch", note, link=link, task=core.tasks.choose(note), retry=True)
 
 
 def safe_name(filename: str) -> str:
@@ -581,9 +583,12 @@ class Handler:
                 path = await asyncio.to_thread(self.fetch, link, inbox, requester_is_owner=uid in self.owners)
             except core.SourceError as e:
                 core._rmtree(inbox)
-                if isinstance(e, core.AccessNeeded) and on_access_needed is not None:
+                needs_access = isinstance(e, core.AccessNeeded)
+                if needs_access and on_access_needed is not None:
                     on_access_needed()
-                await send(await replies.natural(str(e), said))
+                # After "done" the access request is not repeated: the link still waits, and the
+                # requester is told that it still cannot be seen and what to check.
+                await send(await replies.natural(e.still if needs_access and action.retry else str(e), said))
                 return None
             except Exception:                         # anything unexpected: still keep no copy
                 core._rmtree(inbox)

@@ -40,7 +40,9 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   seen to be a task request, before any model call, ⏳ only while it waits behind another task,
   then ✅ or ⚠️. A refused reaction is logged once per channel and costs nothing else.
 - **Progress updates.** The run reports each stage it reaches, told from its tool calls and the
-  text it starts to write: reading the paper, checking references, writing the result. The bot
+  text it starts to write: reading the paper, checking references, writing the result.
+  Checking references begins when a citation script or a search runs, not when a skill is
+  loaded, and names the number of references when the list is a `.bib` file (unit tests only). The bot
   posts each as a short message in the thread of the request. The limits are in one place
   (`bot/progress.py`): nothing in the first 60 seconds, then at most four per task. On Discord
   the bot opens a thread on the request for the progress updates and the result; in a DM, or

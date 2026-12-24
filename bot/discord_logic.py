@@ -20,7 +20,7 @@ __all__ = ["CONSENT_NOTE", "HISTORY_LIMIT", "NOTHING_WAITING", "PLATFORM", "Acti
 
 HISTORY_LIMIT = 50               # how many earlier messages of a place the adapter reads
 CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
-                "I delete my copy when the review is done; you can delete your message too.")
+                "I delete my copy when I'm done with it; you can delete your message too.")
 HELP = ("Send me a paper in a DM, or @mention me with it: attach a .pdf, .docx, .tex, or a .zip "
         "of the LaTeX source, or paste a GitHub repo link "
         "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "

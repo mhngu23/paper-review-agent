@@ -307,9 +307,12 @@ def test_a_note_that_says_done_and_re_review_retries_the_link_that_waits_as_it_w
 
 def test_done_when_the_repository_is_still_invisible_asks_again(env):
     async def scene(world):
-        await world.send("alice", LINK)
+        first = await world.send("alice", LINK)
         said = await world.send("alice", "done")
-        assert "`review-bot`" in said[0] and world.reviews == []
+        # Not the access request again, word for word: that it still cannot see it, and what to check.
+        assert said == ["I still can't see `alice/paper`. Check that the invitation went to `review-bot`. "
+                 "If the repository is public, the link may have a typo."] and world.reviews == []
+        assert first[0].startswith("I can't see `alice/paper`.") and "tell me it's done" in first[0]
         world.github.visible.add("alice/paper")
         await world.send("alice", "done")
         assert len(world.reviews) == 1
