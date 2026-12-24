@@ -136,6 +136,7 @@ async def run_discussion(conversation: str, paper: Path | None = None) -> Discus
             skills=[],
             tools=TOOLS,
             permission_mode="dontAsk",
+            env=policy.agent_env(os.environ),       # without the chat and GitHub tokens
             # After max_turns - 3 tool calls the agent is told to write the reply now.
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[
                 policy.make_hook(workspace, max(3, max_turns - 3), tools=TOOLS)])]},

@@ -4,7 +4,33 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from policy import decide  # noqa: E402
+import policy  # noqa: E402
+
+BUNDLED = ("unslop-academic-writing/scripts/slop_check.py", "citation-lookup/scripts/lookup.py",
+           "bibtex-hygiene/scripts/bib_lint.py", "peer-review/scripts/lint_review.py",
+           "peer-review/scripts/_common.py", "x/scripts/y.py",
+           "publication-chart-skill/scripts/ensure_publication_tooling.py",
+           "kalaris-citation-verification/scripts/verify_citations.py",
+           "some-local-skill/scripts/verify_citations.py")
+
+
+def built(ws: Path) -> dict:
+    """A workspace as the bot builds it: the skills' scripts copied in, and the manifest of them."""
+    for name in BUNDLED:
+        script = ws / ".claude" / "skills" / name
+        if not script.exists():
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text("print('ok')\n", encoding="utf-8")
+            (script.parent.parent / "SKILL.md").write_text("# skill\n", encoding="utf-8")
+    (ws / "scratch").mkdir(exist_ok=True)
+    (ws / "paper").mkdir(exist_ok=True)
+    return policy.manifest(ws)
+
+
+def decide(tool, tool_input, ws):
+    """The policy's answer in a workspace built for a task (built on first use)."""
+    scripts = built(ws)
+    return policy.decide(tool, tool_input, ws, scripts, {name.split("/")[0] for name in BUNDLED})
 
 
 def test_policy(tmp_path):

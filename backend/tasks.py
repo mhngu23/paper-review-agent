@@ -274,10 +274,12 @@ Ground rules:
   under review, and not its own title or authors.
 - Use the bundled skills ({skills}) where they apply.
   Run a skill's script only as: python .claude/skills/<skill>/scripts/<script>.py <relative args>.
+  Arguments are plain relative paths and words: no quotes, wildcards, ~ or $. A file whose name has spaces
+  or other characters: write a copy under ./scratch/ with a plain name and give that.
   Run it in the foreground and wait for it to end. Never run a command in the background: nothing you
   write after your final message is used.
   If a check cannot run, say so in the {noun} instead of guessing its outcome.
-- Stay inside the workspace. Write scratch files only under ./scratch/.
+- Stay inside the workspace. Write files only under ./scratch/; nothing else can be written or changed.
 - Be economical: reading is limited. Read each source file once. For LaTeX, review figures from
   their captions and source; open a figure file only when a figure needs a closer look.
 
