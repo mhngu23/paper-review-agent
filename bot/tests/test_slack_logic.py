@@ -1774,7 +1774,7 @@ def test_deadline_in_the_thread_of_a_watched_paper_is_read_back_with_no_model_ru
         again = await world.get(in_thread("Deadline: 2027-01-20", ts="201.0"))
         assert "Wednesday 20 January 2027 (it was 15 Jan 2027)" in again[0]
         unread = await world.get(in_thread("deadline soonish", ts="201.1"))
-        assert "`15 Jan`" in unread[0]
+        assert "`deadline 15 Jan`" in unread[0]
         assert len(model.calls) == calls and len(world.thread_reads) == reads and len(world.reacted) == reacted
         assert world.discussed == [] and len(world.reviews) == 1
     run(scene)

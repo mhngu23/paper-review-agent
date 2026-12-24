@@ -89,7 +89,17 @@ OFFER = "offer"                          # Due.kind, posted in the paper's threa
 REMINDER = "reminder"                    # Due.kind, posted in the paper's thread
 DIGEST = "digest"                        # Due.kind, posted in the channel: Due.thread is ""
 INTRODUCTION = "introduction"            # Due.kind, posted in the channel: Due.thread is ""
-DATE_FORMS = ("15 Jan", "15 January 2027", "Jan 15", "2027-01-15")
+DATE_FORMS = ("15 Jan", "15 January 2027", "Jan 15", "2027-01-15", "tomorrow", "next Friday", "in 2 weeks")
+# The answers to "deadline <words>" when no deadline is set.
+WHICH_DATE = "Which date? For example `deadline 15 Jan` or `deadline in 2 weeks`."
+UNREADABLE_DATE = ("I couldn't read that as a date. Try `deadline 15 Jan`, `deadline 2027-01-15`, "
+                   "`deadline tomorrow`, `deadline next Friday` or `deadline in 2 weeks`.")
+NO_SUCH_DATE = "{what}, so I did not set a deadline."                    # what: "February has no 31st"
+PAST_DATE = "{day} is in the past, so I did not set a deadline."
+# "next Friday" can mean the coming Friday or the one after. The coming one is taken: a reminder
+# that is early does no harm, one that is a week late does.
+NEXT_WEEKDAY = ' I took "next {weekday}" as the coming {weekday}; send the date if you meant the one after.'
+MAX_AHEAD_DAYS = 5 * 366                 # "in N weeks" further off than this is not read as a date
 OFFER_TEXT = ('There are new commits to `{name}` since I reviewed it on {date}. Want me to go through it again? '
               'Reply "re-review" to me in this thread and I will.')
 # The announcements. Fixed text: none of them is reworded by a model.
@@ -130,6 +140,17 @@ _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
 _MONTH_NUMBER = {name.lower(): n for names in (_MONTHS, _MONTH_NAMES) for n, name in enumerate(names, 1)} | {"sept": 9}
 _ISO_DATE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
 _DAY_MONTH = re.compile(r"(\d{1,2})(?:st|nd|rd|th)?(?: of)? ([a-z]+)\.?(?: (\d{4}))?")
+_WEEKDAY_NUMBER = {name.lower()[:length]: n for n, name in enumerate(_WEEKDAYS) for length in (3, len(name))} | {
+    "tues": 1, "thur": 3, "thurs": 3}
+_A_WEEKDAY = "|".join(sorted(_WEEKDAY_NUMBER, key=len, reverse=True))
+_WEEKDAY_WORDS = re.compile(rf"(?:(?:this|next|on|by|coming) )?({_A_WEEKDAY})")
+_NEXT_WEEKDAY = re.compile(rf"next ({_A_WEEKDAY})")
+_NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+                 "eight": 8, "nine": 9, "ten": 10}
+_A_COUNT = r"(\d{1,4}|" + "|".join(_NUMBER_WORDS) + ")"
+_NEXT_UNIT = re.compile(r"next (week|month)")
+_IN_A_WHILE = re.compile(rf"in {_A_COUNT} (day|week|month)s?")
+_FROM_NOW = re.compile(rf"{_A_COUNT} (day|week|month)s? from (?:now|today)")
 _MONTH_DAY = re.compile(r"([a-z]+)\.? (\d{1,2})(?:st|nd|rd|th)?(?: (\d{4}))?")
 _MAJOR_HEADING = re.compile(r"^(#{1,6})\s*Major issues\b", re.IGNORECASE)
 _HEADING = re.compile(r"^(#{1,6})\s")
@@ -263,33 +284,80 @@ def full_day_text(day: date) -> str:
     return f"{_WEEKDAYS[day.weekday()]} {day.day} {_MONTH_NAMES[day.month - 1]} {day.year}"
 
 
+class NoSuchDate(ValueError):
+    """The words name a day a month does not have. str() says which: "February has no 31st"."""
+
+
+def _ordinal(n: int) -> str:
+    ending = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{ending}"
+
+
+def _months_on(day: date, months: int) -> date:
+    """The same day `months` months later, or that month's last day when it is shorter."""
+    total = day.month - 1 + months
+    year, month = day.year + total // 12, total % 12 + 1
+    for last in range(day.day, 27, -1):
+        try:
+            return date(year, month, last)
+        except ValueError:
+            continue
+    return date(year, month, day.day)
+
+
+def _said_date(text: str, today: date) -> date | None:
+    """A date said the way people say it: "today", "tomorrow", a weekday ("friday", "this
+    friday", "next friday": the first such day after today), "next week", "next month", "in 2
+    weeks", "10 days from now". None for anything else."""
+    if text in ("today", "tomorrow"):
+        return today + timedelta(days=text == "tomorrow")
+    if found := _WEEKDAY_WORDS.fullmatch(text):
+        ahead = (_WEEKDAY_NUMBER[found[1]] - today.weekday() - 1) % 7 + 1
+        return today + timedelta(days=ahead)
+    if found := _NEXT_UNIT.fullmatch(text) or _IN_A_WHILE.fullmatch(text) or _FROM_NOW.fullmatch(text):
+        count, unit = (1, found[1]) if found.re is _NEXT_UNIT else (found[1], found[2])
+        count = _NUMBER_WORDS.get(count) or (int(count) if str(count).isdigit() else 0)
+        days = count * {"day": 1, "week": 7, "month": 31}[unit]
+        if not 0 < days <= MAX_AHEAD_DAYS:
+            return None
+        return _months_on(today, count) if unit == "month" else today + timedelta(days=days)
+    return None
+
+
 def parse_date(words: str, today: date) -> date | None:
-    """The date a requester wrote, in one of DATE_FORMS (English month names, any case); None when
-    it cannot be read. Without a year it is the next occurrence, counting today."""
-    text = " ".join((words or "").lower().replace(",", " ").split()).rstrip(".")
-    try:
-        if found := _ISO_DATE.fullmatch(text):
-            return date(int(found[1]), int(found[2]), int(found[3]))
-        if found := _DAY_MONTH.fullmatch(text):
-            day, month, year = found[1], found[2], found[3]
-        elif found := _MONTH_DAY.fullmatch(text):
-            month, day, year = found[1], found[2], found[3]
-        else:
-            return None
-        if month not in _MONTH_NUMBER:
-            return None
-        if year:
-            return date(int(year), _MONTH_NUMBER[month], int(day))
-    except ValueError:
+    """The date a requester wrote: one of the forms with a month (English month names, any case;
+    without a year it is the next occurrence, counting today), or said the way people say it
+    (`_said_date`). None when it cannot be read. Raises NoSuchDate for a day its month does not
+    have ("31 Feb")."""
+    text = " ".join((words or "").lower().replace(",", " ").split()).strip(".!")
+    said = _said_date(text, today)
+    if said is not None:
+        return said
+    if found := _ISO_DATE.fullmatch(text):
+        year, month, day = found[1], int(found[2]), found[3]
+    elif found := _DAY_MONTH.fullmatch(text):
+        day, month, year = found[1], _MONTH_NUMBER.get(found[2]), found[3]
+    elif found := _MONTH_DAY.fullmatch(text):
+        month, day, year = _MONTH_NUMBER.get(found[1]), found[2], found[3]
+    else:
         return None
+    day = int(day)
+    if not month or not 1 <= month <= 12 or day < 1 or (year and not 1 <= int(year) <= 9999):
+        return None
+    name = _MONTH_NAMES[month - 1]
+    if year:
+        try:
+            return date(int(year), month, day)
+        except ValueError:
+            raise NoSuchDate(f"{name} {int(year)} has no {_ordinal(day)}") from None
     for candidate in range(today.year, today.year + 9):       # 29 Feb may be years away
         try:
-            when = date(candidate, _MONTH_NUMBER[month], int(day))
+            when = date(candidate, month, day)
         except ValueError:
             continue
         if when >= today:
             return when
-    return None
+    raise NoSuchDate(f"{name} has no {_ordinal(day)}")
 
 
 def github_commits_since(repository: str, base: str, head: str) -> int:
@@ -408,12 +476,16 @@ class Watching:
             paper = self._papers.get((platform, channel, thread))
             if paper is None:
                 return "I'm not watching a paper in this thread, so there is no deadline to set."
-            when = parse_date(words, today)
+            if not (words or "").strip(" .!?"):
+                return WHICH_DATE
+            try:
+                when = parse_date(words, today)
+            except NoSuchDate as e:
+                return NO_SUCH_DATE.format(what=e)
             if when is None:
-                return ("I couldn't read that date. I understand " + ", ".join(f"`{form}`" for form in DATE_FORMS)
-                        + "; without a year I take the next occurrence.")
+                return UNREADABLE_DATE
             if when < today:
-                return f"{full_day_text(when)} is in the past, so I did not set a deadline."
+                return PAST_DATE.format(day=full_day_text(when))
             was = paper.deadline
             passed = [days for days in REMINDER_DAYS if now >= _reminder_due(when, days, now)]
             paper.deadline, paper.reminders_sent, paper.digest_pending = when.isoformat(), passed, True
@@ -424,8 +496,13 @@ class Watching:
         if was and was != when.isoformat():
             said += f" (it was {day_text(date.fromisoformat(was))})"
         if coming:
-            return said + f". I'll post a reminder in this thread {' and '.join(coming)} days before."
-        return said + f". That is {_plural((when - today).days, 'day')} away, so there will be no reminder."
+            said += f". I'll post a reminder in this thread {' and '.join(coming)} days before."
+        else:
+            said += f". That is {_plural((when - today).days, 'day')} away, so there will be no reminder."
+        asked_next = _NEXT_WEEKDAY.fullmatch(" ".join(words.lower().split()).strip(".!"))
+        if asked_next:
+            said += NEXT_WEEKDAY.format(weekday=_WEEKDAYS[when.weekday()])
+        return said
 
     def is_watched(self, platform: str, channel: str, thread: str) -> bool:
         with self._lock:

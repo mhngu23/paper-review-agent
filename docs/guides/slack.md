@@ -502,7 +502,7 @@ The control words, each said to the bot (with a mention) in the paper's thread:
 | Say | What it does |
 |---|---|
 | `re-review` | Starts a re-review of the thread's paper. This is how to accept an offer. |
-| `deadline <date>` | Sets the deadline. The bot understands `15 Jan`, `15 January 2027`, `Jan 15` and `2027-01-15`. Without a year it takes the next occurrence. A date in the past is refused and the old deadline stays. |
+| `deadline <date>` | Sets the deadline. The bot understands `15 Jan`, `15 January 2027`, `Jan 15` and `2027-01-15`, and also `today`, `tomorrow`, a weekday (`Friday`, `next Friday`: the coming one, and the answer says so), `next week`, `next month`, `in 2 weeks`, `in 10 days`, `in 3 months`. Without a year it takes the next occurrence. It reads the date back in full. A date in the past is refused and the old deadline stays; a day the month does not have gets "February has no 31st, so I did not set a deadline."; anything else gets examples. The forms other than the first four have unit tests only. |
 | `stop watching` | Ends the offers, reminders and digest entries for this paper. A new review of it there starts watching again. |
 
 `deadline` and `stop watching` have to open the message: "what does the deadline mean?" is a

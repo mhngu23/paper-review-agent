@@ -495,14 +495,80 @@ def test_a_deadline_is_read_back_in_full(state, logged, words, read_back):
     assert json.loads(state.read_text(encoding="utf-8"))["papers"][0]["deadline"] is not None
 
 
-@pytest.mark.parametrize("words", ["", "soon", "next friday", "31 Feb", "15 Janvier", "2027-13-01", "15/01/2027",
-                                   "15 Jan 27", "Jan", "0 Jan"])
-def test_a_date_that_cannot_be_read_gets_the_accepted_forms(state, logged, words):
+@pytest.mark.parametrize("words, read_back", [
+    ("today", "Thursday 24 December 2026"),
+    ("tomorrow", "Friday 25 December 2026"),
+    ("Tomorrow!", "Friday 25 December 2026"),
+    ("friday", "Friday 25 December 2026"),
+    ("this Friday", "Friday 25 December 2026"),
+    ("next Friday", "Friday 25 December 2026"),       # the coming one: too early is safer than a week late
+    ("next fri", "Friday 25 December 2026"),
+    ("Thursday", "Thursday 31 December 2026"),        # said on a Thursday: the one a week on
+    ("next monday", "Monday 28 December 2026"),
+    ("in 2 weeks", "Thursday 7 January 2027"),
+    ("in two weeks", "Thursday 7 January 2027"),
+    ("in a week", "Thursday 31 December 2026"),
+    ("next week", "Thursday 31 December 2026"),
+    ("in 10 days", "Sunday 3 January 2027"),
+    ("in 1 day", "Friday 25 December 2026"),
+    ("2 weeks from now", "Thursday 7 January 2027"),
+    ("in 2 months", "Wednesday 24 February 2027"),
+    ("in a month", "Sunday 24 January 2027"),
+    ("next month", "Sunday 24 January 2027"),
+])
+def test_a_deadline_said_the_way_people_say_it_is_read_back_as_a_date(state, logged, words, read_back):
+    """Live: "deadline tomorrow" got "I couldn't read that date"."""
+    w = watched(state, logged)
+    assert f"Deadline for `alice/paper`: {read_back}" in deadline(w, words)
+
+
+def test_next_weekday_says_which_one_was_taken(state, logged):
+    w = watched(state, logged)
+    said = deadline(w, "next Friday")
+    assert 'I took "next Friday" as the coming Friday' in said and "send the date if you meant the one after" in said
+    for words in ("Friday", "tomorrow", "in 2 weeks", "15 Jan"):
+        assert "I took" not in deadline(w, words)
+
+
+def test_a_month_ahead_from_a_long_month_ends_in_the_shorter_one():
+    from datetime import date
+    assert watching.parse_date("in 2 months", date(2026, 12, 31)) == date(2027, 2, 28)
+    assert watching.parse_date("in 1 month", date(2027, 1, 31)) == date(2027, 2, 28)
+    assert watching.parse_date("in 12 months", date(2026, 12, 24)) == date(2027, 12, 24)
+
+
+@pytest.mark.parametrize("words, said_back", [
+    ("31 Feb", "February has no 31st"),
+    ("Feb 30", "February has no 30th"),
+    ("31 April", "April has no 31st"),
+    ("June 31st 2027", "June 2027 has no 31st"),
+    ("29 Feb 2027", "February 2027 has no 29th"),
+    ("2027-02-30", "February 2027 has no 30th"),
+    ("32 Jan", "January has no 32nd"),
+    ("43 March", "March has no 43rd"),
+])
+def test_a_date_that_does_not_exist_is_told_so(state, logged, words, said_back):
+    """Live: "31 Feb" got the same answer as a date that could not be read."""
     w = watched(state, logged)
     said = deadline(w, words)
-    for form in ("15 Jan", "15 January 2027", "Jan 15", "2027-01-15"):
-        assert f"`{form}`" in said
+    assert said == f"{said_back}, so I did not set a deadline."
     assert json.loads(state.read_text(encoding="utf-8"))["papers"][0]["deadline"] is None
+
+
+@pytest.mark.parametrize("words", ["soon", "15 Janvier", "2027-13-01", "15/01/2027", "15 Jan 27", "Jan", "0 Jan",
+                                   "next year", "in a while", "in 0 days", "friday the 13th", "in 5000 weeks",
+                                   "tomorrow or friday"])
+def test_a_date_that_cannot_be_read_gets_examples(state, logged, words):
+    w = watched(state, logged)
+    said = deadline(w, words)
+    assert said == ("I couldn't read that as a date. Try `deadline 15 Jan`, `deadline 2027-01-15`, "
+                    "`deadline tomorrow`, `deadline next Friday` or `deadline in 2 weeks`.")
+    assert json.loads(state.read_text(encoding="utf-8"))["papers"][0]["deadline"] is None
+
+
+def test_deadline_with_no_date_asks_which(state, logged):
+    w = watched(state, logged)
+    assert deadline(w, "") == "Which date? For example `deadline 15 Jan` or `deadline in 2 weeks`."
 
 
 @pytest.mark.parametrize("words", ["15 January 2026", "2026-12-23", "Dec 23 2026"])
