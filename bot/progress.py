@@ -6,7 +6,7 @@ holds the limits, which live here and nowhere else: nothing in the first QUIET_S
 run, so a short task stays one first reply and one result, then at most MAX_UPDATES per task.
 A task that is still at an early stage when the quiet period ends says so then. The review
 queue (bot/core.py) puts a Limiter around every job that has a progress callback; the front
-end only posts the text it is given.
+end only posts the text it is given, in order, which `serial_poster` does for it.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import asyncio
 import sys
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 import stages  # noqa: E402
@@ -29,6 +29,33 @@ ProgressFn = Callable[[str], None]
 ClockFn = Callable[[], float]                              # seconds, like time.monotonic
 # (seconds from now, what to call then) -> something with .cancel(), like loop.call_later
 LaterFn = Callable[[float, Callable[[], None]], object]
+
+
+def serial_poster(send: Callable[[str], Awaitable[object]], refused: Callable[[Exception], None]
+                  ) -> tuple[ProgressFn, Callable[[], Awaitable[None]]]:
+    """What a front end needs to post progress updates in the order they were given: (the
+    progress callback, a call that waits until every update given so far has been posted or
+    refused). The callback returns at once and send(text) posts one update; they go out one
+    after the other. When send raises, refused gets the exception and the task goes on: a
+    progress update is never worth a task."""
+    posting: list[asyncio.Task] = []
+
+    async def post(text: str, after: asyncio.Task | None) -> None:
+        if after is not None:
+            await after
+        try:
+            await send(text)
+        except Exception as e:
+            refused(e)
+
+    def on_progress(text: str) -> None:
+        posting.append(asyncio.ensure_future(post(text, posting[-1] if posting else None)))
+
+    async def posted() -> None:
+        if posting:
+            await asyncio.wait(posting)
+
+    return on_progress, posted
 
 
 def message(stage: stages.Stage, task: str) -> str:

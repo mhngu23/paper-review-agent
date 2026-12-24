@@ -90,6 +90,7 @@ from dotenv import load_dotenv
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
 import discussion  # noqa: E402
+import progress  # noqa: E402
 import reactions  # noqa: E402
 import replies  # noqa: E402
 import watching  # noqa: E402
@@ -353,7 +354,7 @@ class Handler:
 
     def _is_result(self, msg) -> bool:
         """True for a message of the bot that carries a complete result of any task as its file."""
-        return self._mine(msg) and any(_is_result_file(a.filename) for a in msg.attachments)
+        return self._mine(msg) and any(core.tasks.is_result_file(a.filename) for a in msg.attachments)
 
     def _may_speak(self, msg) -> bool:
         """True if msg is from an allowlisted member, so it is part of a conversation handed to a
@@ -401,19 +402,18 @@ class Handler:
             said = [(m.content or "").strip() if mine else self._note(m) or ""]
             for a in m.attachments:
                 if not mine:
-                    said.append(f"[attached: {a.filename}]")
-                elif _is_result_file(a.filename):
+                    said.append(discussion.attached(a.filename))
+                elif core.tasks.is_result_file(a.filename):
                     data = None
                     if m.id in read and a.size <= core.MAX_FILE_BYTES:
                         try:
                             data = await a.read()
                         except Exception:          # the file is gone: the conversation goes on without it
                             data = None
-                    said.append("\n" + data.decode("utf-8", errors="replace").strip() if data
-                                else f"[result file {a.filename}]")
+                    said.append(discussion.result_text(a.filename, data))
             body = "\n".join(part for part in said if part)
             if body:
-                speaker = "bot" if mine else getattr(m.author, "display_name", None) or str(m.author.id)
+                speaker = discussion.BOT if mine else getattr(m.author, "display_name", None) or str(m.author.id)
                 turns.append(discussion.Turn(speaker, body, result=self._is_result(m)))
         return turns
 
@@ -449,7 +449,7 @@ class Handler:
                 await msg.channel.send(part)
         except Exception as e:
             core.log(f"could not post a discussion reply in Discord channel {msg.channel.id}: "
-                  f"{type(e).__name__}: {e}")
+                     f"{type(e).__name__}: {e}")
 
     # ---------- watched papers ----------
 
@@ -478,7 +478,7 @@ class Handler:
                                             watching.TOLD)
         except Exception as e:
             core.log(f"could not use the watched papers for Discord channel {msg.channel.id}: "
-                  f"{type(e).__name__}: {e}")
+                     f"{type(e).__name__}: {e}")
             first = False
         return (watching.EXISTS_LINE if first else ""), False
 
@@ -495,7 +495,7 @@ class Handler:
                 branch=link.ref if link is not None else None, commit=commit)
         except Exception as e:
             core.log(f"could not record the review in Discord channel {msg.channel.id} as a watched paper: "
-                  f"{type(e).__name__}: {e}")
+                     f"{type(e).__name__}: {e}")
 
     async def _control(self, msg, referenced, word: tuple[str, str]) -> None:
         """Carry out "deadline <date>" or "stop watching" and reply with the fixed answer. The
@@ -535,10 +535,8 @@ class Handler:
                 await asyncio.to_thread(self.watching.confirm, message, self.clock())
                 self._due_refused.discard(failed)
             except Exception as e:
-                if failed not in self._due_refused:
-                    self._due_refused.add(failed)
-                    core.log(f"could not post the {message.kind} in Discord channel {message.channel}: "
-                          f"{type(e).__name__}: {e}")
+                core.log_once(self._due_refused, failed, f"could not post the {message.kind} in Discord channel "
+                                                         f"{message.channel}: {type(e).__name__}: {e}")
 
     # ---------- handling ----------
 
@@ -559,9 +557,7 @@ class Handler:
             try:
                 await call
             except Exception as e:
-                if msg.channel.id not in self._react_refused:
-                    self._react_refused.add(msg.channel.id)
-                    core.log(f"could not react in Discord channel {msg.channel.id}: {type(e).__name__}: {e}")
+                self._log_once(self._react_refused, msg.channel.id, "could not react", e)
 
         async def add(emoji: str) -> None:
             await change(msg.add_reaction(emoji))
@@ -597,9 +593,7 @@ class Handler:
 
     @staticmethod
     def _log_once(logged: set[int], channel_id: int, what: str, e: Exception) -> None:
-        if channel_id not in logged:
-            logged.add(channel_id)
-            core.log(f"{what} in Discord channel {channel_id}: {type(e).__name__}: {e}")
+        core.log_once(logged, channel_id, f"{what} in Discord channel {channel_id}: {type(e).__name__}: {e}")
 
     async def handle(self, msg) -> None:
         if self._mine(msg) or (msg.author.bot and str(msg.author.id) not in self.test_bots):
@@ -764,25 +758,17 @@ class Handler:
             previous = None                        # only a review is compared with an earlier review
 
         place: asyncio.Task | None = None          # set as soon as the job is accepted
-        posting: list[asyncio.Task] = []           # the progress updates, sent one after the other
 
-        async def post(text: str, after: asyncio.Task | None) -> None:
-            if after is not None:
-                await after
+        async def post(text: str) -> None:
             where = await place
-            if where is None:
-                return
-            try:
+            if where is not None:
                 await where.send(text, silent=True)
-            except Exception as e:                 # a progress update is never worth a task
-                self._log_once(self._progress_refused, msg.channel.id, "could not post a progress update", e)
 
-        def on_progress(text: str) -> None:
-            posting.append(asyncio.ensure_future(post(text, posting[-1] if posting else None)))
+        on_progress, progress_posted = progress.serial_poster(post, lambda e: self._log_once(
+            self._progress_refused, msg.channel.id, "could not post a progress update", e))
 
         async def reply(result: core.ReviewResult) -> None:
-            if posting:
-                await asyncio.wait(posting)        # the result is the last message of the task
+            await progress_posted()                # the result is the last message of the task
             closing, watch = await self._closing(msg, result)
             sent = await self._send_review(msg, await place, label, result, closing)
             if watch:
@@ -826,12 +812,6 @@ class Handler:
             except Exception as e:
                 self._log_once(self._send_refused, msg.channel.id, "could not post a result in its thread", e)
         return await send(msg.reply)
-
-
-def _is_result_file(name: str) -> bool:
-    """True for the name a result of any task is uploaded under (review-*.md, summary-*.md, ...)."""
-    return name.endswith(".md") and any(name.startswith(core.tasks.filename(task, "")[:-len(".md")])
-                                        for task in core.tasks.NAMES)
 
 
 def _thread_name(label: str) -> str:

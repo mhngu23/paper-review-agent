@@ -183,6 +183,12 @@ def filename(name: str, stem: str) -> str:
     return f"{get(name).prefix}-{stem}.md"
 
 
+def is_result_file(file_name: str) -> bool:
+    """True for a name `filename` gives for some task (review-*.md, summary-*.md, ...)."""
+    return file_name.endswith(".md") and any(file_name.startswith(filename(task, "")[:-len(".md")])
+                                             for task in NAMES)
+
+
 _SYSTEM = """\
 You are {role} an unpublished research paper for its author, who asked for this {noun}.
 Authorization is given: the author, or someone the author agreed with, sent this paper to be read for this

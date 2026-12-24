@@ -90,6 +90,14 @@ def log(line: str) -> None:
         pass
 
 
+def log_once(logged: set, key: object, line: str) -> None:
+    """`log` the line unless one was logged for key before; logged is the caller's set of such
+    keys (the channels where a reaction was refused, ...)."""
+    if key not in logged:
+        logged.add(key)
+        log(line)
+
+
 def id_set(env_name: str) -> set[str]:
     """Comma-separated IDs from an env var; empty set if unset."""
     return {x.strip() for x in os.environ.get(env_name, "").split(",") if x.strip()}

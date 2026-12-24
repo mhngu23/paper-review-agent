@@ -136,7 +136,7 @@ class Smoke(discord.Client):
             self.question = await channel.send(text, reference=self.result)
         else:
             self.question = await channel.send(text)
-        print(f"sent follow-up {self.question.id} in {'the thread' if thread is not None else 'the channel'}")
+        print(f"sent discussion message {self.question.id} in {'the thread' if thread is not None else 'the channel'}")
         try:
             await asyncio.wait_for(self.got_discussion.wait(), self.args.discuss_wait)
         except asyncio.TimeoutError:
@@ -165,7 +165,7 @@ class Smoke(discord.Client):
         if self.sent is None or msg.author.id != self.review_bot_id:
             return
         answers = msg.reference.message_id if msg.reference else None
-        if self.question is not None:              # after the follow-up, only its answers are of interest
+        if self.question is not None:              # after the discussion message, only its answers count
             if answers == self.question.id:
                 print(f"--- discussion reply (message {msg.id}) ---")
                 await self._show(msg)

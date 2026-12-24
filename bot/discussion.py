@@ -7,7 +7,8 @@ discussion reply. A second reply waits for the first; nothing is queued, counted
 
 A front end (bot/slack_logic.py, bot/discord_bot.py) reads the conversation and gives it here as
 `Turn`s; `transcript` makes the text the backend takes, within a size that keeps the latest
-result and the most recent messages. `Discussions.answer` gets the paper into a fresh inbox
+result and the most recent messages; `BOT`, `attached` and `result_text` are the wording both use
+for a turn. `Discussions.answer` gets the paper into a fresh inbox
 through a callable of the front end, has the reply written and deletes the inbox, whether the
 reply succeeded or not; a paper that cannot be fetched means a reply from the conversation
 alone, never an access request. It returns the text to post, `SORRY` when the reply failed, and
@@ -27,8 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 import core  # noqa: E402
 from discuss import MAX_CONVERSATION_CHARS, DiscussionReply, run_discussion  # noqa: E402
 
-__all__ = ["CONVERSATION_CHARS", "MAX_CONVERSATION_CHARS", "SORRY", "DiscussFn", "DiscussionReply",
-           "Discussions", "PaperFn", "Turn", "chunks", "run_discussion", "transcript"]
+__all__ = ["BOT", "CONVERSATION_CHARS", "MAX_CONVERSATION_CHARS", "SORRY", "DiscussFn", "DiscussionReply",
+           "Discussions", "PaperFn", "Turn", "attached", "chunks", "result_text", "run_discussion", "transcript"]
 
 DiscussFn = Callable[..., Awaitable[DiscussionReply]]
 # (a fresh inbox folder) -> the paper inside it, or None when the conversation has none. It may
@@ -47,6 +48,20 @@ class Turn:
     speaker: str
     text: str
     result: bool = False
+
+
+BOT = "bot"                     # the speaker of the bot's own turns
+
+
+def attached(name: str) -> str:
+    """What a file a member attached adds to their turn: its name, never its contents."""
+    return f"[attached: {name}]"
+
+
+def result_text(name: str, data: bytes | None) -> str:
+    """What a result file of the bot adds to its turn: the file's text when the front end read
+    it (data), else only its name."""
+    return "\n" + data.decode("utf-8", errors="replace").strip() if data else f"[result file {name}]"
 
 
 def _entry(turn: Turn, room: int) -> str:

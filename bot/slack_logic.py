@@ -57,9 +57,10 @@ from typing import Awaitable, Callable, Mapping, Sequence
 import chat_logic
 import core
 import discussion
+import progress
 import reactions
 import replies
-import watching as watched
+import watching
 from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 
 # The shared wording is re-exported so the adapter and the tests only import this module.
@@ -72,7 +73,7 @@ HELP = ("Send me a paper in a direct message, or @mention me with it in a channe
         "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
         "Anything else you write goes to the reviewer as a note. To have a new version compared with my last "
         "review, send it with the word \"re-review\"; to have the paper of a thread reviewed again, say "
-        f"\"re-review\" in that thread. {watched.HELP_LINES} {CONSENT_NOTE}")
+        f"\"re-review\" in that thread. {watching.HELP_LINES} {CONSENT_NOTE}")
 NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Slack member ID: `{id}`"
 REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper in this thread to review again. Send the new version (the "
                         "file or the repository link) in the same message as the word \"re-review\", and I'll "
@@ -196,15 +197,9 @@ def _is_review_file(shared: Mapping) -> bool:
     return name.startswith("review-") and name.endswith(".md")
 
 
-# The same for a complete result of any task, and the file it was uploaded as.
+# The same for a complete result of any task.
 _RESULT_READY = re.compile(r"^<@\w+> (?:%s)\b" % "|".join(
     re.escape(core.tasks.status(name, True)) for name in core.tasks.NAMES))
-
-
-def _is_result_file(shared: Mapping) -> bool:
-    name = shared.get("name") or ""
-    return name.endswith(".md") and any(name.startswith(core.tasks.filename(task, "")[:-len(".md")])
-                                        for task in core.tasks.NAMES)
 
 
 class Front:
@@ -213,7 +208,7 @@ class Front:
     def __init__(self, handler: chat_logic.Handler, *, download: DownloadFn, post: PostFn,
                  upload: UploadFn, thread: ThreadFn | None = None, react: ReactFn | None = None,
                  unreact: ReactFn | None = None, discussions: discussion.Discussions | None = None,
-                 watching: watched.Watching | None = None, clock: Callable[[], datetime] | None = None,
+                 watching: watching.Watching | None = None, clock: Callable[[], datetime] | None = None,
                  permalink: PermalinkFn | None = None) -> None:
         self.handler, self.download, self.post, self.upload = handler, download, post, upload
         self.thread, self.react, self.unreact = thread, react, unreact
@@ -384,19 +379,16 @@ class Front:
             for shared in m.get("files") or []:
                 name = shared.get("name") or shared.get("title") or "file"
                 if not mine:
-                    said.append(f"[attached: {name}]")
+                    said.append(discussion.attached(name))
                     continue
-                if not _is_result_file(shared):
+                if not core.tasks.is_result_file(shared.get("name") or ""):
                     continue
                 url = shared.get("url_private_download") or shared.get("url_private")
                 data = await self.download(url) if url and any(m is r for r in read) else None
-                if data and len(data) <= core.MAX_FILE_BYTES:
-                    said.append("\n" + data.decode("utf-8", errors="replace").strip())
-                else:
-                    said.append(f"[result file {name}]")
+                said.append(discussion.result_text(name, data if data and len(data) <= core.MAX_FILE_BYTES else None))
             body = "\n".join(part for part in said if part)
             if body:
-                turns.append(discussion.Turn("bot" if mine else m["user"], body,
+                turns.append(discussion.Turn(discussion.BOT if mine else m["user"], body,
                                              result=mine and bool(_RESULT_READY.match(m.get("text") or ""))))
         return turns
 
@@ -408,9 +400,8 @@ class Front:
         try:
             await call(channel, ts, name)
         except Exception as e:
-            if channel not in self._react_refused:
-                self._react_refused.add(channel)
-                core.log(f"could not react in Slack channel {channel}: {type(e).__name__}: {e}")
+            core.log_once(self._react_refused, channel,
+                          f"could not react in Slack channel {channel}: {type(e).__name__}: {e}")
 
     def _state_reaction(self, channel: str, ts: str) -> core.StateFn | None:
         """The state callback for the request in the message at (channel, ts): it keeps the bot's
@@ -431,27 +422,12 @@ class Front:
         the progress updates given to it so far have reached Slack. The callback returns at once;
         the updates are posted one after the other. A post that fails is logged once per channel
         and otherwise ignored: it never stops the task."""
-        posting: list[asyncio.Task] = []
+        async def post(text: str) -> None:
+            await self.post(channel, thread, quiet(text))
 
-        async def post(text: str, after: asyncio.Task | None) -> None:
-            if after is not None:
-                await after
-            try:
-                await self.post(channel, thread, quiet(text))
-            except Exception as e:
-                if channel not in self._progress_refused:
-                    self._progress_refused.add(channel)
-                    core.log(f"could not post a progress update in Slack channel {channel}: "
-                          f"{type(e).__name__}: {e}")
-
-        def on_progress(text: str) -> None:
-            posting.append(asyncio.ensure_future(post(text, posting[-1] if posting else None)))
-
-        async def posted() -> None:
-            if posting:
-                await asyncio.wait(posting)
-
-        return on_progress, posted
+        return progress.serial_poster(post, lambda e: core.log_once(
+            self._progress_refused, channel,
+            f"could not post a progress update in Slack channel {channel}: {type(e).__name__}: {e}"))
 
     @staticmethod
     def _brings_a_paper(shared: Sequence[Mapping], text: str) -> bool:
@@ -522,7 +498,7 @@ class Front:
             core.report(on_state, core.DROPPED)
             raise
         from_thread = bool(found.files or found.failed or found.link)
-        word = watched.control_word(note_of(text, bot_id)) if self.watching is not None else None
+        word = watching.control_word(note_of(text, bot_id)) if self.watching is not None else None
         discuss = None if has_paper or from_thread or word else await self._discussion(event, bot_id, text)
         await self.handler.handle(uid, text, files or found.files, failed or found.failed, send, deliver,
                                   bot_name=bot_id, previous=found.previous, earlier_link=found.link,
@@ -550,7 +526,7 @@ class Front:
         watch, closing = False, ""
         if self.watching is not None and not result.is_error and result.task == core.tasks.DEFAULT and not private:
             watch = self._watching_on(channel)
-            closing = watched.WATCHED_LINE if watch else await self._exists_line(channel)
+            closing = watching.WATCHED_LINE if watch else await self._exists_line(channel)
         end = f"\n{closing}" if closing else ""
         try:
             await self.upload(channel, thread, core.tasks.filename(result.task, stem), result.text, head + end)
@@ -565,11 +541,11 @@ class Front:
     async def _exists_line(self, channel: str) -> str:
         """The line that watching exists, the first time it is asked for a channel; "" after that."""
         try:
-            first = await asyncio.to_thread(self.watching.once, WATCH_PLATFORM, channel, watched.TOLD)
+            first = await asyncio.to_thread(self.watching.once, WATCH_PLATFORM, channel, watching.TOLD)
         except Exception as e:
             core.log(f"could not use the watched papers for Slack channel {channel}: {type(e).__name__}: {e}")
             return ""
-        return watched.EXISTS_LINE if first else ""
+        return watching.EXISTS_LINE if first else ""
 
     async def _record(self, channel: str, thread: str, label: str, result: core.ReviewResult, link: object,
                       commit: str | None) -> None:
@@ -590,7 +566,7 @@ class Front:
                 branch=link.ref if link is not None else None, commit=commit)
         except Exception as e:
             core.log(f"could not record the review in Slack channel {channel} as a watched paper: "
-                  f"{type(e).__name__}: {e}")
+                     f"{type(e).__name__}: {e}")
 
     async def tick(self) -> None:
         """Post what is due for the watched papers now: the introduction of each channel that
@@ -611,7 +587,5 @@ class Front:
                 await asyncio.to_thread(self.watching.confirm, message, self.clock())
                 self._due_refused.discard(failed)
             except Exception as e:
-                if failed not in self._due_refused:
-                    self._due_refused.add(failed)
-                    core.log(f"could not post the {message.kind} in Slack channel {message.channel}: "
-                          f"{type(e).__name__}: {e}")
+                core.log_once(self._due_refused, failed, f"could not post the {message.kind} in Slack channel "
+                                                         f"{message.channel}: {type(e).__name__}: {e}")

@@ -74,7 +74,7 @@ def _reactions(client: WebClient, channel: str, root: str, ts: str, reviewer: st
 def _discuss(client: WebClient, channel: str, root: str, reviewer: str, text: str, wait: int) -> bool:
     """Send text to the review bot in the thread and print its discussion reply. True if one came."""
     asked = client.chat_postMessage(channel=channel, text=f"<@{reviewer}> {text}", thread_ts=root)["ts"]
-    print(f"sent follow-up {asked} in the thread")
+    print(f"sent discussion message {asked} in the thread")
     seen: set[str] = set()
     deadline = time.time() + wait
     while time.time() < deadline:
