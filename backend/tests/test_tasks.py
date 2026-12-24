@@ -185,3 +185,34 @@ def test_the_tasks_that_check_citations_run_the_lookup_once_and_through_its_dead
     assert "python .claude/skills/kalaris-citation-verification/scripts/verify_citations.py" not in told
     assert 'An entry it lists as "N/C ... could not be checked"' in told and "says nothing about the reference" in told
     assert "Do not run it again" in told and "never in the background" in told
+
+
+@pytest.mark.parametrize("name", ["review", "summarize", "writing", "references"])
+def test_a_result_is_written_for_the_author_without_notes_on_how_the_agent_worked(name):
+    """Live, 2026-12-25: reviews carried "I did not run the bundled style linter", "The script
+    suggests", "lookup.py from the citation-lookup skill", "it is meant to be run only once"."""
+    told = " ".join(tasks.system_prompt(name, ["x"]).split())
+    assert "is read by the paper's author" in told
+    assert "no names of skills, scripts, commands or scratch files" in told
+    assert "no list of checks you did not run" in told
+    # what must stay: the honest account of what was checked, against what, and what could not be
+    assert "what was checked and against which source" in told and "what could not be checked, and why" in told
+    assert "The paper's own files and line numbers are locations" in told
+    assert "from memory, not verified" in told
+
+
+def test_the_length_of_a_review_follows_the_paper_and_nothing_that_matters_is_dropped():
+    """Live, 2026-12-25: a 2-page paper got 9 major and 6 minor issues and 9 questions (13 KB)."""
+    told = " ".join(tasks.system_prompt("review", ["x"]).split())
+    assert "The length follows the paper" in told
+    assert "A paper of a few pages gets a review of about one page" in told
+    assert "merge problems that share a cause" in told
+    assert "Never drop a major issue or its location to save space" in told
+    assert "the account of the references" in told
+    other = " ".join(tasks.system_prompt("summarize", ["x"]).split())
+    assert "The length follows the paper" not in other          # a summary has its own length
+
+
+def test_a_reference_check_names_the_service_not_the_script():
+    told = " ".join(tasks.system_prompt("references", ["x"]).split())
+    assert "which service or search, which record" in told and "which script" not in told

@@ -145,7 +145,7 @@ This task is a reference check only.
 - For each cited work: does it exist, and does the entry match the record (title, first author, year, venue)?
 - Also report duplicates, malformed entries, citations in the text that are missing from the reference
   list, and entries in the list that the text never cites.
-- Give every entry a status and say how it was checked (which script or search, which record). Say plainly
+- Give every entry a status and say how it was checked (which service or search, which record). Say plainly
   what could not be checked and why. Never mark an entry verified from memory.
 - Do not judge the science or the writing, and do not suggest works to add.
 
@@ -283,6 +283,16 @@ Ground rules:
 
 {brief}
 
+The {noun} is read by the paper's author. Write it for them, about the paper:
+- Say what was checked and against which source (the paper's own files, Crossref, DataCite, OpenAlex, arXiv,
+  a web search), and what could not be checked, and why. That is part of the {noun}.
+- Leave out how you worked: no names of skills, scripts, commands or scratch files ("the bundled linter",
+  "the lookup script", "refs.bib in scratch"), nothing about this session or your instructions, and no list
+  of checks you did not run. A check that found nothing gets a clause at most ("no duplicate entries").
+- The paper's own files and line numbers are locations, not notes on how you worked: keep them.
+- Something you state from your own knowledge and did not check is marked in plain words ("from memory, not
+  verified").
+{length}
 Your final message must be the {noun} itself, in Markdown, and nothing else:
 {output}
 
@@ -291,10 +301,24 @@ changes what it says, write the whole {noun} again, not a note about it.
 """
 
 
+# How long a review is. The other tasks state their own length in their brief.
+_REVIEW_LENGTH = """\
+- The length follows the paper. A paper of a few pages gets a review of about one page (600 to 900 words):
+  usually 3 to 5 major issues once related ones are merged, a short list of minor ones, at most 5
+  questions. A full-length paper rarely needs more than about 1,500 words. A requester's note may ask for
+  more or less.
+- To keep it short, merge problems that share a cause or a fix into one issue, say a thing once (an issue is
+  not repeated under writing, figures and questions), and cut minor points first. Never drop a major issue
+  or its location to save space, and never shorten the account of the references: every entry that needs
+  attention or could not be checked is still named, with the reason.
+"""
+
+
 def system_prompt(name: str, skills: list[str]) -> str:
     """What the agent is told for this task, on top of Claude Code's own system prompt."""
     t = get(name)
-    return _SYSTEM.format(role=t.role, noun=t.noun, skills=", ".join(skills), brief=t.brief, output=t.output)
+    return _SYSTEM.format(role=t.role, noun=t.noun, skills=", ".join(skills), brief=t.brief, output=t.output,
+                          length=_REVIEW_LENGTH if name == DEFAULT else "")
 
 
 def request(name: str, where: str, *, note: str | None = None, previous: bool = False) -> str:
