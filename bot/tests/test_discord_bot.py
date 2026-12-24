@@ -2,13 +2,15 @@
 
 No Discord connection, no network, no model: the repository fetch and the review are fakes,
 and the small-model call is replaced (or switched off with ACK_STYLE=template). A fake message
-records the bot's reactions on it.
+records the bot's reactions on it and the thread opened on it; a fake thread holds what was
+sent there.
 """
 
 import asyncio
 import contextlib
 import itertools
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -67,6 +69,37 @@ class Message:
         self.guild = channel.guild
         self.replies: list[Message] = []
         self.reactions, self.reacted = [], []    # the bot's reactions on this message now; every one it added
+        # The thread hanging off this message: `thread` is what the bot's cache shows, `flags`
+        # what the message itself says, `_thread` the truth (see archive and hide_thread).
+        self.thread = self._thread = None
+        self.flags = types.SimpleNamespace(has_thread=False)
+
+    async def create_thread(self, name):
+        self.channel.thread_attempts.append(name)
+        if self.guild is None:
+            raise ValueError("This message does not have guild info attached.")
+        if self.channel.thread_error:
+            raise self.channel.thread_error
+        if self._thread is not None:
+            raise Refused("400 Bad Request: A thread has already been created for this message", code=160004)
+        assert 1 <= len(name) <= 100, "Discord refuses a thread name of this length"
+        assert not isinstance(self.channel, Thread), "Discord has no threads inside threads"
+        self.thread = self._thread = Thread(self, name)
+        self.flags.has_thread = True
+        return self._thread
+
+    async def fetch_thread(self):
+        if self._thread is None:
+            raise discord_bot.discord.HTTPException(types.SimpleNamespace(status=404, reason="Not Found"), "no thread")
+        return self._thread
+
+    def archive(self):
+        """The thread is archived: no longer in the bot's cache, but the message says it has one."""
+        self.thread = None
+
+    def hide_thread(self):
+        """The bot's copy of this message is older than its thread: nothing shows there is one."""
+        self.thread, self.flags.has_thread = None, False
 
     async def add_reaction(self, emoji):
         if self.channel.react_error:
@@ -92,14 +125,30 @@ class Message:
         """The text of each reply the bot gave to this message."""
         return [r.content for r in self.replies]
 
+    @property
+    def result(self):
+        """The bot's last message for this request: in the thread on it, else its last reply."""
+        return self._thread.messages[-1] if self._thread and self._thread.messages else self.replies[-1]
+
+
+class Refused(Exception):
+    """What Discord raises when it refuses a call; `code` is its error code."""
+
+    def __init__(self, text, code=50013):
+        super().__init__(text)
+        self.code = code
+
 
 class Channel:
     """A server channel (or a DM with dm=True) holding its messages, oldest first. `react_error`,
-    when set, is raised by every reaction call there, as Discord does without the permission."""
+    when set, is raised by every reaction call there, as Discord does without the permission;
+    `thread_error` likewise by every attempt to open a thread on a message there, and `send_error`
+    by every plain message sent there. `thread_attempts` are the names of the threads asked for."""
 
     def __init__(self, id=500, dm=False):
         self.id, self.guild, self.messages = id, (None if dm else object()), []
-        self.react_error = None
+        self.react_error = self.thread_error = self.send_error = None
+        self.thread_attempts = []
         self.typing_now = 0                      # how many typing indicators of the bot are on
 
     def post(self, author, content="", *, attachments=(), reply_to=None, mention=True):
@@ -109,6 +158,21 @@ class Channel:
         msg = Message(self, author, content, attachments, reply_to, mentions=[BOT] if mention else [])
         self.messages.append(msg)
         return msg
+
+    async def send(self, text, file=None, silent=False):
+        """A message of the bot that is not a reply. `quiet` lists the texts sent without a notification."""
+        if self.send_error:
+            raise self.send_error
+        atts = [Attachment(file.filename, file.fp.read())] if file else []
+        mentions = [u for u in (ALICE, OWNER, TEST_BOT) if u.mention in text]
+        sent = Message(self, BOT, text, atts, mentions=mentions)
+        sent.silent = silent
+        self.messages.append(sent)
+        return sent
+
+    @property
+    def texts(self):
+        return [m.content for m in self.messages]
 
     async def history(self, before=None, limit=50):
         older = self.messages[:self.messages.index(before)] if before else self.messages
@@ -125,6 +189,16 @@ class Channel:
             yield
         finally:
             self.typing_now -= 1
+
+
+class Thread(Channel):
+    """A thread hanging off a message of a server channel. Its ID is that message's, and the
+    message itself is not among the thread's messages, as on Discord."""
+
+    def __init__(self, starter, name):
+        super().__init__(id=starter.id)
+        self.guild, self.name = starter.guild, name
+        self.parent, self.parent_id, self.starter_message = starter.channel, starter.channel.id, starter
 
 
 class GitHub:
@@ -151,11 +225,16 @@ class World:
     def __init__(self):
         self.github, self.reviews, self.tasks = GitHub(), [], []
         self.watched, self.seen_while_running, self.fail_next = [], [], False
-        self.handler = discord_bot.Handler(core.ReviewQueue(review_fn=self._review), fetch=self.github)
+        self.stages, self.now = [], 0.0          # (seconds since the one before, stage) of each task; the clock
+        queue = core.ReviewQueue(review_fn=self._review, clock=lambda: self.now, later=lambda delay, fn: None)
+        self.handler = discord_bot.Handler(queue, fetch=self.github)
         self.handler.me = BOT
 
-    async def _review(self, paper, *, task="review", note=None, previous_review=None):
+    async def _review(self, paper, *, task="review", note=None, previous_review=None, on_stage=None):
         await settle()
+        for seconds, stage in self.stages:
+            self.now += seconds
+            on_stage(stage)
         self.seen_while_running.append([list(m.reactions) for m in self.watched])
         self.tasks.append(task)
         self.reviews.append({"paper": paper.name, "note": note, "previous": previous_review})
@@ -228,7 +307,7 @@ def test_saying_done_after_the_invitation_reviews_the_earlier_link_as_a_normal_r
         done = await world.send(ch.post(ALICE, "done"))
         assert [r["previous"] for r in world.reviews] == [None]
         assert "focus on the method" in world.reviews[0]["note"]
-        assert done.replies[-1].attachments[0].filename == "review-paper.md"
+        assert done.result.attachments[0].filename == "review-paper.md"
     play(scene)
 
 
@@ -332,7 +411,7 @@ def test_nobody_is_the_owner_when_the_owner_setting_is_empty(env):
 def test_test_bot_on_the_allowlist_is_answered(env):
     async def scene(world, ch):
         msg = await world.send(ch.post(TEST_BOT, attachments=[Attachment("p.pdf")]))
-        assert len(world.reviews) == 1 and len(msg.replies) == 2
+        assert len(world.reviews) == 1 and len(msg.replies) == 1 and msg.result.attachments
     play(scene)
 
 
@@ -467,8 +546,9 @@ def test_try_again_with_nothing_waiting_on_an_invitation_is_still_a_re_review(en
 def test_replying_to_a_review_with_a_new_version_is_a_re_review(env):
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
-        review = first.replies[-1]
-        await world.send(ch.post(ALICE, "new version", attachments=[Attachment("p2.pdf")], reply_to=review))
+        review = first.result
+        await world.send(review.channel.post(ALICE, "new version", attachments=[Attachment("p2.pdf")],
+                                             reply_to=review))
         assert world.reviews[1] == {"paper": "p2.pdf", "note": "new version", "previous": "# Review 1"}
     play(scene)
 
@@ -567,8 +647,8 @@ def test_the_note_selects_the_task_and_the_result_is_named_after_it(env, text, t
         msg = await world.send(ch.post(ALICE, text, attachments=[Attachment("p.pdf")]))
         assert world.tasks == [task]
         assert core.tasks.get(task).noun in msg.said[0]
-        assert msg.replies[-1].attachments[0].filename == filename
-        assert msg.said[-1] == f"{ALICE.mention} {status} for `p.pdf`."
+        assert msg.result.attachments[0].filename == filename
+        assert msg.result.content == f"{ALICE.mention} {status} for `p.pdf`."
     play(scene)
 
 
@@ -584,12 +664,12 @@ def test_summarize_with_nothing_attached_finds_the_latest_paper_and_is_not_a_re_
 def test_the_bots_summary_is_never_taken_for_an_earlier_review(env):
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, "tl;dr", attachments=[Attachment("p.pdf")]))
-        summary = first.replies[-1]
+        summary = first.result
         assert not world.handler._is_review(summary)
         await world.send(ch.post(ALICE, "re-review"))
         assert world.tasks == ["summarize", "review"] and world.reviews[1]["previous"] is None
         # Replying to the summary still finds the paper it was about, with nothing to compare against.
-        await world.send(ch.post(ALICE, "review this", reply_to=summary))
+        await world.send(summary.channel.post(ALICE, "review this", reply_to=summary))
         assert [(r["paper"], r["previous"]) for r in world.reviews][2] == ("p.pdf", "# Review 2")
     play(scene)
 
@@ -597,7 +677,7 @@ def test_the_bots_summary_is_never_taken_for_an_earlier_review(env):
 def test_replying_to_a_review_with_a_task_runs_that_task_without_the_review(env):
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
-        await world.send(ch.post(ALICE, "check the references", reply_to=first.replies[-1]))
+        await world.send(first.thread.post(ALICE, "check the references", reply_to=first.result))
         assert world.tasks == ["review", "references"]
         assert [(r["paper"], r["previous"]) for r in world.reviews] == [("p.pdf", None), ("p.pdf", None)]
     play(scene)
@@ -682,8 +762,8 @@ def test_the_bot_is_typing_while_the_repository_is_fetched(env):
 
 def test_eyes_is_on_a_new_version_before_the_earlier_review_is_read(env):
     async def scene(world, ch):
-        review = (await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))).replies[-1]
-        msg, seen = ch.post(ALICE, attachments=[Attachment("p2.pdf")], reply_to=review), []
+        review = (await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))).result
+        msg, seen = review.channel.post(ALICE, attachments=[Attachment("p2.pdf")], reply_to=review), []
         read = review.attachments[0].read
 
         async def reading():
@@ -693,13 +773,14 @@ def test_eyes_is_on_a_new_version_before_the_earlier_review_is_read(env):
         review.attachments[0].read = reading
         await world.send(msg)
         assert seen == [[EYES]] and world.reviews[-1]["previous"] == "# Review 1" and msg.reactions == [CHECK]
+        assert review.channel.typing_now == 0
     play(scene)
 
 
 def test_a_request_loses_its_eyes_when_the_earlier_review_cannot_be_read(env):
     async def scene(world, ch):
-        review = (await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))).replies[-1]
-        msg = ch.post(ALICE, attachments=[Attachment("p2.pdf")], reply_to=review)
+        review = (await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))).result
+        msg = review.channel.post(ALICE, attachments=[Attachment("p2.pdf")], reply_to=review)
 
         async def gone():
             raise RuntimeError("the attachment is gone")
@@ -708,7 +789,7 @@ def test_a_request_loses_its_eyes_when_the_earlier_review_cannot_be_read(env):
         with pytest.raises(RuntimeError):
             await world.handler.handle(msg)
         await settle()
-        assert msg.reacted == [EYES] and msg.reactions == [] and ch.typing_now == 0
+        assert msg.reacted == [EYES] and msg.reactions == [] and review.channel.typing_now == 0
     play(scene)
 
 
@@ -801,7 +882,7 @@ def test_a_task_runs_when_discord_refuses_the_reaction_and_that_is_logged_once_p
         sent = [await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")])),
                 await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")])),
                 await world.send(other.post(ALICE, attachments=[Attachment("p.pdf")]))]
-        assert [m.replies[-1].attachments[0].filename for m in sent] == ["review-p.md"] * 3
+        assert [m.result.attachments[0].filename for m in sent] == ["review-p.md"] * 3
         assert [m.reactions for m in sent] == [[]] * 3
     play(scene)
     lines = [line for line in capsys.readouterr().out.splitlines() if "react" in line]
@@ -821,7 +902,7 @@ def test_each_first_reply_logs_its_time_and_the_part_spent_in_the_model_call(mod
         model.answer = ""
         hello = await world.send(ch.post(ALICE, "hi, what can you do?"))      # the help text, the rewording unusable
         link = await world.send(ch.post(ALICE, LINK))                         # an access request
-        assert [len(m.said) for m in (paper, hello, link)] == [2, 1, 1]
+        assert [len(m.said) for m in (paper, hello, link)] == [1, 1, 1]
         await world.send(ch.post(ALICE, "hello", mention=False))              # not for the bot: no reply, no line
     play(scene)
     lines = first_reply_lines(capsys)
@@ -842,3 +923,256 @@ def test_a_slow_model_call_is_cut_off_and_the_fixed_text_is_the_first_reply(env,
         assert "`p.pdf`" in msg.said[0] and len(world.reviews) == 1
     play(scene)
     assert first_reply_lines(capsys)[0].endswith("(fixed text: the model call timed out)")
+
+
+# ---------- a thread for each request, with the progress updates and the result ----------
+
+READING, WRITING = core.Stage(core.stages.READING), core.Stage(core.stages.WRITING)
+LONG = [(90, READING), (240, core.Stage(core.stages.REFERENCES, 74)), (200, WRITING)]
+
+
+def test_a_request_in_a_server_channel_gets_a_thread_named_after_the_paper_with_the_result_in_it(env):
+    async def scene(world, ch):
+        msg = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert msg.thread.name == "p.pdf"
+        assert [m.content for m in msg.thread.messages] == [f"{ALICE.mention} Review ready for `p.pdf`."]
+        assert msg.result.attachments[0].filename == "review-p.md"
+        assert len(msg.said) == 1 and "`p.pdf`" in msg.said[0]       # the first reply stays in the channel
+        assert len(ch.messages) == 2 and msg.reactions == [CHECK]    # and the reaction on the request
+    play(scene)
+
+
+def test_progress_updates_go_in_the_thread_before_the_result_and_not_in_the_channel(env):
+    async def scene(world, ch):
+        world.stages = LONG
+        msg = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert msg.thread.texts == ["Now reading the paper.", "Now checking 74 references.",
+                                    "Now writing the review.", f"{ALICE.mention} Review ready for `p.pdf`."]
+        assert [m.silent for m in msg.thread.messages] == [True, True, True, False]   # only the result notifies
+        assert len(ch.messages) == 2 and len(msg.said) == 1
+    play(scene)
+
+
+def test_a_task_that_finishes_within_a_minute_puts_only_the_result_in_its_thread(env):
+    async def scene(world, ch):
+        world.stages = [(5, READING), (40, WRITING)]
+        msg = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert msg.thread.texts == [f"{ALICE.mention} Review ready for `p.pdf`."]
+    play(scene)
+
+
+def test_in_a_dm_progress_updates_are_plain_messages_and_no_thread_is_asked_for(env):
+    async def go():
+        world, dm = World(), Channel(dm=True)
+        world.stages = LONG
+        msg = await world.send(dm.post(ALICE, attachments=[Attachment("p.pdf")]))
+        assert dm.thread_attempts == [] and msg.thread is None
+        assert dm.texts[2:] == ["Now reading the paper.", "Now checking 74 references.",
+                                "Now writing the review.", f"{ALICE.mention} Review ready for `p.pdf`."]
+        assert len(msg.replies) == 2 and msg.replies[-1].attachments[0].filename == "review-p.md"
+        assert msg.reactions == [CHECK]
+    asyncio.run(go())
+
+
+def test_a_request_inside_a_thread_uses_that_thread_and_asks_for_no_other(env):
+    async def scene(world, ch):
+        opened = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        thread = opened.thread
+        world.stages = LONG
+        msg = await world.send(thread.post(ALICE, "version two", attachments=[Attachment("p2.pdf")]))
+        assert ch.thread_attempts == ["p.pdf"] and thread.thread_attempts == []
+        assert thread.texts[-4:] == ["Now reading the paper.", "Now checking 74 references.",
+                                     "Now writing the review.", f"{ALICE.mention} Review ready for `p2.pdf`."]
+        assert msg.replies[-1].attachments[0].filename == "review-p2.md" and msg.reactions == [CHECK]
+        assert len(ch.messages) == 2                                  # nothing more in the channel
+    play(scene)
+
+
+def test_when_discord_refuses_the_thread_the_result_is_a_reply_in_the_channel_and_that_is_logged_once(env, capsys):
+    async def scene(world, ch):
+        other = Channel(id=600)
+        ch.thread_error = other.thread_error = Refused("403 Forbidden (error code: 50013): Missing Permissions")
+        world.stages = LONG
+        sent = [await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")])),
+                await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")])),
+                await world.send(other.post(ALICE, attachments=[Attachment("p.pdf")]))]
+        for msg in sent:
+            assert msg.thread is None and len(msg.said) == 2
+            assert msg.replies[-1].attachments[0].filename == "review-p.md" and msg.reactions == [CHECK]
+        assert not any("Now " in text for text in ch.texts + other.texts)    # the channel is not filled
+        assert len(world.reviews) == 3
+    play(scene)
+    lines = [line for line in capsys.readouterr().out.splitlines() if "thread" in line]
+    assert len(lines) == 2 and "500" in lines[0] and "600" in lines[1] and "Forbidden" in lines[0]
+
+
+def test_a_message_that_already_has_a_thread_gets_its_result_there(env):
+    async def scene(world, ch):
+        for known in (True, False):              # the bot sees the thread at once; or only when Discord says so
+            msg = ch.post(ALICE, attachments=[Attachment("p.pdf")])
+            thread = await msg.create_thread("somebody else's thread")
+            if not known:
+                msg.hide_thread()
+            await world.send(msg)
+            assert thread.texts == [f"{ALICE.mention} Review ready for `p.pdf`."] and len(msg.said) == 1
+    play(scene)
+
+
+def test_a_long_paper_name_is_cut_to_the_length_discord_allows_for_a_thread_name(env):
+    async def scene(world, ch):
+        name = "a very long title of a paper " * 5 + ".pdf"
+        msg = await world.send(ch.post(ALICE, attachments=[Attachment(name)]))
+        assert 90 < len(msg.thread.name) <= 100 and msg.thread.name.startswith("a very long title of a paper a very")
+        assert len(msg.thread.messages) == 1
+    play(scene)
+
+
+def test_a_thread_for_a_repository_is_named_after_the_repository(env):
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        msg = await world.send(ch.post(ALICE, LINK))
+        assert msg.thread.name == "alice/paper"
+    play(scene)
+
+
+def test_a_request_that_starts_no_task_gets_no_thread(env):
+    async def scene(world, ch):
+        world.handler.queue = core.ReviewQueue(review_fn=world._review, maxsize=1)
+        sent = [await world.send(ch.post(ALICE, LINK)),                           # an access request
+                await world.send(ch.post(ALICE, "hi, what can you do?"))]         # the help text
+        first = ch.post(ALICE, attachments=[Attachment("p.pdf")])
+        again = ch.post(ALICE, attachments=[Attachment("p.pdf")])                # Alice already has a task
+        other = ch.post(OWNER, attachments=[Attachment("q.pdf")])                # the queue is full
+        for msg in (first, again, other):
+            await world.handler.handle(msg)
+        await settle()
+        assert [m.thread for m in sent + [again, other]] == [None] * 4 and ch.thread_attempts == ["p.pdf"]
+    play(scene)
+
+
+def test_a_progress_update_that_fails_does_not_stop_the_task_and_is_logged_once(env, capsys):
+    async def scene(world, ch):
+        world.stages = LONG
+        msg = ch.post(ALICE, attachments=[Attachment("p.pdf")])
+        await world.handler.handle(msg)
+        await settle()
+        send = msg.thread.send
+
+        async def no_progress(text, file=None, silent=False):
+            if file is None:
+                raise Refused("403 Forbidden: Missing Access")
+            return await send(text, file=file, silent=silent)
+
+        msg.thread.send = no_progress
+        await world.send(ch.post(ALICE, "hello"))                    # runs the task
+        assert msg.thread.texts == [f"{ALICE.mention} Review ready for `p.pdf`."] and msg.reactions == [CHECK]
+    play(scene)
+    lines = [line for line in capsys.readouterr().out.splitlines() if "progress update" in line]
+    assert len(lines) == 1 and "500" in lines[0] and "Missing Access" in lines[0]
+
+
+def test_a_result_the_thread_refuses_is_a_reply_in_the_channel(env, capsys):
+    async def scene(world, ch):
+        msg = ch.post(ALICE, attachments=[Attachment("p.pdf")])
+        await world.handler.handle(msg)
+        await settle()
+        msg.thread.send_error = Refused("403 Forbidden: Missing Permissions")   # no Send Messages in Threads
+        world.stages = LONG
+        await world.send(ch.post(ALICE, "hello"))                    # runs the task
+        assert msg.thread.messages == [] and msg.replies[-1].attachments[0].filename == "review-p.md"
+        assert (await msg.replies[-1].attachments[0].read()) == b"# Review 1" and msg.reactions == [CHECK]
+    play(scene)
+    assert sum("could not post a result in its thread" in line for line in capsys.readouterr().out.splitlines()) == 1
+
+
+# ---------- the earlier paper and review, now that results are in threads ----------
+
+def test_re_review_inside_the_thread_finds_the_paper_and_the_review_there(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(ch.post(OWNER, attachments=[Attachment("other.pdf")]))   # the channel moves on
+        again = await world.send(first.thread.post(ALICE, "re-review please"))
+        assert [(r["paper"], r["previous"]) for r in world.reviews][2] == ("p.pdf", "# Review 1")
+        assert again.result.attachments[0].filename == "review-p.md" and again.result.channel is first.thread
+        assert ch.thread_attempts == ["p.pdf", "other.pdf"]
+    play(scene)
+
+
+def test_re_review_inside_the_thread_works_when_the_bot_no_longer_holds_the_first_message(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        first.thread.starter_message = None      # not in the cache after a restart: it is fetched
+        await world.send(first.thread.post(ALICE, "re-review"))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("p.pdf", None), ("p.pdf", "# Review 1")]
+    play(scene)
+
+
+def test_a_second_re_review_inside_the_thread_compares_with_the_latest_review_there(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(first.thread.post(ALICE, "re-review"))
+        await world.send(first.thread.post(ALICE, "and again"))
+        assert [r["previous"] for r in world.reviews] == [None, "# Review 1", "# Review 2"]
+    play(scene)
+
+
+def test_a_task_without_a_paper_inside_the_thread_runs_on_the_paper_of_the_thread(env):
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        first = await world.send(ch.post(ALICE, f"{LINK} focus on the proofs"))
+        msg = await world.send(first.thread.post(OWNER, "summarize it"))         # a co-author in the thread
+        assert world.tasks == ["review", "summarize"] and world.reviews[1]["paper"] == "repo.zip"
+        assert msg.result.attachments[0].filename == "summary-paper.md"
+    play(scene)
+
+
+def test_re_review_in_the_thread_of_a_request_that_had_no_paper_of_its_own_finds_the_paper(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        second = await world.send(ch.post(ALICE, "re-review"))       # its thread hangs off a message with no paper
+        assert second.thread.name == "p.pdf"
+        await world.send(second.thread.post(ALICE, "review it again"))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [
+            ("p.pdf", None), ("p.pdf", "# Review 1"), ("p.pdf", "# Review 2")]
+    play(scene)
+
+
+def test_replying_in_the_channel_to_the_paper_compares_with_the_review_in_its_thread(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(ch.post(ALICE, attachments=[Attachment("q.pdf")]))      # a later review of another paper
+        first.archive()                          # an old thread is not in the bot's cache
+        await world.send(ch.post(ALICE, "look at this once more", reply_to=first))
+        assert [(r["paper"], r["previous"]) for r in world.reviews][2] == ("p.pdf", "# Review 1")
+    play(scene)
+
+
+def test_re_review_in_the_channel_compares_with_the_latest_review_whichever_thread_holds_it(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(ch.post(ALICE, "re-review"))
+        await world.send(ch.post(ALICE, "re-review"))
+        assert [r["previous"] for r in world.reviews] == [None, "# Review 1", "# Review 2"]
+    play(scene)
+
+
+def test_done_inside_a_thread_after_a_restart_finds_the_link_the_thread_hangs_off(env):
+    async def scene(world, ch):
+        world.github.visible.add("alice/paper")
+        world.fail_next = True
+        first = await world.send(ch.post(ALICE, LINK))               # the task failed: there is no review
+        done = await world.send(first.thread.post(ALICE, "try again"))
+        assert [r["paper"] for r in world.reviews] == ["repo.zip", "repo.zip"]
+        assert done.result.attachments[0].filename == "review-paper.md"
+    play(scene)
+
+
+def test_an_access_request_inside_a_thread_is_retried_there(env):
+    async def scene(world, ch):
+        opened = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.send(opened.thread.post(ALICE, LINK))
+        world.github.visible.add("alice/paper")
+        done = await world.send(opened.thread.post(ALICE, "done"))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("p.pdf", None), ("repo.zip", None)]
+        assert done.result.channel is opened.thread and ch.thread_attempts == ["p.pdf"]
+    play(scene)

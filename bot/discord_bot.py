@@ -24,6 +24,16 @@ anything else is looked up. Needs the Add Reactions permission; without it only 
 reaction is lost. From the eyes until the first reply is written the bot shows as typing.
 Each first reply is timed (replies.start_timing) and one line is printed for it.
 
+Where a task's messages go: the first reply is always a reply to the requester's message. For a
+request in a server channel the bot then opens a thread on that message, named after the paper,
+and sends the progress updates and the result there. A request made inside a thread uses that
+thread; in a DM the progress updates are plain messages and the result a reply. When Discord
+refuses the thread (no Create Public Threads permission), the result is a reply in the channel
+as before and there are no progress updates. Needs Create Public Threads and Send Messages in
+Threads. Because results now sit in threads, the search for an earlier paper and review also
+looks in the threads hanging off the requester's messages and, from inside a thread, at the
+message the thread hangs off.
+
 Other bots are ignored, except the test bots listed in DISCORD_TEST_BOT_IDS, which are
 treated like any requester (they still have to be on the allowlist).
 
@@ -68,6 +78,8 @@ NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an
 REREVIEW_WORDS = re.compile(r"\b(re-?review|review|again|re-?check|look)\b", re.IGNORECASE)
 DONE_WORDS = core.DONE_WORDS
 HISTORY_LIMIT = 50
+THREAD_NAME_LIMIT = 100          # Discord's limit on a thread's name
+HAS_THREAD = 160004              # Discord's error code: "a thread has already been created for this message"
 # Discord's emoji for the state reactions.
 STATE_REACTIONS = {reactions.EYES: "\N{EYES}", reactions.HOURGLASS: "\N{HOURGLASS WITH FLOWING SAND}",
                    reactions.CHECK: "\N{WHITE HEAVY CHECK MARK}",
@@ -88,6 +100,9 @@ class Handler:
         # In memory only: after a restart, "done" falls back to the recent history.
         self.pending: dict[tuple[int, int], tuple[int, object]] = {}
         self._react_refused: set[int] = set()    # channels where a refused reaction was already logged
+        self._thread_refused: set[int] = set()   # the same for a refused thread,
+        self._send_refused: set[int] = set()     # for a result that could not be sent in its thread
+        self._progress_refused: set[int] = set()  # and for a refused progress update
 
     # ---------- what is this message about? ----------
 
@@ -153,26 +168,95 @@ class Handler:
         except discord.HTTPException:
             return None
 
-    async def _latest_review_for(self, msg):
-        """The bot's most recent review before msg that was addressed to msg's author."""
-        async for h in msg.channel.history(before=msg, limit=HISTORY_LIMIT):
-            if self._is_review_for(h, msg.author):
-                return h
+    async def _thread_of(self, message):
+        """The thread hanging off a message, or None. An archived thread is not in the client's
+        cache: it is fetched when the message says it has one."""
+        thread = getattr(message, "thread", None)
+        if thread is None and getattr(getattr(message, "flags", None), "has_thread", False):
+            thread = await self._fetch_thread(message)
+        return thread
+
+    async def _fetch_thread(self, message):
+        try:
+            return await message.fetch_thread()
+        except Exception:                          # there is none, or it may not be read
+            return None
+
+    async def _starter(self, channel):
+        """The message a thread hangs off (it is in the thread's parent channel, not in the
+        thread's own history), or None when channel is not a thread or the message is gone."""
+        if getattr(channel, "parent_id", None) is None:
+            return None
+        starter = getattr(channel, "starter_message", None)
+        if starter is None:
+            try:
+                starter = await channel.parent.fetch_message(channel.id)   # a thread has its message's ID
+            except Exception:
+                return None
+        return starter
+
+    async def _request_of(self, review):
+        """The request a review of the bot answered: the message it replies to or, for a review
+        sent in the thread the bot opened, the message that thread hangs off."""
+        return await self._referenced(review) or await self._starter(review.channel)
+
+    async def _review_in_thread_of(self, message, requester):
+        """The bot's latest review for requester in the thread hanging off message, if any."""
+        thread = await self._thread_of(message)
+        if thread is not None:
+            async for h in thread.history(limit=HISTORY_LIMIT):
+                if self._is_review_for(h, requester):
+                    return h
         return None
+
+    async def _review_before(self, channel, before, requester):
+        """The bot's latest review for requester in channel before a message (None: up to now).
+        A review of a request made in a server channel is in the thread on that request, so the
+        threads hanging off the requester's own messages count as part of the channel."""
+        async for h in channel.history(before=before, limit=HISTORY_LIMIT):
+            if self._is_review_for(h, requester):
+                return h
+            if h.author.id == requester.id:
+                review = await self._review_in_thread_of(h, requester)
+                if review is not None:
+                    return review
+        return None
+
+    async def _latest_review_for(self, msg, paper_msg=None):
+        """The bot's most recent review before msg that was addressed to msg's author: in the
+        thread hanging off paper_msg (the message with the paper, when msg points at one), then
+        where msg is, then, from inside a thread, in the channel the thread belongs to."""
+        review = await self._review_in_thread_of(paper_msg, msg.author) if paper_msg is not None else None
+        if review is None:
+            review = await self._review_before(msg.channel, msg, msg.author)
+        if review is None and getattr(msg.channel, "parent_id", None) is not None:
+            parent = getattr(msg.channel, "parent", None)
+            if parent is not None:
+                try:
+                    review = await self._review_before(parent, None, msg.author)
+                except discord.HTTPException:
+                    review = None
+        return review
 
     async def _paper_for_request(self, req, hops: int = 3):
         """Find the paper a request was about: in the request itself, in what it replied to
-        (following reviews back to their request), or the author's latest paper before it."""
+        (following reviews back to their request), or the author's latest paper before it.
+        Inside a thread with none of these, the search goes on from the message the thread
+        hangs off: that is where the paper of a bot-made thread is."""
         while req is not None and hops > 0:
             found = self._paper_in(req)
             if found and found[0] != "bad":
                 return req, found
             nxt = await self._referenced(req)
             if nxt is not None and self._is_review(nxt):
-                nxt = await self._referenced(nxt)
+                nxt = await self._request_of(nxt)
             if nxt is None:
                 paper_msg = await self._latest_paper_msg(req)
-                return (paper_msg, self._paper_in(paper_msg)) if paper_msg else (None, None)
+                if paper_msg:
+                    return paper_msg, self._paper_in(paper_msg)
+                nxt = await self._starter(req.channel)
+                if nxt is None:
+                    return None, None
             req, hops = nxt, hops - 1
         return None, None
 
@@ -190,9 +274,16 @@ class Handler:
             if self._is_review_for(h, msg.author):
                 return None
             if h.author.id == msg.author.id:
+                if await self._review_in_thread_of(h, msg.author):
+                    return None                    # reviewed since: the review is in the thread on h
                 found = self._paper_in(h)
                 if found and found[0] != "bad":
                     return h if found[0] == "gh" else None
+        starter = await self._starter(msg.channel)     # in a thread: the message it hangs off
+        if starter is not None and starter.author.id == msg.author.id:
+            found = self._paper_in(starter)
+            if found and found[0] == "gh":
+                return starter
         return None
 
     # ---------- handling ----------
@@ -225,6 +316,36 @@ class Handler:
             await change(msg.remove_reaction(emoji, self.me))
 
         return reactions.state_reaction(STATE_REACTIONS, add, remove)
+
+    async def _place(self, msg, label: str):
+        """Where the progress updates and the result of the request in msg go: the thread the
+        bot opens on msg (named after the paper) in a server channel, the thread msg is in, or
+        the DM. None when no thread could be opened: then the result is a reply in the channel,
+        as it was before threads, and there are no progress updates to fill the channel. Never
+        raises; a refusal is logged once per channel."""
+        if msg.guild is None or getattr(msg.channel, "parent_id", None) is not None:
+            return msg.channel                     # a DM has no threads, and a thread cannot hold one
+        try:
+            thread = await self._thread_of(msg)    # somebody may have opened one already
+            if thread is None:
+                try:
+                    thread = await msg.create_thread(name=_thread_name(label))
+                except Exception as e:
+                    if getattr(e, "code", None) != HAS_THREAD:
+                        raise
+                    thread = await self._fetch_thread(msg)
+                    if thread is None:
+                        raise
+            return thread
+        except Exception as e:
+            self._log_once(self._thread_refused, msg.channel.id, "could not open a thread", e)
+            return None
+
+    @staticmethod
+    def _log_once(logged: set[int], channel_id: int, what: str, e: Exception) -> None:
+        if channel_id not in logged:
+            logged.add(channel_id)
+            print(f"{what} in Discord channel {channel_id}: {type(e).__name__}: {e}"[:300])
 
     async def handle(self, msg) -> None:
         if self._mine(msg) or (msg.author.bot and str(msg.author.id) not in self.test_bots):
@@ -276,14 +397,14 @@ class Handler:
                 elif referenced:                           # "review this" as a reply
                     if self._is_review(referenced):
                         previous = await self._review_text(referenced)
-                        referenced = await self._referenced(referenced)
+                        referenced = await self._request_of(referenced)
                     source_msg, found = await self._paper_for_request(referenced)
                     if found is None:
                         await self._say(msg, "I couldn't find a paper in the message you replied to. Reply to the "
                                              "message with the file or link, or send the paper again.")
                         return
                     if previous is None:
-                        review_msg = await self._latest_review_for(msg)
+                        review_msg = await self._latest_review_for(msg, source_msg)
                         previous = await self._review_text(review_msg) if review_msg else None
                 elif note and (REREVIEW_WORDS.search(note) or core.tasks.choose(note) != core.tasks.DEFAULT):
                     # "re-review" or "summarize" with nothing attached
@@ -352,28 +473,69 @@ class Handler:
         if task != core.tasks.DEFAULT:
             previous = None                        # only a review is compared with an earlier review
 
+        place: asyncio.Task | None = None          # set as soon as the job is accepted
+        posting: list[asyncio.Task] = []           # the progress updates, sent one after the other
+
+        async def post(text: str, after: asyncio.Task | None) -> None:
+            if after is not None:
+                await after
+            where = await place
+            if where is None:
+                return
+            try:
+                await where.send(text, silent=True)
+            except Exception as e:                 # a progress update is never worth a task
+                self._log_once(self._progress_refused, msg.channel.id, "could not post a progress update", e)
+
+        def on_progress(text: str) -> None:
+            posting.append(asyncio.ensure_future(post(text, posting[-1] if posting else None)))
+
         async def reply(result: core.ReviewResult) -> None:
-            await self._send_review(msg, label, result)
+            if posting:
+                await asyncio.wait(posting)        # the result is the last message of the task
+            await self._send_review(msg, await place, label, result)
 
         try:
             ahead = self.queue.submit(core.Job(str(msg.author.id), path, reply, note=note,
-                                               previous_review=previous, task=task), on_state)
+                                               previous_review=previous, task=task), on_state, on_progress)
         except core.AlreadyQueued:
             await self._say(msg, "You already have a review in progress. I'll do one paper at a time.")
             return None
         except core.QueueFull:
             await self._say(msg, "The queue is full right now. Please try again later.")
             return None
+        # Only an accepted job gets a thread. It is opened while the first reply is written; the
+        # progress updates and the result wait for it.
+        place = asyncio.ensure_future(self._place(msg, label))
         return label, ahead, previous, task
 
-    async def _send_review(self, msg, label: str, result: core.ReviewResult) -> None:
+    async def _send_review(self, msg, place, label: str, result: core.ReviewResult):
+        """Post the result of the request in msg and return the message that holds it. place is
+        what _place gave: in the thread the bot opened the result is a message that mentions the
+        requester; anywhere else it is a reply to msg. If the thread refuses it (no Send Messages
+        in Threads permission), it is a reply in the channel: the result is never lost."""
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]
         head = f"{msg.author.mention} {core.tasks.status(result.task, not result.is_error)} for `{label}`."
-        if len(result.text) <= 1800 and result.is_error:
-            await msg.reply(f"{head}\n{result.text}")
-            return
-        file = discord.File(io.BytesIO(result.text.encode("utf-8")), filename=core.tasks.filename(result.task, stem))
-        await msg.reply(head, file=file)
+
+        async def send(to):
+            if len(result.text) <= 1800 and result.is_error:
+                return await to(f"{head}\n{result.text}")
+            file = discord.File(io.BytesIO(result.text.encode("utf-8")),
+                                filename=core.tasks.filename(result.task, stem))
+            return await to(head, file=file)
+
+        if place is not None and place.id != msg.channel.id:
+            try:
+                return await send(place.send)
+            except Exception as e:
+                self._log_once(self._send_refused, msg.channel.id, "could not post a result in its thread", e)
+        return await send(msg.reply)
+
+
+def _thread_name(label: str) -> str:
+    """The name of the thread for a paper: its label, cut to what Discord allows."""
+    name = " ".join(label.split()) or "paper"
+    return name if len(name) <= THREAD_NAME_LIMIT else name[:THREAD_NAME_LIMIT - 1].rstrip() + "\N{HORIZONTAL ELLIPSIS}"
 
 
 class ReviewBot(discord.Client):
