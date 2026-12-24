@@ -239,6 +239,41 @@ def test_an_api_call_that_times_out_is_a_source_error_without_the_token(monkeypa
     assert "couldn't reach GitHub" in str(e.value) and "secret-token" not in str(e.value)
 
 
+class Refusing:
+    """Stands in for the opener: GitHub answers every call with this HTTP error."""
+
+    def __init__(self, status, headers, body):
+        self.status, self.headers, self.body = status, headers, body
+
+    def open(self, req, timeout=None):
+        import email.message
+        headers = email.message.Message()
+        for name, value in self.headers.items():
+            headers[name] = value
+        raise urllib.error.HTTPError(req.full_url, self.status, "refused", headers, io.BytesIO(self.body))
+
+
+@pytest.mark.parametrize("status, headers, body", [
+    (403, {"x-ratelimit-remaining": "0"}, b'{"message": "Forbidden"}'),
+    (403, {"x-ratelimit-remaining": "0"}, b""),
+    (403, {"x-ratelimit-remaining": "4999"}, b'{"message": "API rate limit exceeded for user ID 1."}'),
+    (403, {"retry-after": "60"}, b'{"message": "You have exceeded a secondary rate limit."}'),
+    (429, {}, b'{"message": "You have exceeded a secondary rate limit."}')])
+def test_an_answer_that_says_the_rate_limit_is_used_up_is_told_apart(monkeypatch, status, headers, body):
+    monkeypatch.setattr(sources, "_opener", Refusing(status, headers, body))
+    assert sources.rate_limited(*sources._api("GET", "/repos/alice/paper/commits/HEAD", "t"))
+
+
+@pytest.mark.parametrize("status, headers, body", [
+    (403, {"x-ratelimit-remaining": "4999"}, b'{"message": "Repository access blocked"}'),
+    (403, {}, b"not json"), (404, {"x-ratelimit-remaining": "4999"}, b'{"message": "Not Found"}'),
+    (404, {"x-ratelimit-remaining": "0"}, b'{"message": "Not Found"}')])
+def test_any_other_refusal_is_not_a_rate_limit(monkeypatch, status, headers, body):
+    monkeypatch.setattr(sources, "_opener", Refusing(status, headers, body))
+    answer = sources._api("GET", "/repos/alice/paper/commits/HEAD", "t")
+    assert answer[0] == status and not sources.rate_limited(*answer)
+
+
 def _redirected(to: str):
     import urllib.request
     req = urllib.request.Request("https://api.github.com/repos/alice/paper/zipball",

@@ -56,8 +56,9 @@ text, before discussion, with no model call, no typing and no reaction, for any 
 requester and for the owner (who needs no place on the allowlist for these two): in the paper's thread,
 or in the channel as a reply to the request or to the bot's message about it. `Handler.tick`,
 which the client's timer calls at start and every 6 hours, sends what is due: an offer or a
-reminder in the paper's thread, the digest and the one introduction in the channel. A message
-that cannot be sent is logged and the others still go out. All of these are the bot's own
+reminder in the paper's thread, the digest and the one introduction in the channel, and
+confirms each one it posted. A message that cannot be sent is logged, the others still go out,
+and a later round sends it again (bot/watching.py says for how long). All of these are the bot's own
 messages: they start nothing.
 
 Other bots are ignored, except the test bots listed in DISCORD_TEST_BOT_IDS, which are
@@ -158,6 +159,7 @@ class Handler:
         self._thread_refused: set[int] = set()   # the same for a refused thread,
         self._send_refused: set[int] = set()     # for a result that could not be sent in its thread
         self._progress_refused: set[int] = set()  # and for a refused progress update
+        self._due_refused: set[tuple[str, str]] = set()   # (kind, channel) of due messages that failed
 
     # ---------- what is this message about? ----------
 
@@ -516,20 +518,26 @@ class Handler:
     async def tick(self, send: Callable[[int, str], Awaitable[object]]) -> None:
         """Send what is due for the watched papers now: the introduction of each channel that
         has not had it, then what `Watching.tick` returns. Only for Discord channels that have
-        watching on. send(place ID, text) posts in a channel or a thread; one that fails is
-        logged and the others still go out."""
+        watching on; a message for any other place is dropped and counts as sent. send(place ID,
+        text) posts in a channel or a thread and raises when it cannot. Each message it posted is
+        confirmed to `Watching`; one that fails is logged (once per channel and kind until it
+        works), the others still go out, and a later round gets it again."""
         if self.watching is None:
             return
         due = await asyncio.to_thread(self.watching.introductions, WATCH_PLATFORM, self.watch_channels)
         due += await asyncio.to_thread(self.watching.tick, self.clock())
         for message in due:
-            if message.platform != WATCH_PLATFORM or message.channel not in self.watch_channels:
-                continue
+            failed = (message.kind, message.channel)
             try:
-                await send(int(message.thread or message.channel), message.text)
+                if message.platform == WATCH_PLATFORM and message.channel in self.watch_channels:
+                    await send(int(message.thread or message.channel), message.text)
+                await asyncio.to_thread(self.watching.confirm, message, self.clock())
+                self._due_refused.discard(failed)
             except Exception as e:
-                print(f"could not post the {message.kind} in Discord channel {message.channel}: "
-                      f"{type(e).__name__}: {e}"[:300])
+                if failed not in self._due_refused:
+                    self._due_refused.add(failed)
+                    print(f"could not post the {message.kind} in Discord channel {message.channel}: "
+                          f"{type(e).__name__}: {e}"[:300])
 
     # ---------- handling ----------
 

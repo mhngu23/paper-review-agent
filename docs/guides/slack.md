@@ -472,9 +472,12 @@ Limits to know:
   first and the offer follows on a later day.
 - 09:00 and Monday are in the time zone of the PC the bot runs on. The PC has to be on: a
   reminder or digest that fell due while the bot was off is sent at the next start if it is
-  less than a day late, and dropped otherwise.
-- The bot stops watching a paper 30 days after its latest review or re-review, and when it can
-  no longer read the repository.
+  less than a day late, and dropped otherwise. The same holds for one that could not be posted:
+  the bot tries again at its next check, an offer until it is posted, a reminder or digest
+  while it is less than a day late.
+- The bot stops watching a paper 30 days after its latest review or re-review, and when it
+  could not read the repository on three checks in a row. A used-up GitHub rate limit does not
+  count as that.
 - Where watching is off, the first review result in a channel ends once with a line saying
   that watching exists, and `deadline` is answered with a line saying the owner has to turn it
   on.

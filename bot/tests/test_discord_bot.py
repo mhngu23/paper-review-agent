@@ -1694,7 +1694,7 @@ def test_the_first_tick_introduces_watching_once_in_each_channel_that_has_it_on(
         await watch().tick(ch)
         assert ch.texts == [watching.INTRODUCTION_TEXT]
     run(scene)
-    assert capsys.readouterr().out.count("could not post the introduction") == 1
+    assert capsys.readouterr().out.count("could not post the introduction") == 2, "once by each process"
 
 
 def test_a_reminder_goes_in_the_papers_thread_and_the_monday_digest_in_the_channel(watch):
@@ -1721,9 +1721,21 @@ def test_a_post_that_fails_is_logged_and_the_other_messages_still_go_out(watch, 
         first.thread.send_error = Refused("403 Forbidden: Missing Access")
         await world.tick(ch, first.thread)
         assert ch.texts[-2] == watching.INTRODUCTION_TEXT and ch.texts[-1].startswith("Watched papers this week:")
+
+        first.thread.send_error = None                                   # a later round can post it
+        world.at += timedelta(hours=6)
+        await world.tick(ch, first.thread)
+        assert first.thread.texts[-1].startswith("Deadline for"), "the digest was the paper's message of that day"
+        world.at += timedelta(hours=12)                                  # the next day, still under a day late
+        await world.tick(ch, first.thread)
+        assert first.thread.texts[-1].startswith("`alice/paper` is due in 6 days")
+        assert len(ch.texts) == 4, "the introduction and the digest were posted: not again"
+        world.at += timedelta(hours=3)
+        await watch().tick(ch, first.thread)
+        assert len([t for t in first.thread.texts if " is due in " in t]) == 1 and len(ch.texts) == 4
     run(scene)
     out = capsys.readouterr().out
-    assert "could not post the reminder in Discord channel 500" in out and "Missing Access" in out
+    assert out.count("could not post the reminder in Discord channel 500") == 1 and "Missing Access" in out
 
 
 def test_only_messages_for_discord_channels_with_watching_on_are_posted(watch):

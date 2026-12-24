@@ -34,8 +34,9 @@ direct message is never watched. "deadline <date>" and "stop watching" in a thre
 with fixed text, before discussion, with no model call and no reaction, for any allowlisted
 requester and for the owner (who needs no place on the allowlist for these two). `Front.tick`, which the
 adapter's timer calls at start and every 6 hours, posts what is due: an offer or a reminder in
-the paper's thread, the digest and the one introduction in the channel. A post that fails is
-logged and the others still go out. All of these are the bot's own messages: they start nothing.
+the paper's thread, the digest and the one introduction in the channel, and confirms each one
+it posted. A post that fails is logged, the others still go out, and a later round posts it
+again (bot/watching.py says for how long). All of these are the bot's own messages: they start nothing.
 bot/slack_bot.py is the thin adapter that connects to Slack and gives `Front` its
 callables: download a file, post a message, upload a file, read a thread, add a reaction,
 remove a reaction, get the link to a message.
@@ -223,6 +224,7 @@ class Front:
         self.watch_channels = core.id_set(WATCH_SETTING)
         self._react_refused: set[str] = set()        # channels where a refused reaction was already logged
         self._progress_refused: set[str] = set()     # the same for a refused progress update
+        self._due_refused: set[tuple[str, str]] = set()   # (kind, channel) of due messages that failed
         self._seen: deque[tuple[str, str]] = deque(maxlen=500)   # (channel, ts) of the messages handled
         # Member IDs of test bots: the only bots answered, and they still have to be on the allowlist.
         self.test_bots = core.id_set("SLACK_TEST_BOT_IDS")
@@ -581,17 +583,23 @@ class Front:
     async def tick(self) -> None:
         """Post what is due for the watched papers now: the introduction of each channel that
         has not had it, then what `Watching.tick` returns. Only for Slack channels that have
-        watching on. A post that fails is logged and the others still go out."""
+        watching on; a message for any other place is dropped and counts as sent. Each message
+        that was posted is confirmed to `Watching`; a post that fails is logged (once per channel
+        and kind until it works), the others still go out, and a later round gets it again."""
         if self.watching is None:
             return
         channels = {c for c in self.watch_channels if self._watching_on(c)}
         due = await asyncio.to_thread(self.watching.introductions, WATCH_PLATFORM, channels)
         due += await asyncio.to_thread(self.watching.tick, self.clock())
         for message in due:
-            if message.platform != WATCH_PLATFORM or message.channel not in channels:
-                continue
+            failed = (message.kind, message.channel)
             try:
-                await self.post(message.channel, message.thread, quiet(message.text))
+                if message.platform == WATCH_PLATFORM and message.channel in channels:
+                    await self.post(message.channel, message.thread, quiet(message.text))
+                await asyncio.to_thread(self.watching.confirm, message, self.clock())
+                self._due_refused.discard(failed)
             except Exception as e:
-                print(f"could not post the {message.kind} in Slack channel {message.channel}: "
-                      f"{type(e).__name__}: {e}"[:300])
+                if failed not in self._due_refused:
+                    self._due_refused.add(failed)
+                    print(f"could not post the {message.kind} in Slack channel {message.channel}: "
+                          f"{type(e).__name__}: {e}"[:300])

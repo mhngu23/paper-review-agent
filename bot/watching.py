@@ -3,15 +3,17 @@
 A review or re-review that finishes where the owner turned watching on makes its paper a watched
 paper. This module owns everything that follows from that. A front end calls `record_review`
 when a review has been posted, `set_deadline` and `stop` when a requester says "deadline <date>"
-or "stop watching", and runs a timer that calls `tick(now)` and posts the `Due` messages it
-returns: an offer or a reminder in its thread, a digest in its channel. Nothing here posts, and
-no chat SDK is imported: `tick` returns plain data.
+or "stop watching", and runs a timer that calls `tick(now)`, posts the `Due` messages it
+returns (an offer or a reminder in its thread, a digest in its channel) and calls `confirm` for
+each one that was posted. A message counts as sent only once it is confirmed: until then a later
+tick returns it again, an offer until it is posted, a reminder or a digest while it is less than
+a day late. Nothing here posts, and no chat SDK is imported: `tick` returns plain data.
 
 What the front ends share is here too, so both say and do the same: `control_word` finds
 "deadline <date>" and "stop watching" in a note and `Watching.control` answers them; the wording
 of the announcements (`WATCHED_LINE`, `EXISTS_LINE`, `INTRODUCTION_TEXT`, `HELP_LINES`);
-`Watching.introductions` and `Watching.once` remember per channel that the introduction and the
-"it exists" line were sent; `run_timer` is the loop that ticks at start and every TICK_SECONDS.
+`Watching.introductions` (with `confirm`) and `Watching.once` remember per channel that the
+introduction and the "it exists" line were sent; `run_timer` is the loop that ticks at start and every TICK_SECONDS.
 Which channels have watching on is the front end's setting, not kept here.
 
 The rules, all checked in `tick`:
@@ -20,8 +22,8 @@ The rules, all checked in `tick`:
   many commits follow. Nothing is started by an offer.
 - A watched paper with a deadline gets a reminder at 09:00 on the days in REMINDER_DAYS before
   it. Setting a deadline again replaces it and starts its reminders over.
-- At most one unprompted message per watched paper per day (the day of `now`, in its own zone).
-  A reminder is decided before an offer, so on the same day the reminder goes out and the offer
+- At most one unprompted message per watched paper per day (the day of `now`, in its own zone);
+  only a confirmed message counts. A reminder is decided before an offer, so on the same day the reminder goes out and the offer
   follows on a later day.
 - On Monday at 09:00 each channel gets one digest, with an entry for each watched paper there
   that had a review, a new commit, a deadline change or a reminder since the previous digest.
@@ -31,8 +33,10 @@ The rules, all checked in `tick`:
 - A reminder or digest found less than a day late is returned; an older one is marked and never
   sent. 09:00 and Monday are those of the zone `now` carries.
 - A paper stops being watched WATCH_DAYS after its latest review or re-review.
-- A repository that can no longer be read is dropped and logged once. Any other failed lookup is
-  logged once, the paper stays, and the other watched papers are still served.
+- A repository that cannot be read (GitHub answers 404, or 403 for anything but a rate limit) on
+  UNREADABLE_TICKS ticks in a row is dropped and logged once. Any other failed lookup, a used-up
+  rate limit among them, is logged once, the paper stays, and the other watched papers are
+  still served.
 - A paper sent as a file is watched without lookups or offers.
 
 State is one JSON file (`state_path`), written whole through a temporary file after every
@@ -77,6 +81,7 @@ WATCH_DAYS = 30                          # after the latest review or re-review
 TICK_SECONDS = 6 * 60 * 60               # a front end's timer calls `tick` at start and then this often
 STATE_FILE_SETTING = "WATCH_STATE_FILE"
 REMINDER_DAYS = (7, 2)                   # before the deadline
+UNREADABLE_TICKS = 3                     # in a row, before a repository that cannot be read is dropped
 DUE_HOUR = 9                             # reminders and the digest, in the zone of `now`
 DIGEST_WEEKDAY = 0                       # Monday
 LATE = timedelta(days=1)                 # found later than this, a reminder or digest is not sent
@@ -127,8 +132,8 @@ _HEADING = re.compile(r"^(#{1,6})\s")
 _NUMBERED = re.compile(r"^(?:#{1,6}\s+)?(?:\*\*)?\d+[.)]")      # at the start of a line: not a nested list
 
 # (repository as "owner/name", branch or None for the default one) -> the commit it is at.
-# Raises Unreadable when the repository can no longer be read; anything else it raises means
-# "not this time" and the paper stays watched.
+# Raises Unreadable when the repository cannot be read (the paper is dropped after
+# UNREADABLE_TICKS such answers in a row); anything else it raises means "not this time".
 LatestCommitFn = Callable[[str, "str | None"], str]
 # (repository, the commit reviewed, the latest commit) -> how many commits lie between them.
 # Whatever it raises means "cannot tell": the digest then gives no number.
@@ -142,12 +147,14 @@ class Unreadable(Exception):
 
 @dataclass(frozen=True)
 class Due:
-    """One message that is due: where to post it, what kind it is, and its text."""
+    """One message that is due: where to post it, what kind it is, and its text. `mark` is for
+    `Watching.confirm` alone: what to write down once the message has been posted."""
     platform: str
     channel: str
     thread: str
     kind: str
     text: str
+    mark: tuple = field(default=(), compare=False, repr=False)
 
 
 @dataclass
@@ -170,6 +177,7 @@ class _Paper:
     last_message_day: str | None = None    # ISO date of the last unprompted message
     commits_since: int | None = None       # between commit_reviewed and last_commit, when it could be counted
     digest_pending: bool = False           # changed since the last digest that listed it
+    unreadable_ticks: int = 0              # ticks in a row on which the repository could not be read
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -302,6 +310,8 @@ def github_latest_commit(repository: str, branch: str | None) -> str:
                                   "(set GITHUB_TOKEN or run `gh auth login`)")
     ref = urllib.parse.quote(branch or "HEAD", safe="")
     status, body = sources._api("GET", f"/repos/{repository}/commits/{ref}", token)
+    if sources.rate_limited(status, body):       # also a 403, and no reason to stop watching
+        raise sources.SourceError(f"GitHub's rate limit is used up ({status}), so the latest commit was not checked")
     if status in (403, 404, 451):
         raise Unreadable(f"GitHub answered {status}")
     if status != 200 or not isinstance(body, dict) or not isinstance(body.get("sha"), str) or not body["sha"]:
@@ -423,9 +433,7 @@ class Watching:
         """True the first time it is asked about `what` for this channel, and never again, also
         after a restart. `what` is a mark such as TOLD; nothing else is kept."""
         with self._lock:
-            seen = self._channels.get(f"{platform}/{channel}")
-            if not isinstance(seen, dict):
-                seen = self._channels[f"{platform}/{channel}"] = {}
+            seen = self._channel(platform, channel)
             if seen.get(what):
                 return False
             seen[what] = True
@@ -434,14 +442,48 @@ class Watching:
 
     def introductions(self, platform: str, channels: Iterable[str]) -> list[Due]:
         """The introduction for each of these channels (those the owner turned watching on for)
-        that has not had it. Counted as sent once returned, like the messages of `tick`."""
-        return [Due(platform, channel, "", INTRODUCTION, INTRODUCTION_TEXT)
-                for channel in sorted(channels) if self.once(platform, channel, _INTRODUCED)]
+        that has not had it. Like the messages of `tick`, one counts as sent when it is
+        confirmed, and is returned again until then."""
+        with self._lock:
+            return [Due(platform, channel, "", INTRODUCTION, INTRODUCTION_TEXT)
+                    for channel in sorted(channels)
+                    if not (self._channels.get(f"{platform}/{channel}") or {}).get(_INTRODUCED)]
+
+    def confirm(self, due: Due, now: datetime) -> None:
+        """The front end posted `due` (from `tick` or `introductions`) at `now`: write down that
+        it was sent. Only now does it count: as the offer of its review, as that reminder, as the
+        week's digest, as the channel's introduction, and as the day's unprompted message of its
+        paper. Confirming twice, or after the paper was reviewed again, stopped or given another
+        deadline, changes nothing it should not. Writes the state file."""
+        today = _aware(now).date().isoformat()
+        with self._lock:
+            before = self._snapshot()
+            paper = self._papers.get((due.platform, due.channel, due.thread))
+            if due.kind == INTRODUCTION:
+                self._channel(due.platform, due.channel)[_INTRODUCED] = True
+            elif due.kind == OFFER and paper and due.mark == (paper.reviewed_at,):
+                paper.offer_outstanding, paper.last_message_day = True, today
+            elif due.kind == REMINDER and paper and due.mark[:1] == (paper.deadline,):
+                if due.mark[1] not in paper.reminders_sent:
+                    paper.reminders_sent = paper.reminders_sent + [due.mark[1]]
+                paper.last_message_day, paper.digest_pending = today, True
+            elif due.kind == DIGEST and due.mark:
+                week, listed = due.mark
+                self._channel(due.platform, due.channel)["digest_done"] = week
+                for thread, reviewed_at in listed:
+                    paper = self._papers.get((due.platform, due.channel, thread))
+                    if paper:
+                        paper.last_message_day = today
+                        if paper.reviewed_at == reviewed_at:      # else reviewed again since: next digest
+                            paper.digest_pending = False
+            if self._snapshot() != before:
+                self._save()
 
     def tick(self, now: datetime) -> list[Due]:
-        """The messages that are due at `now`. Call it at start and every few hours, and post
-        what it returns: each message is counted as sent once returned. Never raises because of
-        a repository or the state file."""
+        """The messages that are due at `now`. Call it at start and every few hours, post what
+        it returns and `confirm` each one that was posted. One that is not confirmed is returned
+        again by a later tick: an offer until it is posted, a reminder or a digest while it is
+        less than a day late. Never raises because of a repository or the state file."""
         now = _aware(now)
         with self._lock:
             asked = {p.key: (p.repository, p.branch, p.reviewed_at) for p in self._papers.values()
@@ -467,11 +509,15 @@ class Watching:
                 if paper.repository and asked.get(paper.key) == (paper.repository, paper.branch, paper.reviewed_at):
                     head = heads[paper.repository, paper.branch]      # else a file, or reviewed again meanwhile
                 if isinstance(head, Unreadable):
-                    del self._papers[paper.key]
-                    self._log(f"stopped watching {paper.repository} on {paper.platform}: "
-                              f"the bot account can no longer read it ({head})")
-                    continue
+                    paper.unreadable_ticks += 1
+                    if paper.unreadable_ticks >= UNREADABLE_TICKS:
+                        del self._papers[paper.key]
+                        self._log(f"stopped watching {paper.repository} on {paper.platform}: the bot account "
+                                  f"could not read it on {UNREADABLE_TICKS} checks in a row ({head})")
+                        continue
+                    head = None
                 if head is not None:
+                    paper.unreadable_ticks = 0
                     if paper.commit_reviewed is None:
                         paper.commit_reviewed = head          # nothing to compare with yet
                     elif head != paper.last_commit:
@@ -480,16 +526,20 @@ class Watching:
                     if head != paper.last_commit or counted in counts:
                         paper.commits_since = counts.get(counted)
                     paper.last_commit = head
-                text = self._reminder(paper, now)             # before the offer: it wins the day
-                if text:
-                    due.append(Due(paper.platform, paper.channel, paper.thread, REMINDER, text))
+                reminder = self._reminder(paper, now)         # before the offer: it wins the day
+                if reminder:
+                    due.append(reminder)
             due += self._digests(now)
+            # The papers that have their message of the day in this very round.
+            taken = {(d.platform, d.channel, d.thread) for d in due if d.kind == REMINDER}
+            taken |= {(d.platform, d.channel, thread) for d in due if d.kind == DIGEST for thread, _ in d.mark[1]}
             for paper in self._papers.values():
                 if (paper.commit_reviewed and paper.last_commit and paper.last_commit != paper.commit_reviewed
-                        and not paper.offer_outstanding and paper.last_message_day != today):
-                    paper.offer_outstanding, paper.last_message_day = True, today
+                        and not paper.offer_outstanding and paper.last_message_day != today
+                        and paper.key not in taken):
                     text = OFFER_TEXT.format(name=paper.name, date=day_text(datetime.fromisoformat(paper.reviewed_at)))
-                    due.append(Due(paper.platform, paper.channel, paper.thread, OFFER, text))
+                    due.append(Due(paper.platform, paper.channel, paper.thread, OFFER, text,
+                                   mark=(paper.reviewed_at,)))
             if self._snapshot() != before:
                 self._save()
         return due
@@ -500,9 +550,17 @@ class Watching:
     def _expired(paper: _Paper, now: datetime) -> bool:
         return now - datetime.fromisoformat(paper.reviewed_at) >= timedelta(days=WATCH_DAYS)
 
-    def _reminder(self, paper: _Paper, now: datetime) -> str | None:
-        """The text of the reminder this paper is due at `now`, marking it sent; None when none is.
-        One found LATE is marked and not sent; one held back by the day's message stays due."""
+    def _channel(self, platform: str, channel: str) -> dict:
+        """What is kept about a channel, made on first use."""
+        seen = self._channels.get(f"{platform}/{channel}")
+        if not isinstance(seen, dict):
+            seen = self._channels[f"{platform}/{channel}"] = {}
+        return seen
+
+    def _reminder(self, paper: _Paper, now: datetime) -> Due | None:
+        """The reminder this paper is due at `now`; None when none is. It is marked as sent by
+        `confirm`. One found LATE is marked here and not sent; one held back by the day's
+        message stays due."""
         if not paper.deadline:
             return None
         deadline, today = date.fromisoformat(paper.deadline), now.date()
@@ -515,8 +573,6 @@ class Watching:
                 continue
             if paper.last_message_day == today.isoformat():
                 continue
-            paper.reminders_sent = paper.reminders_sent + [days]
-            paper.last_message_day, paper.digest_pending = today.isoformat(), True
             reviewed = day_text(datetime.fromisoformat(paper.reviewed_at))
             left = _plural((deadline - today).days, "day")
             said = [f"`{paper.name}` is due in {left}, on {full_day_text(deadline)}."]
@@ -527,12 +583,14 @@ class Watching:
                 said.append(f"The repository {changed} since " +
                             ("then." if paper.major_issues is not None else f"my review of {reviewed}."))
             said.append('Reply "re-review" to me in this thread and I\'ll start one.')
-            return " ".join(said)
+            return Due(paper.platform, paper.channel, paper.thread, REMINDER, " ".join(said),
+                       mark=(paper.deadline, days))
         return None
 
     def _digests(self, now: datetime) -> list[Due]:
-        """The digest of each channel that is due at `now`, marking the week done for the channel
-        either way. A paper reviewed after the digest's time waits for the next one."""
+        """The digest of each channel that is due at `now`. The week is marked done for the
+        channel here when there is nothing to send (no paper changed, or the digest is LATE), and
+        by `confirm` when there is. A paper reviewed after the digest's time waits for the next one."""
         due_at = datetime.combine(now.date() - timedelta(days=(now.weekday() - DIGEST_WEEKDAY) % 7),
                                   time(DUE_HOUR), now.tzinfo)
         if now < due_at:
@@ -543,18 +601,15 @@ class Watching:
             places.setdefault((paper.platform, paper.channel), []).append(paper)
         due = []
         for (platform, channel), papers in places.items():
-            seen = self._channels.get(f"{platform}/{channel}")
-            if not isinstance(seen, dict):
-                seen = self._channels[f"{platform}/{channel}"] = {}
+            seen = self._channel(platform, channel)
             if seen.get("digest_done") == week:
                 continue
-            seen["digest_done"] = week
             listed = [p for p in papers if p.digest_pending and datetime.fromisoformat(p.reviewed_at) < due_at]
             if now - due_at >= LATE or not listed:
+                seen["digest_done"] = week
                 continue
             lines = ["Watched papers this week:"]
             for paper in listed:
-                paper.digest_pending, paper.last_message_day = False, today.isoformat()
                 entry = [f"reviewed {day_text(datetime.fromisoformat(paper.reviewed_at))}"]
                 if paper.major_issues is not None:
                     entry[0] += f", {_plural(paper.major_issues, 'major issue')}"
@@ -569,7 +624,8 @@ class Watching:
                     entry.append(f"deadline {day_text(date.fromisoformat(paper.deadline))}")
                 entry.append(f"review: {paper.link}")
                 lines.append(f"- `{paper.name}`: " + "; ".join(entry))
-            due.append(Due(platform, channel, "", DIGEST, "\n".join(lines)))
+            due.append(Due(platform, channel, "", DIGEST, "\n".join(lines),
+                           mark=(week, tuple((p.thread, p.reviewed_at) for p in listed))))
         return due
 
     def _count(self, repository: str, base: str, head: str) -> int | None:

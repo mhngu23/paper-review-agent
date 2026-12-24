@@ -1780,6 +1780,16 @@ def test_a_post_that_fails_is_logged_and_the_other_messages_still_go_out(watch, 
         assert [p[2].splitlines()[0] for p in world.posts] == ["Watched papers this week:"]
         out = capsys.readouterr().out
         assert out.count("could not post") == 2 and "channel_not_found" in out
+
+        world.post_error = None                                          # a later round can post them
+        world.at += timedelta(hours=18)        # the next day: the digest was the paper's message of Monday
+        await world.front.tick()
+        assert [p[:2] for p in world.posts[1:]] == [("C1", ""), ("C1", "200.1")]
+        assert world.posts[1][2] == watching.INTRODUCTION_TEXT and " is due in 6 days" in world.posts[2][2]
+        world.at += timedelta(hours=3)
+        await watch().front.tick()
+        await world.front.tick()
+        assert len(world.posts) == 3, "each was posted once"
     run(scene)
 
 

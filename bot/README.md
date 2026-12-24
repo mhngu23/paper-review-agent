@@ -37,7 +37,8 @@ the [main README](../docs/github-links.md).
   `backend/discuss.py`, runs one reply at a time behind a lock, outside the queue, and deletes
   the paper fetched for the reply.
 - `watching.py`: watched papers. `record_review`, `set_deadline`, `stop` and `tick(now)`, which
-  returns the offers, reminders, digests and introductions that are due. It imports no chat
+  returns the offers, reminders, digests and introductions that are due; the front end posts
+  them and calls `confirm` for each one that was posted. It imports no chat
   SDK and reads no clock. Its state is one JSON file per front end, outside the repository
   (`WATCH_STATE_FILE`), with no text of a paper or a review.
 - `discord_bot.py`: the Discord adapter and its `Handler`. Discord lets the bot read the

@@ -225,7 +225,9 @@ def github_token() -> str | None:
 
 
 def _api(method: str, path: str, token: str) -> tuple[int, object]:
-    """One GitHub API call; returns (status, parsed JSON or None). Raises SourceError if unreachable."""
+    """One GitHub API call; returns (status, parsed JSON or None). Raises SourceError if unreachable.
+    For a refusal the JSON is GitHub's error object, when it sent one, with "rate_limited": True
+    added when the answer's headers say the quota is used up (see `rate_limited`)."""
     req = urllib.request.Request(API + path, method=method, headers={
         "User-Agent": "paper-review-agent", "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
@@ -234,11 +236,37 @@ def _api(method: str, path: str, token: str) -> tuple[int, object]:
             body = resp.read()
             return resp.status, (json.loads(body) if body else None)
     except urllib.error.HTTPError as e:
-        return e.code, None
+        return e.code, _error_body(e)
     except urllib.error.URLError as e:
         raise SourceError(f"I couldn't reach GitHub: {e.reason}") from None
     except (OSError, http.client.HTTPException, ValueError) as e:   # timeout mid-read, dropped connection, bad JSON
         raise SourceError(f"I couldn't reach GitHub: {type(e).__name__}") from None
+
+
+def _error_body(e: urllib.error.HTTPError) -> dict | None:
+    """What GitHub said with a refusal: its error object, if it sent one, marked when the
+    headers say the rate limit is used up. None when there is nothing to tell."""
+    try:
+        body = json.loads(e.read() or b"null")
+    except (OSError, http.client.HTTPException, ValueError):
+        body = None
+    body = body if isinstance(body, dict) else {}
+    headers = e.headers or {}
+    if e.code in _RATE_LIMIT_STATUS and (headers.get("x-ratelimit-remaining") == "0" or headers.get("retry-after")):
+        body["rate_limited"] = True
+    return body or None
+
+
+_RATE_LIMIT_STATUS = (403, 429)     # GitHub answers with either when a rate limit is used up
+
+
+def rate_limited(status: int, body: object) -> bool:
+    """True if an answer of `_api` says a rate limit is used up, and not that the bot account may
+    not see something: GitHub uses 403 for both. It is one when the remaining quota was 0, a
+    wait was asked for, or the error message names a rate limit."""
+    if status not in _RATE_LIMIT_STATUS or not isinstance(body, dict):
+        return False
+    return body.get("rate_limited") is True or "rate limit" in str(body.get("message") or "").lower()
 
 
 def bot_account(token: str) -> str:
