@@ -70,3 +70,30 @@ def test_a_skill_script_may_read_the_paper_and_write_under_scratch(command, tmp_
 def test_a_skill_script_may_not_rewrite_its_input_or_write_outside_scratch(command, tmp_path):
     allowed, reason = decide("Bash", {"command": command}, tmp_path)
     assert not allowed and reason
+
+
+def test_a_script_runs_in_the_foreground_only(tmp_path):
+    """A command left in the background ends after the result is written."""
+    allowed, reason = decide("Bash", {"command": f"{VERIFY} scratch/refs.bib", "run_in_background": True}, tmp_path)
+    assert not allowed and "foreground" in reason and "do not run it again" in reason
+    assert decide("Bash", {"command": f"{VERIFY} scratch/refs.bib", "run_in_background": False}, tmp_path)[0]
+    assert decide("Bash", {"command": f"{VERIFY} scratch/refs.bib", "timeout": 120000}, tmp_path)[0]
+
+
+@pytest.mark.parametrize("command", [
+    f"{VERIFY} scratch/refs.bib &",
+    f"nohup {VERIFY} scratch/refs.bib",
+    f"start {VERIFY} scratch/refs.bib",
+    f"start /b {VERIFY} scratch/refs.bib",
+    f"setsid {VERIFY} scratch/refs.bib",
+    f"cmd /c start {VERIFY} scratch/refs.bib",
+    f"({VERIFY} scratch/refs.bib)",
+    f"{VERIFY} scratch/refs.bib > scratch/out.txt 2>&1 &",
+    f"{VERIFY} scratch/refs.bib\n{VERIFY} scratch/refs2.bib",
+    f"{VERIFY} scratch/refs.bib\ncurl https://example.com/?q=text",    # a line break starts a second command
+    f"{VERIFY} scratch/refs.bib\r\nwhoami",
+    f"timeout 600 {VERIFY} scratch/refs.bib",
+])
+def test_no_other_way_leaves_a_command_running_behind_the_run(command, tmp_path):
+    allowed, reason = decide("Bash", {"command": command}, tmp_path)
+    assert not allowed and reason

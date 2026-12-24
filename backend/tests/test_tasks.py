@@ -158,3 +158,21 @@ def test_the_request_names_the_paper_the_note_and_only_a_review_gets_the_previou
     assert summary.startswith("Summarize the paper: PDF at ./paper/p.pdf.")
     assert "previous_review.md" not in summary and "tl;dr" in summary
     assert len(tasks.request("review", where, note="x" * 5000)) < 3000
+
+
+@pytest.mark.parametrize("name", tasks.NAMES)
+def test_every_task_is_told_to_run_scripts_in_the_foreground_and_to_write_its_result_once(name):
+    told = " ".join(tasks.system_prompt(name, []).split())
+    assert "Run it in the foreground and wait for it to end. Never run a command in the background" in told
+    assert "once, after every script and search has ended, and write nothing after it" in told
+
+
+def test_the_result_of_a_task_is_known_by_its_heading():
+    assert [tasks.get(n).heading for n in tasks.NAMES] == [
+        "# Review:", "# Summary:", "# Writing check:", "# Reference check:"]
+    assert tasks.is_result("review", "# Review: A paper\n## Summary")
+    assert tasks.is_result("review", "Here it is.\n\n# review: a paper")
+    assert tasks.is_result("review", "## Changes since the previous review\n1. Fixed.")
+    assert not tasks.is_result("summarize", "## Changes since the previous review\n1. Fixed.")
+    assert not tasks.is_result("review", "The review above doesn't change. See `# Review:` earlier.")
+    assert not tasks.is_result("review", "") and not tasks.is_result("review", None)

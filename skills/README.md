@@ -76,7 +76,8 @@ addition to* the skills of every task. They can't replace or remove a default or
 The paper is untrusted input, so the tool policy (`backend/policy.py`) limits the skills too:
 
 - A skill's script runs only as `python .claude/skills/<skill>/scripts/<script>.py` with
-  relative arguments and no shell operators.
+  relative arguments and no shell operators, on one line and in the foreground. A command left
+  running in the background would end after the result is written, so it is refused.
 - A script may not rewrite the file it is given: `--annotate` (kalaris-citation-verification)
   is refused. A file it writes (`--fix`, `-o`, `--output`, `--json <path>`) must be under
   `scratch/`.

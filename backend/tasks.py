@@ -46,6 +46,11 @@ class Task:
         """The noun as it starts a sentence: "Summary", "Writing check"."""
         return self.noun[0].upper() + self.noun[1:]
 
+    @property
+    def heading(self) -> str:
+        """How the result begins, up to the paper's title: "# Review:"."""
+        return self.output.split("<", 1)[0].strip()
+
 
 _TASKS = {t.name: t for t in (
     Task(
@@ -205,6 +210,19 @@ def is_result_file(file_name: str) -> bool:
                                              for task in NAMES)
 
 
+# What a re-review is told to start with (`request`), which may come before the task's heading.
+CHANGES_HEADING = "## Changes since the previous review"
+
+
+def is_result(name: str, text: str | None) -> bool:
+    """True if text holds the result of this task: one of its lines begins with the task's
+    heading ("# Review:"), or, for a review, with the heading a re-review starts with. Anything
+    else the agent writes is talk: a remark between tool calls, a failure, a closing note."""
+    starts = [get(name).heading] + ([CHANGES_HEADING] if name == DEFAULT else [])
+    return any(line.lstrip().lower().startswith(start.lower())
+               for line in (text or "").splitlines() for start in starts)
+
+
 _SYSTEM = """\
 You are {role} an unpublished research paper for its author, who asked for this {noun}.
 Authorization is given: the author, or someone the author agreed with, sent this paper to be read for this
@@ -223,6 +241,8 @@ Ground rules:
   under review, and not its own title or authors.
 - Use the bundled skills ({skills}) where they apply.
   Run a skill's script only as: python .claude/skills/<skill>/scripts/<script>.py <relative args>.
+  Run it in the foreground and wait for it to end. Never run a command in the background: nothing you
+  write after your final message is used.
   If a check cannot run, say so in the {noun} instead of guessing its outcome.
 - Stay inside the workspace. Write scratch files only under ./scratch/.
 - Be economical: reading is limited. Read each source file once. For LaTeX, review figures from
@@ -232,6 +252,9 @@ Ground rules:
 
 Your final message must be the {noun} itself, in Markdown, and nothing else:
 {output}
+
+Write that message once, after every script and search has ended, and write nothing after it. If something
+changes what it says, write the whole {noun} again, not a note about it.
 """
 
 
@@ -249,7 +272,7 @@ def request(name: str, where: str, *, note: str | None = None, previous: bool = 
     if previous and name == "review":
         prompt += ("\n\nThis is a follow-up review. An earlier review of this paper is at ./previous_review.md "
                    "(it may describe an older version). Start your review with a section "
-                   "'## Changes since the previous review': for each earlier major issue, say whether it is "
+                   f"'{CHANGES_HEADING}': for each earlier major issue, say whether it is "
                    "fixed, partly fixed or not fixed, with the location in the current version. Don't repeat "
                    "fixed issues later; do flag anything new.")
     if note:

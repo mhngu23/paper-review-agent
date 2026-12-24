@@ -7,7 +7,9 @@ hook, so the rules hold whatever the model is told:
 
 - file tools only inside the review workspace;
 - Bash only to run a bundled skill script, `python .claude/skills/<skill>/scripts/<x>.py`,
-  with no shell operators, no absolute paths and no `..`;
+  with no shell operators, no absolute paths and no `..`, and only in the foreground: a command
+  left running in the background ends after the result is written, and what the agent says
+  about it then is not the result;
 - a skill script may not rewrite its input (`--annotate`), and a file it writes
   (`--fix`, `-o`, `--output`, `--json`) must be under `scratch/`;
 - WebSearch allowed (citation checks); WebFetch and everything else denied,
@@ -31,9 +33,11 @@ ALWAYS_ALLOWED = {"Skill", "WebSearch", "TodoWrite"}
 BLOCKED_SCRIPTS = {"ensure_publication_tooling.py"}
 
 _SCRIPT_CMD = re.compile(
-    r"^(?:python3?|py)\s+\.claude/skills/(?P<skill>[\w.-]+)/scripts/(?P<script>[\w.-]+\.py)"
-    r"(?P<args>(?:\s+[^\s;&|`$<>(){}\\\n\r]+)*)\s*$"
+    r"^(?:python3?|py)[ \t]+\.claude/skills/(?P<skill>[\w.-]+)/scripts/(?P<script>[\w.-]+\.py)"
+    r"(?P<args>(?:[ \t]+[^\s;&|`$<>(){}\\]+)*)\Z"
 )
+# One line only: a line break ends a command for the shell just as ";" does, so the arguments are
+# separated by spaces and tabs and nothing may follow them.
 
 
 # Flags that make a skill script rewrite the file it was given: never allowed.
@@ -77,6 +81,10 @@ def _writes_ok(args: list[str]) -> tuple[bool, str]:
     return True, ""
 
 
+FOREGROUND = ("Run the script in the foreground: the same command without run_in_background, and wait for "
+              "it to end. If it stops early, report what it could not check; do not run it again.")
+
+
 def _inside(path_str: str, root: Path) -> bool:
     p = Path(path_str)
     if not p.is_absolute():
@@ -114,6 +122,8 @@ def decide(tool_name: str, tool_input: dict, workspace: Path) -> tuple[bool, str
             return True, ""
         return False, "Only files inside the review workspace may be accessed."
     if tool_name == "Bash":
+        if tool_input.get("run_in_background"):
+            return False, FOREGROUND
         return _bash_ok(tool_input.get("command", ""))
     return False, f"{tool_name} is not allowed in a review run."
 

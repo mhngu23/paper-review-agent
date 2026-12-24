@@ -226,9 +226,12 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
 
         result: ResultMessage | None = None
         last_text = ""
+        written = ""        # the latest message of the run that holds the task's result
         try:
             async for msg in query(prompt=prompt, options=options):
                 if isinstance(msg, AssistantMessage):
+                    if msg.parent_tool_use_id is None and tasks.is_result(task, _whole_text(msg)):
+                        written = _whole_text(msg)
                     for block in msg.content:
                         if isinstance(block, TextBlock):
                             last_text = block.text
@@ -247,17 +250,40 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
                     result = msg
         except ResultError as e:  # hard cap or API error raised instead of reported
             if result is None:
-                return _stopped_early(noun, e.subtype or "error", last_text, budget, max_turns, None, 0, task)
+                return _stopped_early(noun, e.subtype or "error", written or last_text, budget, max_turns, None, 0, task)
 
         if result is None:
             return ReviewResult("No result from the agent.", None, 0, True, "no_result", task)
         if result.is_error:
-            return _stopped_early(noun, result.subtype, last_text, budget, max_turns,
+            return _stopped_early(noun, result.subtype, written or last_text, budget, max_turns,
                                   result.total_cost_usd, result.num_turns, task)
-        return ReviewResult(result.result or last_text, result.total_cost_usd, result.num_turns, False,
+        return ReviewResult(_result_text(task, written, result.result or last_text), result.total_cost_usd, result.num_turns, False,
                             result.subtype, task)
     finally:
         _rmtree(workspace)
+
+
+def _whole_text(msg: AssistantMessage) -> str:
+    """The text of a message that is nothing but text; "" for one that also calls a tool, whose
+    words are talk around the call."""
+    if not all(isinstance(block, TextBlock) for block in msg.content):
+        return ""
+    return "\n\n".join(block.text for block in msg.content)
+
+
+def _result_text(task: str, written: str, last: str) -> str:
+    """The text of a run that ended normally. written: the latest message that holds the task's
+    result (tasks.is_result), "" if there was none; last: what the run said last. They differ
+    when the run went on after its result, for example to say that a lookup has ended: such a
+    closing note is left out, so the result is never replaced by a remark about it. A result
+    written again in full is itself the latest result and wins. A run that wrote no result (it
+    could not read the paper, ...) still returns what it said last."""
+    if not written or tasks.is_result(task, last):
+        return last
+    # The note may quote the paper: log that it was left out, never what it says.
+    print(f"the run wrote {len(last)} characters after its {tasks.get(task).noun}; they were left out",
+          file=sys.stderr)
+    return written
 
 
 def _stopped_early(noun: str, subtype: str, last_text: str, budget: float, max_turns: int,
@@ -268,7 +294,7 @@ def _stopped_early(noun: str, subtype: str, last_text: str, budget: float, max_t
               }.get(subtype, f"of an error ({subtype})")
     text = (f"The {noun} stopped before it was finished because {reason}. "
             "The bot's owner can raise REVIEW_MAX_BUDGET_USD / REVIEW_MAX_TURNS in .env for full runs.")
-    if last_text.lstrip().startswith("#"):
+    if last_text.lstrip().startswith("#") or tasks.is_result(task, last_text):
         text += "\n\nWhat it had written so far:\n\n" + last_text
     return ReviewResult(text, cost, turns, True, subtype, task)
 
