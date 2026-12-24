@@ -331,6 +331,10 @@ class Handler:
         return None, None
 
     async def _latest_paper_msg(self, msg):
+        """The latest message with a paper that the author of msg posted before it. Not for a member
+        who is not on the allowlist: a paper of theirs is only taken when a requester points at it."""
+        if not (self._mine(msg) or self._may_speak(msg)):
+            return None
         async for h in msg.channel.history(before=msg, limit=HISTORY_LIMIT):
             if h.author.id == msg.author.id:
                 found = self._paper_in(h)

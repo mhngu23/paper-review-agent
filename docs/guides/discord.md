@@ -122,7 +122,7 @@ Decide this before you invite a group, and tell the members which of the two it 
 | What the bot can read in a server | Messages that mention it, and its own. Discord delivers every other message without its text and files. | Every message in the channels it can see. |
 | What it uses of a message that does not mention it | Nothing. | What allowlisted members wrote in a place counts as conversation when the bot writes a reply there. "re-review" or a task word with nothing attached also finds your latest paper when you posted it without a mention. |
 | Someone replies to a paper that was posted without a mention, and mentions the bot | The bot says that Discord does not show it that message, and asks for the paper again. | The bot takes that paper, whoever posted it. |
-| Messages of people who are not on the allowlist | Never count as conversation. | Never count as conversation. A paper of theirs is read only when an allowlisted requester replies to it and mentions the bot. |
+| Messages of people who are not on the allowlist | Never count as conversation. | Never count as conversation. A paper of theirs is read only when an allowlisted requester points at it: replies to it and mentions the bot, or asks the bot in the thread on it. |
 | When it answers | Only when it is addressed. | The same. A paper posted without a mention starts nothing by itself. |
 | What it stores | None of these messages. | The same. They are read when a reply is written. |
 
@@ -225,7 +225,8 @@ messages that mention it, unless the owner changed [what the bot reads](#what-th
 
 Forgot the mention? Edit the message and add it: the bot handles the message once, as if you had
 just sent it. It leaves alone a message it already answered, one older than a day, and an edit that
-does not add the mention (unit tests only).
+does not add the mention, unless the bot was off when you sent the message and never answered it
+(unit tests only).
 
 The bot puts 👀 on your message when it has seen the request, and replies once straight away
 (the first reply). In a server channel it then opens a thread on your message, named after the
@@ -674,7 +675,7 @@ with `DISCORD_READ_UNADDRESSED` on.
 | "Private repos aren't set up on this bot" | The PC has no `GITHUB_TOKEN` and no `gh` login. | Send a zip, or the owner sets up a bot account. |
 | "Too many papers are waiting right now, so I can't take another. Try again in a little while." | Five reviews are already waiting. | Try again later. |
 | "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
-| "Discord doesn't show me what's in the message you replied to, because it doesn't mention me." | You replied to a server message that did not mention the bot. Discord gives the bot such a message without its text and files (unit tests only). | Send the file or link again with a mention. The owner can also let the bot read such messages ([What the bot reads](#what-the-bot-reads)). |
+| "Discord doesn't show me what's in the message you replied to, because it doesn't mention me." | You replied to a server message that did not mention the bot. Discord gives the bot such a message without its text and files (unit tests only). | Send the file or link again with a mention. For a paper the bot already has, such as a "re-review" in its thread, ask again without replying to that message. The owner can also let the bot read such messages ([What the bot reads](#what-the-bot-reads)). |
 | The bot does not start, and the console shows `PrivilegedIntentsRequired` | `DISCORD_READ_UNADDRESSED` is on and **Message Content Intent** is off in the Developer Portal. | The owner switches the intent on, or takes the setting out, and starts the bot again ([order](#what-the-bot-reads)). |
 | Nothing happens after a paper is posted without a mention, also with `DISCORD_READ_UNADDRESSED` on | The bot answers only when it is addressed. | Edit the mention in. With the setting on you can also reply to the paper and mention the bot. |
 | No reaction on a request | The bot lacks *Add Reactions* in that channel. The console says `could not react in Discord channel ...` once. | The owner adds the permission ([how](#if-the-bot-is-already-in-your-server)). The task runs either way. |

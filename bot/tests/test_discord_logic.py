@@ -314,6 +314,13 @@ def test_a_reply_to_a_hidden_message_is_still_a_request_or_a_discussion_when_it_
     assert needs(decide("why is issue 1 major?", [], reply_to=UNREADABLE)) == EARLIER_RESULT
     assert decide("why is issue 1 major?", [], reply_to=UNREADABLE, earlier_result=True).kind == "discuss"
     assert decide("help", [], reply_to=UNREADABLE).kind == "help"
+    thanks = decide("thanks!", [], reply_to=UNREADABLE, looked_up=[EARLIER_RESULT])
+    assert (thanks.kind, thanks.text) == ("tell", chat_logic.THANKS_REPLY)
+
+
+def test_a_reply_to_a_hidden_message_is_told_how_to_ask_about_an_earlier_paper():
+    text = decide("re-review", [], reply_to=UNREADABLE).text
+    assert "ask again without replying to that message" in text
 
 
 def test_a_reply_to_an_access_request_with_no_link_waiting_is_a_reply_like_any_other():

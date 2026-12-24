@@ -1498,6 +1498,34 @@ def test_with_the_opt_in_a_reply_can_point_at_a_paper_posted_without_a_mention(e
     play(scene)
 
 
+def test_with_the_opt_in_a_strangers_paper_is_taken_only_when_a_requester_points_at_it(env):
+    env.setenv("DISCORD_READ_UNADDRESSED", "on")
+
+    async def scene(world, ch):
+        paper = ch.post(STRANGER, attachments=[Attachment("stranger.pdf")], mention=False)
+        chat = ch.post(STRANGER, "what do you all think?", mention=False)
+        ask = await world.send(ch.post(ALICE, "summarize this", reply_to=chat))      # points at no paper
+        assert ask.said == [discord_logic.NO_PAPER_IN_REPLY] and world.reviews == []
+        await world.send(ch.post(ALICE, "summarize this", reply_to=paper))
+        assert [r["paper"] for r in world.reviews] == ["stranger.pdf"]
+    play(scene)
+
+
+def test_the_client_hands_an_edit_and_the_message_before_it_to_the_handler():
+    seen = []
+
+    class Recorder:
+        me = None
+
+        async def handle_edit(self, msg, before):
+            seen.append((self.me, msg, before))
+
+    client = types.SimpleNamespace(handler=Recorder(), user=BOT)
+    payload = types.SimpleNamespace(message="after", cached_message="before")
+    asyncio.run(discord_bot.ReviewBot.on_raw_message_edit(client, payload))
+    assert seen == [(BOT, "after", "before")]
+
+
 def test_a_result_posted_in_the_channel_because_the_thread_was_refused_counts(env):
     async def scene(world, ch):
         ch.thread_error = Refused("403 Forbidden: Missing Permissions")

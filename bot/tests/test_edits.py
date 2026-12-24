@@ -241,6 +241,20 @@ def test_slack_after_a_restart_a_message_with_a_trace_of_the_bot_counts_as_handl
     slack_scene(scene, started=NOW)
 
 
+@pytest.mark.parametrize("scope", [True, False])
+def test_slack_a_paper_already_reviewed_through_its_thread_is_not_reviewed_again(slack_env, scope):
+    """A co-author asked in the thread; then the author edits the mention in."""
+    async def scene(world):
+        world.threads[("C1", TS)] = [{"user": "U1", "ts": TS, "text": "review this"}]
+        if scope:
+            world.threads[("C1", TS)].append(world.review_in_thread(user="U2", ts=f"{float(TS) + 60:.4f}"))
+        else:
+            world.thread_error = RuntimeError("missing_scope")      # it remembers what it handled since the start
+        await world.get(changed())
+        assert len(world.reviews) == (0 if scope else 1)
+    slack_scene(scene)
+
+
 def test_slack_in_a_thread_only_the_bots_next_message_is_an_answer(slack_env):
     async def scene(world):
         def later(seconds, user, text):

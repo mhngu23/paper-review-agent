@@ -100,6 +100,8 @@ async def on_message_update(context: TurnContext, state: TurnState) -> None:
     addressed = any(m.mentioned is not None and m.mentioned.id == bot_id for m in activity.get_mentions())
     if await HANDLER.takes_edit(activity.id, getattr(conversation, "id", None), addressed=addressed,
                                 personal=getattr(conversation, "conversation_type", None) == "personal"):
+        # The SDK takes the bot's own mention out of the text (by its ID) only for a new message.
+        activity.text = context.remove_recipient_mention(activity)
         await on_message(context, state)
 
 

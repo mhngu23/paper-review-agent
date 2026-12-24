@@ -363,6 +363,8 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
             return discussion()
         if replies_to or names_task:
             if reply_to == UNREADABLE:
+                if only_thanks:                       # it needs nothing of that message
+                    return Action("tell", note, text=THANKS_REPLY)
                 return Action("say", note, text=platform.reply_unreadable)
             if earlier:
                 return on_earlier()

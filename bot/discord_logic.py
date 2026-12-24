@@ -50,8 +50,8 @@ READS = ("To follow a conversation I read the recent messages addressed to me in
          "mention in within a day, or send it again with one.")
 READS_ALL = ("The owner has switched on reading along: when I write a reply I also read what allowlisted members "
              "wrote in the place without mentioning me, and nobody else's messages. I store none of them. For a paper "
-             "posted without a mention of me, whoever posted it, reply to it and mention me. I still answer only "
-             "messages addressed to me.")
+             "posted without a mention of me, whoever posted it, reply to it and mention me, or ask in the thread on "
+             "it. I still answer only messages addressed to me.")
 # The opt-in to count what allowlisted members say without addressing the bot (docs/adr/0001). It
 # needs the Message Content intent, which the adapter asks Discord for only when this is on.
 READS_ALL_SETTING = "DISCORD_READ_UNADDRESSED"
@@ -61,8 +61,9 @@ NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an
 NO_PAPER_IN_REPLY = ("I couldn't find a paper in the message you replied to. Reply to the "
                      "message with the file or link, or send the paper again.")
 UNREADABLE_REPLY = ("Discord doesn't show me what's in the message you replied to, because it doesn't mention me. "
-                    "If it has the paper, send the file or link again with an @mention of me. The bot's owner can "
-                    "also let me read messages that don't mention me.")
+                    "If it has the paper, send the file or link again with an @mention of me. If you mean an earlier "
+                    "paper, ask again without replying to that message. The bot's owner can also let me read "
+                    "messages that don't mention me.")
 NO_PAPER_HERE = (f"I couldn't find a paper from you in the last {HISTORY_LIMIT} messages "
                  "here. Send it again, or reply to the message that has it.")
 

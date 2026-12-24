@@ -366,7 +366,7 @@ Forgot the mention? If you edit the message to add it, the bot handles the messa
 had just sent it, provided Slack reports the edit to it. Whether Slack does so with the app as this
 guide sets it up has not been checked, so if nothing happens, send the message again with the
 mention ([what the owner can add](#changing-the-apps-permissions-later)). A message the bot already
-answered, or one older than a day, is left alone (unit tests only).
+answered, also in the thread on it, or one older than a day, is left alone (unit tests only).
 
 The bot puts 👀 on your message when it has seen the request, and replies once straight away
 (the first reply) in a thread on your message, or in the thread your message is already in.

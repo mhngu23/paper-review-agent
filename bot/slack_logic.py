@@ -314,22 +314,27 @@ class Front:
         taken = addressed and await self.edits.newly_addressed(
             (event["channel"], event["ts"]), addressed=addressed, before=before, posted=float(event["ts"]),
             now=self.clock().timestamp(), answered=answered)
+        # A co-author may have asked about the paper in the thread on it since the bot started.
+        if taken and float(event["ts"]) >= self.edits.since and event.get("thread_ts") in (None, event["ts"]):
+            taken = not await answered()
         return event if taken else None
 
     async def _answered(self, event: Mapping, bot_id: str | None) -> bool:
         """True if the bot has reacted to the message of event or answered it: it posted in the
         thread on that message, or, when the message is itself in a thread, the next message for
-        or from the bot there is its own. Also when Slack does not let the bot look: a message is
-        rather left alone than answered twice."""
+        or from the bot there is its own. When Slack does not let the bot look, a message from
+        before the start counts as answered (rather left alone than answered twice); for a later
+        one the bot goes by what it remembers."""
         root, ts = event.get("thread_ts") or event["ts"], event["ts"]
+        unknown = float(ts) < self.edits.since
         if not self.thread or not bot_id:
-            return True
+            return unknown
         try:
             messages = sorted(await self.thread(event["channel"], root), key=lambda m: float(m["ts"]))
         except Exception as e:
             core.log(f"could not look at an edited message in Slack channel {event['channel']}: "
                      f"{type(e).__name__}: {e}")
-            return True
+            return unknown
         if any(bot_id in (r.get("users") or []) for m in messages if m["ts"] == ts for r in m.get("reactions") or []):
             return True
         for m in messages:
