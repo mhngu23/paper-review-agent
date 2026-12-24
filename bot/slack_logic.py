@@ -75,10 +75,20 @@ from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
 __all__ = ["CONSENT_NOTE", "NO_EARLIER_REVIEW", "NOTHING_WAITING", "Action", "Front", "Handler", "decide",
            "is_slack_file_url", "missing_settings", "note_of", "plain", "to_mrkdwn"]
 
-HELP = chat_logic.HELP.format(
-    where="in a direct message, or with an @mention in a channel I've been added to",
-    again="send it with the word \"re-review\", or say \"re-review\" in the paper's thread",
-    more="- Questions about a result: mention me in its thread.\n", consent=CONSENT_NOTE)
+
+def _help(reading: str = "") -> str:
+    """The help text; reading says what the bot reads besides the messages addressed to it."""
+    return chat_logic.HELP.format(
+        where="in a direct message, or with an @mention in a channel I've been added to",
+        again="send it with the word \"re-review\", or say \"re-review\" in the paper's thread",
+        more="- Questions about a result: mention me in its thread.\n"
+             "- A paper posted without a mention: mention me in its thread and say \"re-review\" or name a task.\n"
+             f"{reading}", consent=CONSENT_NOTE)
+
+
+HELP = _help()
+HELP_READS_ALL = _help("- When I write a reply, I also read what allowlisted members wrote here without "
+                       "mentioning me.\n")
 HOW = ("Send me a paper as a file or a GitHub link, in a direct message or with an @mention, and I'll review it. "
        "Say \"help\" for the rest.")
 FACTS = """\
@@ -88,9 +98,12 @@ FACTS = """\
 - Discussion: once a result is posted, a message to me in its thread is answered from the paper and that result.
 - A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed."""
 READS = ("To follow a conversation I read the messages addressed to me in the thread, or the recent ones in the "
-         "channel or direct message, when I write a reply. I store none of them, and other messages do not count.")
+         "channel or direct message, when I write a reply. Asked in a thread for a task or about a result, I also look "
+         "at what allowlisted members posted in that thread without mentioning me: the paper and, for a discussion, "
+         "what they said. I store none of them, and other messages do not count.")
 READS_ALL = ("The owner has switched on reading along: when I write a reply I also read what allowlisted members "
-             "wrote in the thread or channel without mentioning me, and nobody else's messages. I store none of them.")
+             "wrote in the thread or channel without mentioning me, and nobody else's messages. I store none "
+             "of them. I still answer only messages addressed to me.")
 # The opt-in to count what allowlisted members say without addressing the bot (docs/adr/0001).
 READS_ALL_SETTING = "SLACK_READ_UNADDRESSED"
 NOT_ALLOWED = "You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner your Slack member ID: `{id}`"
@@ -189,7 +202,7 @@ PLATFORM = chat_logic.Platform(
     allowed_env="SLACK_ALLOWED_USER_IDS", owners_env="SLACK_OWNER_USER_IDS", empty_allows_anyone=False,
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=REREVIEW_NEEDS_PAPER, cant_download=CANT_DOWNLOAD,
     note_of=note_of, how=HOW, facts=FACTS, help_watching=watching.HELP_LINES, reads=READS, reads_all=READS_ALL,
-    reads_all_env=READS_ALL_SETTING)
+    reads_all_env=READS_ALL_SETTING, help_reads_all=HELP_READS_ALL)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

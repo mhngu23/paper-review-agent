@@ -1486,6 +1486,18 @@ def test_a_reply_to_a_message_with_no_paper_that_the_bot_can_read_is_told_there_
     play(scene)
 
 
+def test_with_the_opt_in_a_reply_can_point_at_a_paper_posted_without_a_mention(env):
+    """What the guide and the help text promise members when reading along is on."""
+    env.setenv("DISCORD_READ_UNADDRESSED", "on")
+
+    async def scene(world, ch):
+        paper = await world.send(ch.post(OWNER, "our draft", attachments=[Attachment("q.pdf")], mention=False))
+        assert paper.replies == [] and world.reviews == []                # it still answers only when addressed
+        await world.send(ch.post(ALICE, "review this", reply_to=paper))
+        assert [r["paper"] for r in world.reviews] == ["q.pdf"]
+    play(scene)
+
+
 def test_a_result_posted_in_the_channel_because_the_thread_was_refused_counts(env):
     async def scene(world, ch):
         ch.thread_error = Refused("403 Forbidden: Missing Permissions")

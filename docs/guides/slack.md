@@ -52,6 +52,10 @@ Each step links to the section that has them.
    ([Pick a task](#pick-a-task)); a question such as "what did you mean by issue 1?", which
    starts a [discussion](#discuss-a-result); and `re-review` with the new version attached
    ([Re-review](#re-review)).
+8. **Optional: let the bot follow what is said without a mention.** Set
+   `SLACK_READ_UNADDRESSED=on` and restart; no new scope is needed. A paper posted without a
+   mention needs no setting: mention the bot in its thread
+   ([What the bot reads](#what-the-bot-reads)).
 
 If a step does not go as described, see [Troubleshooting](#7-troubleshooting).
 
@@ -201,6 +205,33 @@ With nothing set, the bot reads GitHub as the `gh` CLI login on the PC, which is
 account. For a workspace you share with other people, create a separate GitHub account and put
 its token in `GITHUB_TOKEN`. The reason is in [Private repositories](#private-repositories).
 
+### What the bot reads
+
+Decide this before you invite a group, and tell the members which of the two it is.
+
+| | By default | With `SLACK_READ_UNADDRESSED=on` |
+|---|---|---|
+| What Slack delivers to the bot | Messages that mention it, and direct messages. | The same. |
+| What it looks up in a channel when it writes a reply | The messages that mention it, and its own. | Also what allowlisted members wrote in that thread or channel without a mention. |
+| A paper an allowlisted member posted without a mention | Mention the bot in a thread on that message and say "re-review" or name a task ("summarize this"): the bot takes the thread's latest paper. | The same. |
+| A discussion in the thread of a result | It reads what allowlisted members wrote in that thread, with or without a mention. | The same. |
+| Messages of people who are not on the allowlist | Never count, and their papers are never used. | The same. |
+| When it answers | Only when it is addressed. | The same. A paper posted without a mention starts nothing by itself. |
+| What it stores | None of these messages. | The same. |
+
+The setting uses the scopes `channels:history` and `groups:history`, which are in the manifest. An app
+installed from an earlier manifest needs them added first, with a reinstall
+([how](#changing-the-apps-permissions-later)). Unlike on Discord there is no switch to turn on elsewhere: without
+the scopes the bot starts, and writes its replies without the conversation.
+
+To turn it on, set `SLACK_READ_UNADDRESSED=on` in `.env`, restart the bot, and tell the members, for
+example: "The review bot now also reads what allowlisted members write in the channels it is in, when it
+writes a reply. It still answers only when you mention it, and it stores none of it." The bot's help text
+("help") and its answers about itself follow the setting. To keep the bot from reading a channel, remove
+it from the channel.
+
+The setting has unit tests only.
+
 ### Changing the app's permissions later
 
 If the manifest in this guide gains a scope after you installed the app, add it by hand:
@@ -289,6 +320,7 @@ All of these go in `.env`. IDs are separated by commas.
 | `SLACK_APP_TOKEN` | App-level token (`xapp-...`) with `connections:write`. Opens the Socket Mode connection. | Same: a message and exit code 2. |
 | `SLACK_ALLOWED_USER_IDS` | Member IDs (`U...`) that may request reviews. | Nobody can. The bot prints a warning at startup. |
 | `SLACK_OWNER_USER_IDS` | Member IDs of the owner. Only they get reviews of private repositories that the bot account itself owns. | Nobody gets those. |
+| `SLACK_READ_UNADDRESSED` | `on`: when the bot writes a reply it also reads what allowlisted members wrote there without mentioning it ([What the bot reads](#what-the-bot-reads)). | Off: only messages addressed to the bot. |
 | `SLACK_WATCH_CHANNEL_IDS` | Channel IDs (`C...`) where watching is on: a paper reviewed there becomes a watched paper, and the bot posts offers, reminders and a digest there unprompted. A direct message is never watched. | Watching is off everywhere. |
 
 Settings shared by every connector (`REVIEW_MAX_BUDGET_USD`, `REVIEW_MAX_TURNS`,
@@ -665,7 +697,7 @@ Limits to know:
 - Answer someone who is not on the allowlist, apart from the refusal that shows their member
   ID. Their file is not downloaded.
 - Answer channel messages that don't mention it. It reads other messages only in the thread
-  where you mention it.
+  where you mention it, unless the owner turned on more ([What the bot reads](#what-the-bot-reads)).
 - Look up an earlier paper or review anywhere but that thread.
 - Open Overleaf links.
 - Review two papers from one message, or two papers for one requester at the same time.
@@ -823,6 +855,8 @@ Don't post an unpublished paper in a channel other people can read.
 | The help reply to a channel mention that had a paper attached | Slack may not have sent the file with the mention. | The owner adds the events described under the [app manifest](#step-2-create-the-slack-app). Until then, send the paper in a direct message. |
 | "I couldn't find an earlier paper of yours to review again." after "re-review" in a thread | The thread has no paper from you, or the bot could not read it: the app lacks `channels:history` (or `groups:history` in a private channel). | Send the new version with the word "re-review". The owner adds the scopes and reinstalls the app (see the [app manifest](#step-2-create-the-slack-app)). |
 | "I couldn't download `name` from Slack." | The download with the bot token failed, for example because the `files:read` scope is missing, or the file is not stored on Slack (a Google Drive or other linked file). | Send it again or in a direct message. The owner checks the app's scopes. |
+| Nothing happens after a paper is posted in a channel without a mention, also with `SLACK_READ_UNADDRESSED` on | The bot answers only when it is addressed. | Mention the bot in a thread on that message and say "re-review" or name a task ([What the bot reads](#what-the-bot-reads)). |
+| `SLACK_READ_UNADDRESSED` is on, but the bot doesn't know what was said; `could not read the conversation in Slack channel ...` on the console | The app lacks `channels:history` (or `groups:history` in a private channel). | The owner adds the scopes and reinstalls the app ([how](#changing-the-apps-permissions-later)). |
 | No reaction on a request; `could not react in Slack channel ...` on the console | The app lacks the `reactions:write` scope. | The owner adds it and reinstalls the app ([how](#changing-the-apps-permissions-later)). The task runs either way. |
 | A short reply that says nothing about the paper when you asked about a result | The message was not a reply inside the thread of a result, or the bot could not read the thread. | Reply in the result's thread and mention the bot. |
 | "Watching is off here, so I did not save a deadline." | The channel is not in `SLACK_WATCH_CHANNEL_IDS`, or this is a direct message. | The owner adds the channel ID and restarts the bot. |

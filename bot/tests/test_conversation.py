@@ -96,7 +96,7 @@ def test_thanks_gets_one_fixed_line(platform):
 
 @PLATFORMS
 def test_the_help_text_is_short_and_names_what_a_requester_needs(platform):
-    assert len(platform.help) < 700, "the old one was 900 characters and more"
+    assert len(platform.help) < 750, "the old one was 900 characters and more"
     for words in (".pdf", ".docx", ".tex", ".zip", "https://github.com/user/repo/tree/main/paper", "summarize",
                   "check the writing", "check the references", "re-review", chat_logic.CONSENT_NOTE[:40]):
         assert words in platform.help
@@ -630,6 +630,27 @@ def test_the_fact_sheet_says_which_messages_are_read_and_follows_the_opt_in(plat
     monkeypatch.setenv(setting, "on")
     on = chat_logic.fact_sheet(platform)
     assert platform.reads_all in on and platform.reads not in on and "nobody else's messages" in platform.reads_all
+
+
+def test_the_help_text_and_the_fact_sheet_say_what_to_do_about_a_paper_posted_without_a_mention(monkeypatch):
+    """Members are told the truth for the mode the bot runs in."""
+    monkeypatch.delenv("DISCORD_READ_UNADDRESSED", raising=False)
+    for text in (chat_logic.help_text(discord_logic.PLATFORM), chat_logic.fact_sheet(discord_logic.PLATFORM)):
+        assert ": I can't see it" in text and "send it again" in text and "reply to it" not in text
+    monkeypatch.setenv("DISCORD_READ_UNADDRESSED", "on")
+    for text in (chat_logic.help_text(discord_logic.PLATFORM), chat_logic.fact_sheet(discord_logic.PLATFORM)):
+        assert ": I can't see it" not in text and "reply to it and mention me" in text
+        assert "I also read what allowlisted members" in text
+
+
+def test_on_slack_a_paper_in_a_thread_is_found_in_both_modes_and_reading_along_is_said_only_when_on(monkeypatch):
+    monkeypatch.delenv("SLACK_READ_UNADDRESSED", raising=False)
+    off = chat_logic.help_text(slack_logic.PLATFORM)
+    monkeypatch.setenv("SLACK_READ_UNADDRESSED", "on")
+    on = chat_logic.help_text(slack_logic.PLATFORM)
+    for text in (off, on):
+        assert "mention me in its thread and say \"re-review\" or name a task" in text
+    assert "I also read what allowlisted members" in on and "I also read" not in off
 
 
 def test_teams_has_no_such_opt_in_and_says_what_it_keeps_in_memory():

@@ -45,6 +45,9 @@ Each step links to the section that has them.
    ([Pick a task](#pick-a-task)); a question such as "what did you mean by issue 1?", which
    starts a [discussion](#discuss-a-result); and, as a reply to the bot's review, the new
    version attached, which starts a [re-review](#re-review).
+8. **Optional: let the bot read papers posted without a mention.** Switch on **Message Content
+   Intent** in the Developer Portal first, then set `DISCORD_READ_UNADDRESSED=on` and restart
+   ([What the bot reads](#what-the-bot-reads)).
 
 If a step does not go as described, see [Troubleshooting](#7-troubleshooting).
 
@@ -76,7 +79,7 @@ Setup takes about 10 minutes. The PC has to stay on while people want reviews.
    everything off. Discord delivers the text and attachments of DMs and of messages that
    mention the bot without the Message Content intent, and that is all the bot reads. (Only the
    opt-in `DISCORD_READ_UNADDRESSED` needs that intent: see
-   [what the bot knows of the conversation](#what-the-bot-knows-of-the-conversation).)
+   [What the bot reads](#what-the-bot-reads).)
 5. **Optional: make it private.** Under **Bot**, turn off **Public Bot** so only you can add it
    to servers.
 6. **Invite it.** Under **OAuth2 → URL Generator**, pick the scope `bot` and these permissions:
@@ -109,6 +112,39 @@ Setup takes about 10 minutes. The PC has to stay on while people want reviews.
     [Private repositories](#private-repositories).
 11. **Optional: watched papers.** Put the IDs of the channels where the bot may post unprompted
     in `DISCORD_WATCH_CHANNEL_IDS`. [Watched papers](#watched-papers) says what it then does.
+
+### What the bot reads
+
+Decide this before you invite a group, and tell the members which of the two it is.
+
+| | By default | With `DISCORD_READ_UNADDRESSED=on` |
+|---|---|---|
+| What the bot can read in a server | Messages that mention it, and its own. Discord delivers every other message without its text and files. | Every message in the channels it can see. |
+| What it uses of a message that does not mention it | Nothing. | What allowlisted members wrote in a place counts as conversation when the bot writes a reply there. "re-review" or a task word with nothing attached also finds your latest paper when you posted it without a mention. |
+| Someone replies to a paper that was posted without a mention, and mentions the bot | The bot says that Discord does not show it that message, and asks for the paper again. | The bot takes that paper, whoever posted it. |
+| Messages of people who are not on the allowlist | Never count as conversation. | Never count as conversation. A paper of theirs is read only when an allowlisted requester replies to it and mentions the bot. |
+| When it answers | Only when it is addressed. | The same. A paper posted without a mention starts nothing by itself. |
+| What it stores | None of these messages. | The same. They are read when a reply is written. |
+
+DMs are the same in both: every message there is for the bot.
+
+To turn it on, in this order:
+
+1. In the Developer Portal, open the app, go to **Bot → Privileged Gateway Intents**, switch on
+   **Message Content Intent** and save.
+2. Set `DISCORD_READ_UNADDRESSED=on` in `.env` and restart the bot. The console then says
+   `DISCORD_READ_UNADDRESSED is on: ...`.
+3. Tell the members, for example: "The review bot now also reads what allowlisted members write in
+   the channels it is in, when it writes a reply. It still answers only when you mention it, and it
+   stores none of it."
+
+The order matters: with the setting on and the switch off, Discord refuses the connection and the
+bot does not start. To turn it off, do the reverse: take the setting out, restart, then switch the
+intent off. The bot's help text ("help") and its answers about itself follow the setting, so members can
+ask it which mode it is in. To keep the bot out of a channel altogether, take away its *View
+Channel* permission there; `DISCORD_ALLOWED_CHANNEL_IDS` only limits where it answers.
+
+The opt-in has unit tests only.
 
 ### If the bot is already in your server
 
@@ -146,6 +182,7 @@ All of these go in `.env`. IDs are separated by commas.
 | `DISCORD_ALLOWED_CHANNEL_IDS` | Channel IDs where @mentions are answered. | Any channel the bot can see. DMs from allowlisted users always work. |
 | `DISCORD_OWNER_USER_IDS` | User IDs of the owner. Only they get reviews of private repositories that the bot account itself owns. | Nobody gets those. |
 | `DISCORD_WATCH_CHANNEL_IDS` | Channel IDs where watching is on: a paper reviewed there becomes a watched paper, and the bot posts offers, reminders and a digest there unprompted. A thread counts as its parent channel. A DM is never watched. | Watching is off everywhere. |
+| `DISCORD_READ_UNADDRESSED` | `on`: the bot also reads server messages that don't mention it. Needs **Message Content Intent** switched on first ([What the bot reads](#what-the-bot-reads)). | Off: only messages addressed to the bot. |
 | `DISCORD_TEST_BOT_IDS` | User IDs of test bots that are answered like a requester. A test bot must also be in `DISCORD_ALLOWED_USER_IDS`. | Every other bot is ignored. |
 | `DISCORD_TEST_TOKEN` | The test bot's own token. Only `scripts/discord_smoke.py` reads it. | The smoke script can't run. The review bot is unaffected. |
 
@@ -184,7 +221,7 @@ DM the bot, or @mention it in a channel, with one of these in the same message:
 | Overleaf | Not by link. In Overleaf, use **Menu → Download → Source** and attach that `.zip`. |
 
 Rules: one paper per message, and a file can be at most 20 MB. In a server the bot only sees
-messages that mention it.
+messages that mention it, unless the owner changed [what the bot reads](#what-the-bot-reads).
 
 Forgot the mention? Edit the message and add it: the bot handles the message once, as if you had
 just sent it. It leaves alone a message it already answered, one older than a day, and an edit that
@@ -385,7 +422,8 @@ Things to know:
   and the bot says so instead of taking your latest paper from the channel (unit tests only).
 - A new paper sent as an ordinary message, not as a reply to a review, is always a normal
   review, even if the note says "re-review".
-- In a server the bot can only read earlier messages that mentioned it, and its own. A reply that
+- In a server the bot can only read earlier messages that mentioned it, and its own, unless the
+  owner turned on [reading along](#what-the-bot-reads). Without that, a reply that
   points at any other message is told so, and no other paper is reviewed in its place (unit
   tests only).
 - Results are in threads, so the bot also looks in the thread you are writing in and in the
@@ -445,8 +483,9 @@ What the bot does:
 - It starts nothing. If your question needs a task, such as a reference check, the reply names
   the task and you ask for it. The posted review is not changed.
 - Any allowlisted requester can take part in the same thread.
-- The bot reads only messages addressed to it, so every turn has to mention it. Of the
-  conversation it sees its own messages and the ones that mentioned it.
+- The bot answers only messages addressed to it, so every turn has to mention it. Of the
+  conversation it sees its own messages and the ones that mentioned it, and with
+  [reading along](#what-the-bot-reads) on also what allowlisted members wrote without a mention.
 
 Each discussion reply stops at `DISCUSSION_MAX_BUDGET_USD` or `DISCUSSION_MAX_TURNS`.
 
@@ -518,7 +557,8 @@ Limits to know:
 - Stop, cancel or pause a task it has taken.
 - Watch a paper in a DM, or in a channel the owner did not name.
 - Answer someone who is not on the allowlist, apart from the refusal that shows their user ID.
-- Read server messages that don't mention it, or answer in channels outside
+- Read server messages that don't mention it, unless the owner turned that on
+  ([What the bot reads](#what-the-bot-reads)), or answer in channels outside
   `DISCORD_ALLOWED_CHANNEL_IDS` when that is set.
 - Open Overleaf links.
 - Review two papers from one message, or two papers for one requester at the same time.
@@ -634,7 +674,9 @@ with `DISCORD_READ_UNADDRESSED` on.
 | "Private repos aren't set up on this bot" | The PC has no `GITHUB_TOKEN` and no `gh` login. | Send a zip, or the owner sets up a bot account. |
 | "Too many papers are waiting right now, so I can't take another. Try again in a little while." | Five reviews are already waiting. | Try again later. |
 | "I haven't finished the review of `paper.pdf` yet, so I can't start another task for you now. Ask me again once it's posted." | Your earlier task has not finished. A requester has one task at a time. | Wait for the result, then ask again. "are you still there?" tells you where it stands. |
-| "Discord doesn't show me what's in the message you replied to, because it doesn't mention me." | You replied to a server message that did not mention the bot. Discord gives the bot such a message without its text and files (unit tests only). | Send the file or link again with a mention. The owner can also let the bot [read along](#what-the-bot-knows-of-the-conversation). |
+| "Discord doesn't show me what's in the message you replied to, because it doesn't mention me." | You replied to a server message that did not mention the bot. Discord gives the bot such a message without its text and files (unit tests only). | Send the file or link again with a mention. The owner can also let the bot read such messages ([What the bot reads](#what-the-bot-reads)). |
+| The bot does not start, and the console shows `PrivilegedIntentsRequired` | `DISCORD_READ_UNADDRESSED` is on and **Message Content Intent** is off in the Developer Portal. | The owner switches the intent on, or takes the setting out, and starts the bot again ([order](#what-the-bot-reads)). |
+| Nothing happens after a paper is posted without a mention, also with `DISCORD_READ_UNADDRESSED` on | The bot answers only when it is addressed. | Edit the mention in. With the setting on you can also reply to the paper and mention the bot. |
 | No reaction on a request | The bot lacks *Add Reactions* in that channel. The console says `could not react in Discord channel ...` once. | The owner adds the permission ([how](#if-the-bot-is-already-in-your-server)). The task runs either way. |
 | The result is a reply in the channel, with no thread and no progress updates | The bot lacks *Create Public Threads* or *Send Messages in Threads* there. | The owner adds the permissions ([how](#if-the-bot-is-already-in-your-server)). |
 | A short reply that says nothing about the paper when you asked about a result | The message did not mention the bot in the result's thread, or the bot found no complete result in the conversation. | Mention the bot in the thread of the result. |

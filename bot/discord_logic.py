@@ -21,10 +21,21 @@ __all__ = ["CONSENT_NOTE", "HISTORY_LIMIT", "NOTHING_WAITING", "PLATFORM", "Acti
 HISTORY_LIMIT = 50               # how many earlier messages of a place the adapter reads
 CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
                 "I delete my copy when I'm done with it; you can delete your message too.")
-HELP = chat_logic.HELP.format(
-    where="in a DM, or with an @mention in a channel I can read",
-    again="reply to the paper or to my review and mention me, or say \"re-review\"",
-    more="- Questions about a result: mention me in its thread.\n", consent=CONSENT_NOTE)
+
+
+def _help(unmentioned: str) -> str:
+    """The help text; unmentioned says what to do about a paper posted without a mention of the bot."""
+    return chat_logic.HELP.format(
+        where="in a DM, or with an @mention in a channel I can read",
+        again="reply to the paper or to my review and mention me, or say \"re-review\"",
+        more="- Questions about a result: mention me in its thread.\n"
+             f"- A paper posted without a mention: {unmentioned}\n",
+        consent=CONSENT_NOTE)
+
+
+HELP = _help("I can't see it. Edit the mention in, or send it again.")
+HELP_READS_ALL = _help("reply to it and mention me.\n- When I write a reply, I also read what allowlisted members "
+                       "wrote here without mentioning me.")
 HOW = ("Send me a paper as a file or a GitHub link, in a DM or with an @mention, and I'll review it. "
        "Say \"help\" for the rest.")
 FACTS = f"""\
@@ -34,9 +45,13 @@ FACTS = f"""\
 - Discussion: once a result is posted, a message to me in its thread, or a reply to the result, is answered from the paper and that result.
 - A reaction on the request shows its state: eyes when seen, an hourglass while it waits, a check mark when done, a warning sign when it failed."""
 READS = ("To follow a conversation I read the recent messages addressed to me in the place when I write a reply. "
-         "I store none of them, and I do not see what people write without mentioning me.")
+         "I store none of them, and I do not see what people write without mentioning me. A paper posted in a "
+         "channel without a mention of me: I can't see it, also when someone replies to it. Its author can edit the "
+         "mention in within a day, or send it again with one.")
 READS_ALL = ("The owner has switched on reading along: when I write a reply I also read what allowlisted members "
-             "wrote in the place without mentioning me, and nobody else's messages. I store none of them.")
+             "wrote in the place without mentioning me, and nobody else's messages. I store none of them. For a paper "
+             "posted without a mention of me, whoever posted it, reply to it and mention me. I still answer only "
+             "messages addressed to me.")
 # The opt-in to count what allowlisted members say without addressing the bot (docs/adr/0001). It
 # needs the Message Content intent, which the adapter asks Discord for only when this is on.
 READS_ALL_SETTING = "DISCORD_READ_UNADDRESSED"
@@ -69,7 +84,7 @@ PLATFORM = chat_logic.Platform(
     reply_needs_paper=NO_PAPER_IN_REPLY, reply_unreadable=UNREADABLE_REPLY,
     says_no_earlier_review=False, consent=f"\n-# {CONSENT_NOTE}",
     how=HOW, facts=FACTS, help_watching=watching.HELP_LINES, reads=READS, reads_all=READS_ALL,
-    reads_all_env=READS_ALL_SETTING)
+    reads_all_env=READS_ALL_SETTING, help_reads_all=HELP_READS_ALL)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

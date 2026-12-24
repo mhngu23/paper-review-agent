@@ -209,6 +209,7 @@ class Platform:
     reads: str = ""
     reads_all: str = ""
     reads_all_env: str | None = None
+    help_reads_all: str | None = None    # the help text once the owner has opted in; None: the same
 
 
 @dataclass
@@ -433,9 +434,10 @@ def fact_sheet(platform: Platform, watching: bool = False) -> str:
 
 
 def help_text(platform: Platform, watching: bool = False) -> str:
-    """The help text: the platform's own, with the lines on watched papers where the front end
-    has them."""
-    return f"{platform.help}\n{platform.help_watching}" if watching and platform.help_watching else platform.help
+    """The help text: the platform's own, for what the bot reads as it is set up, with the lines on
+    watched papers where the front end has them."""
+    text = platform.help_reads_all if platform.help_reads_all and core.is_on(platform.reads_all_env) else platform.help
+    return f"{text}\n{platform.help_watching}" if watching and platform.help_watching else text
 
 
 def where_it_stands(standing: core.Standing) -> str:
