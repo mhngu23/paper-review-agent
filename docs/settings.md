@@ -38,3 +38,4 @@ These `.env` settings apply to every connector. Each guide lists its connector's
 | `ACK_MODEL` | The model that writes first replies. | `haiku` |
 | `ACK_TIMEOUT_SECONDS` | The longest the model may take over a first reply. When it is slower, the fixed text is sent. On Discord and Slack each first reply prints a line with the time it took and the part spent in the model call. | 5 |
 | `GITHUB_TOKEN` | The token of the bot account, which GitHub repositories are read as. | The `gh` CLI login on this PC is used, which is the owner's own account. With neither, only public repositories work. |
+| `WATCH_STATE_FILE` | The file the bot keeps its watched papers in. It holds where each paper was reviewed, its repository, commits, dates and the major-issue count, and no text of a paper or a review. | `paper-review-agent/watched-papers.json` in this PC's local application-data folder (`%LOCALAPPDATA%` on Windows, `~/.local/state` elsewhere), outside the repository. |
