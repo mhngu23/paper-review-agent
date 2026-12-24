@@ -185,3 +185,14 @@ def test_a_reply_that_failed_for_another_reason_never_logs_what_the_agent_said(a
                  result(subtype="error_during_execution", is_error=True, result="Section 4 says GateMix wins.")]
     reply = asyncio.run(discuss.run_discussion(CONVERSATION, folder))
     assert reply.is_error and "went wrong" in reply.text and "GateMix" not in reply.detail
+
+
+def test_the_reply_is_asked_for_as_a_colleague_would_write_it_in_chat():
+    told = " ".join(discuss.system_prompt().split())
+    assert "Answer the question in your first sentence" in told
+    assert "No tables and no headings" in told and "a bullet list only when you list" in told
+    assert "a few sentences" in told and "about 1200 characters" in told
+    assert "one short line" in told and "no advice that was not asked for" in told
+    # Short never wins over right: the location and a needed caveat stay.
+    assert "Correctness comes before brevity" in told and "still names where it is" in told
+    assert "never drop a location or a caveat the requester needs" in told

@@ -443,3 +443,40 @@ def test_with_model_written_replies_switched_off_no_model_is_asked_which_task(en
         env.setattr(replies, "_ask", never)
         assert await request(world, "sumarize this pls") == "review"
     play(scene)
+
+
+# ---------- a discussion message that is only thanks: one fixed line, no model run ----------
+
+@pytest.mark.parametrize("note", ["thanks!", "Thanks", "thank you", "Thank you so much!", "ok thanks", "great, thanks a lot",
+                                  "thx", "perfect, thank you!", "thanks, that's all for today", "got it, thanks",
+                                  "thanks, that helps", "Thanks for the review!", "many thanks", "cheers"])
+def test_only_thanks_in_a_discussion_gets_the_fixed_line(note):
+    action = chat_logic.decide(slack_logic.PLATFORM, note, [], earlier_result=True)
+    assert (action.kind, action.text) == ("discuss", chat_logic.WELCOME)
+
+
+@pytest.mark.parametrize("note", ["thanks, but I think issue 2 is wrong", "thanks! can you also explain issue 3?",
+                                  "thank you, what about the baseline?", "ok", "got it", "no thanks to the baseline, it works",
+                                  "thanks for nothing, the average is correct", "I disagree", "why?",
+                                  "thanks and please rewrite the abstract"])
+def test_anything_more_than_thanks_is_answered_by_the_discussion(note):
+    action = chat_logic.decide(slack_logic.PLATFORM, note, [], earlier_result=True)
+    assert (action.kind, action.text) == ("discuss", None)
+
+
+def test_thanks_outside_a_discussion_is_decided_as_before():
+    assert chat_logic.decide(slack_logic.PLATFORM, "thanks!", []).text == slack_logic.PLATFORM.help
+
+
+def test_the_fixed_line_for_thanks_is_sent_without_a_discussion_run(env):
+    async def scene(world):
+        ran = []
+
+        async def discuss():
+            ran.append("discussion")
+
+        await world.carry_out(Action("discuss", "thanks!", text=chat_logic.WELCOME), said="thanks!", discuss=discuss)
+        assert world.said == [chat_logic.WELCOME] and ran == []
+        await world.carry_out(Action("discuss", "why?"), said="why?", discuss=discuss)
+        assert world.said == [chat_logic.WELCOME] and ran == ["discussion"]
+    play(scene)

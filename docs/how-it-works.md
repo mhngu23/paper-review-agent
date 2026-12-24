@@ -57,7 +57,7 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   holds an earlier result (a thread, a Discord DM, a reply to the result itself, or on Discord a
   reply in the channel to the paper's message once the paper has a result), gets a discussion
   reply. Fixed rules decide this, with no model
-  call. The reply comes from a second entry point (`backend/discuss.py`): the main model with
+  call. A message there that is only thanks gets one fixed line and no model run. The reply comes from a second entry point (`backend/discuss.py`): the main model with
   read-only access to a fresh copy of the paper, no web, no skills, no fixed format, under the
   same tool policy as a review, capped by `DISCUSSION_MAX_BUDGET_USD` and
   `DISCUSSION_MAX_TURNS`. It does not go through the queue: a lock allows one discussion reply

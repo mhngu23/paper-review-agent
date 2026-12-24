@@ -14,6 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import core  # noqa: E402
+import chat_logic  # noqa: E402
 import discussion  # noqa: E402
 import replies  # noqa: E402
 import slack_logic  # noqa: E402
@@ -2059,4 +2060,30 @@ def test_a_note_whose_words_name_no_task_is_sorted_by_the_small_model_with_the_e
         assert world.tasks == ["summarize"] and world.uploads[0][2] == "summary-p.md"
         assert seen[0] == (True, {("C1", "200.1"): [EYES]})           # asked first, and after the eyes
         assert "sumarize this pls" in world.reviews[0]["note"]
+    play(scene)
+
+
+# ---------- Markdown as Slack shows it ----------
+
+@pytest.mark.parametrize("written, shown", [
+    ("**Unequal training (main.tex:61).** SparseAdapt gets 20 epochs.", "*Unequal training (main.tex:61).* SparseAdapt gets 20 epochs."),
+    ("**bold** and ~~gone~~, `__init__` and __main__ stay", "*bold* and ~gone~, `__init__` and __main__ stay"),
+    ("## What changed\nThe gains.", "*What changed*\nThe gains."),
+    ("See [the NeurIPS page](https://papers.nips.cc/x) for it.", "See <https://papers.nips.cc/x|the NeurIPS page> for it."),
+    ("* first\n* second\n  * nested", "\u2022 first\n\u2022 second\n  \u2022 nested"),
+    ("- first\n- second", "- first\n- second"),
+    ("Paste it over `main.tex:7-11`: `**kept**` and 2 * 3 * 4.", "Paste it over `main.tex:7-11`: `**kept**` and 2 * 3 * 4."),
+    ("```latex\n\\begin{abstract} **x** # not a heading\n```\n**after**", "```latex\n\\begin{abstract} **x** # not a heading\n```\n*after*"),
+    ("<!channel> **yes**", "@channel *yes*"),
+])
+def test_markdown_is_posted_as_slack_shows_it(written, shown):
+    assert slack_logic.to_mrkdwn(written) == shown
+
+
+def test_thanks_in_the_thread_of_a_result_gets_one_short_line_and_no_discussion_run(env):
+    """Live: "thanks!" cost a model run on the paper and got unrequested advice."""
+    async def scene(world):
+        reviewed_thread(world)
+        assert await world.get(ask("thanks!")) == [chat_logic.WELCOME]
+        assert world.discussed == [] and world.posts[-1][:2] == ("C1", "300.1") and world.reacted == []
     play(scene)

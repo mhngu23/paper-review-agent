@@ -338,3 +338,43 @@ def test_try_again_with_no_link_waiting_is_a_re_review_of_the_earlier_paper_or_s
     assert decide_for("try again", [PDF], remembered=True).rereview is True
     nothing = decide_for("try again", [], remembered=True)
     assert (nothing.kind, nothing.text) == ("say", slack_logic.NOTHING_WAITING)
+
+
+# ---------- a reply as chat shows it: no tables ----------
+
+TABLE = """\
+LoRA has the higher mean on AG News (Table 1, main.tex:85):
+
+| Dataset | LoRA | SparseAdapt |
+|---|---:|:---:|
+| AG News | 93.9 | 93.7 |
+| SST-2 | 95.1 | **96.9** |
+
+So contribution (iii) overclaims."""
+
+
+def test_a_table_in_a_reply_becomes_one_plain_line_per_row():
+    """Neither Discord nor Slack draws a Markdown table: the requester saw rows of pipes."""
+    assert discussion.chat_text(TABLE) == """\
+LoRA has the higher mean on AG News (Table 1, main.tex:85):
+
+AG News: LoRA 93.9, SparseAdapt 93.7
+SST-2: LoRA 95.1, SparseAdapt **96.9**
+
+So contribution (iii) overclaims."""
+
+
+def test_a_table_without_row_names_and_text_that_only_looks_like_one_are_handled():
+    assert discussion.chat_text("| Seeds | Epochs |\n|---|---|\n| 5 | 20 |") == "Seeds 5, Epochs 20"
+    assert discussion.chat_text("| | LoRA | Ours |\n|-|-|-|\n| Avg | 91.9 | 91.5 |") == "Avg: LoRA 91.9, Ours 91.5"
+    for plain in ("The norm |x| is small.", "a | b\nc | d", "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```",
+                  "No table here.\n- one\n- two"):
+        assert discussion.chat_text(plain) == plain
+
+
+def test_the_text_to_post_has_no_table():
+    async def fake_discuss(conversation, paper=None):
+        return discussion.DiscussionReply(TABLE, 0.1, 2, False, "success")
+
+    posted = answer(fake_discuss)
+    assert "|" not in posted and "AG News: LoRA 93.9, SparseAdapt 93.7" in posted

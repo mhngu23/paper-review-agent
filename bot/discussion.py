@@ -6,7 +6,8 @@ that keeps it to one reply at a time, so this computer never runs more than one 
 discussion reply. A second reply waits for the first; nothing is queued, counted or refused.
 
 A front end (bot/slack_logic.py, bot/discord_bot.py) reads the conversation and gives it here as
-`Turn`s; `transcript` makes the text the backend takes, within a size that keeps the latest
+`Turn`s; `chat_text` turns a table in a reply into plain lines, since no chat app here draws
+one; `transcript` makes the text the backend takes, within a size that keeps the latest
 result and the most recent messages; `BOT`, `attached` and `result_text` are the wording both use
 for a turn. `Discussions.answer` gets the paper into a fresh inbox
 through a callable of the front end, has the reply written and deletes the inbox, whether the
@@ -20,6 +21,7 @@ reaction, no first reply and no progress updates.
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +32,8 @@ import core  # noqa: E402
 from discuss import MAX_CONVERSATION_CHARS, DiscussionReply, run_discussion  # noqa: E402
 
 __all__ = ["BOT", "CONVERSATION_CHARS", "MAX_CONVERSATION_CHARS", "SORRY", "DiscussFn", "DiscussionReply",
-           "Discussions", "PaperFn", "Turn", "attached", "chunks", "result_text", "run_discussion", "transcript"]
+           "Discussions", "PaperFn", "Turn", "attached", "chat_text", "chunks", "result_text", "run_discussion",
+           "transcript"]
 
 DiscussFn = Callable[..., Awaitable[DiscussionReply]]
 # (a fresh inbox folder) -> the paper inside it, or None when the conversation has none. It may
@@ -94,6 +97,41 @@ def transcript(turns: Sequence[Turn], limit: int = CONVERSATION_CHARS) -> str:
     return "\n\n".join(entries if len(kept) == len(turns) else [LEFT_OUT, *entries])
 
 
+_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+_NUMBER = re.compile(r"^[\d.,%+\-\u00b1\u2212 ]+$")
+
+
+def _cells(row: str) -> list[str]:
+    return [cell.strip() for cell in row.strip().strip("|").split("|")]
+
+
+def chat_text(text: str) -> str:
+    """A reply as a chat app can show it. Neither Discord nor Slack draws a Markdown table, so
+    each table becomes one plain line per row: "AG News: LoRA 93.9, SparseAdapt 93.7". The
+    first column names the row unless it holds numbers. Text inside a code block is left alone."""
+    lines, out, i, fenced = text.split("\n"), [], 0, False
+    while i < len(lines):
+        line = lines[i]
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        is_table = (not fenced and _ROW.match(line) and i + 1 < len(lines) and "|" in lines[i + 1]
+                    and _RULE.match(lines[i + 1]))
+        if not is_table:
+            out.append(line)
+            i += 1
+            continue
+        head, rows, i = _cells(line), [], i + 2
+        while i < len(lines) and _ROW.match(lines[i]):
+            rows.append(_cells(lines[i]))
+            i += 1
+        named = not head[0] or not any(_NUMBER.match(row[0]) for row in rows if row and row[0])
+        for row in rows:
+            cells = [" ".join(pair).strip() for pair in zip(head[named:], row[named:]) if pair[1]]
+            out.append((f"{row[0]}: " if named and row[0] else "") + ", ".join(cells))
+    return "\n".join(out)
+
+
 def chunks(text: str, limit: int) -> list[str]:
     """A reply as the messages it is posted in: one when it fits in limit characters, else split
     at a line end, at a space when a line is too long, and inside a word only when it must."""
@@ -140,7 +178,7 @@ class Discussions:
             reply = await self.reply(conversation, paper)
             if reply.is_error:               # the requester reads plain words; why is for the owner
                 core.log(f"discussion reply failed: {reply.detail or reply.subtype}")
-            return reply.text.strip() or SORRY
+            return chat_text(reply.text).strip() or SORRY
         except Exception as e:
             core.log(f"discussion reply failed: {type(e).__name__}: {e}")
             return SORRY

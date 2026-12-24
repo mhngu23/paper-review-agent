@@ -121,10 +121,26 @@ def quiet(text: str) -> str:
     return re.sub(r"<!(\w+)[^>]*>", r"@\1", text)
 
 
+_CODE = re.compile(r"(```.*?```|`[^`\n]+`)", re.DOTALL)
+
+
+def _marked(text: str) -> str:
+    """Markdown outside code as Slack's own markup."""
+    text = re.sub(r"^[ \t]*#{1,6}[ \t]+(.+?)[ \t#]*$", lambda m: f"*{m.group(1).replace('**', '')}*", text,
+                  flags=re.MULTILINE)                                         # a heading: a bold line
+    text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
+    text = re.sub(r"~~(.+?)~~", r"~\1~", text)
+    text = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"<\2|\1>", text)
+    return re.sub(r"^([ \t]*)\*[ \t]+", "\\1\u2022 ", text, flags=re.MULTILINE)   # "* item" would start bold
+
+
 def to_mrkdwn(text: str) -> str:
-    """Text written with **bold** as Slack shows it (*bold*). A first reply is partly written by
-    a model from the requester's words, so it must not notify a whole channel or a group."""
-    return re.sub(r"\*\*(.+?)\*\*", r"*\1*", quiet(text))
+    """Text written in Markdown as Slack shows it: **bold** as *bold*, a heading as a bold line,
+    ~~struck~~ as ~struck~, [a link](url) as <url|a link>, a "* " bullet as a dot. Code is left as
+    it is. A first reply and a discussion reply are partly written by a model from the
+    requester's words, so they must not notify a whole channel or a group."""
+    parts = _CODE.split(quiet(text))
+    return "".join(part if i % 2 else _marked(part) for i, part in enumerate(parts))
 
 
 def is_slack_file_url(url: str | None) -> bool:

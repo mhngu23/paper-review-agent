@@ -30,7 +30,9 @@ that asked for the invitation. The earlier review it reads from history.
 A message in a conversation that holds an earlier result of the bot, with no paper and no task
 word, is a discussion (GLOSSARY.md): `decide` says so when the front end reports the earlier
 result, which it does by giving `Handler.handle` the callable that writes and posts the
-discussion reply (Slack). Teams never gives one. Discord reports it to `decide` itself.
+discussion reply (Slack). Teams never gives one. Discord reports it to `decide` itself. A
+discussion message that is only thanks (`THANKS_ONLY`: the whole message, no question mark) gets
+the fixed line `WELCOME` as its reply: no model run, and the paper is not fetched.
 
 "deadline <date>" and "stop watching" (watching.control_word) are fixed rules for a front end
 with watched papers, which says so by giving `Handler.handle` the callable that carries the word
@@ -84,6 +86,22 @@ STILL_BUSY = ("I haven't finished the {noun} of `{label}` yet, so I can't start 
               "Ask me again once it's posted.")
 # The requester asked where their task stands, and it ended while the message was looked at.
 JUST_ENDED = "That task has just ended. The result should be where you asked for it."
+# A discussion message that is only thanks gets this line and no model run on the paper.
+WELCOME = "You're welcome. Good luck with the paper."
+# Only thanks: the whole message is a word of thanks, with nothing before it but a short word of
+# agreement ("ok", "great", "got it") and nothing after it but what goes with thanks ("a lot", "for
+# the review", "that helps", "that's all for today"). Any other word, or a question mark, and the
+# message is answered by the discussion: it may be thanks followed by a question or an objection.
+_AGREED = (r"(?:ok(?:ay)?|great|perfect|nice|cool|awesome|super|wow|alright|got it|understood|i see|makes sense"
+           r"|sounds good)")
+_THANKS = r"(?:many\s+)?(?:thanks|thank\s+you|thank\s+u|thx|ty|cheers|much\s+appreciated|appreciate\s+it)"
+_WITH_THANKS = (r"(?:a\s+lot|so\s+much|very\s+much|a\s+ton|again"
+                r"|for\s+(?:this|that|the\s+(?:help|review|summary|answer|explanation|reply|check|feedback)"
+                r"|your\s+(?:help|time|answer))"
+                r"|(?:that|this)(?:'s|\s+is|\s+was)?\s+(?:helps|helped|helpful|very\s+helpful|clear|great|perfect"
+                r"|all(?:\s+for\s+(?:now|today))?)"
+                r"|very\s+helpful|helpful|(?:all\s+)?clear\s+now|bye)")
+THANKS_ONLY = re.compile(rf"^\W*(?:{_AGREED}\W+)*{_THANKS}(?:\W+{_WITH_THANKS})*\W*$", re.IGNORECASE)
 REREVIEW_WORDS = core.tasks.REREVIEW_WORDS      # the re-review words: one rule for every front end
 DONE_WORDS = core.DONE_WORDS
 # What a message can point at (a reply), as a front end that knows reports it to `decide`.
@@ -144,7 +162,9 @@ class Action:
     note: str | None = None
     file: int | None = None      # review: index of the paper in the files given
     link: object = None          # fetch: the GitHub link found in the text
-    text: str | None = None      # say: the fixed message
+    # say: the fixed message. discuss: the fixed line for a message that is only thanks, which
+    # is then sent in place of a discussion reply; None for a message the discussion answers.
+    text: str | None = None
     rereview: bool = False       # compare against the remembered review
     no_previous: bool = False    # a re-review was asked for, but nothing is remembered
     task: str = core.tasks.DEFAULT   # review, fetch: what to do with the paper
@@ -209,6 +229,12 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
 
     says_done = bool(note and DONE_WORDS.search(note))    # "done", "invited", ...: the invitation should be done
 
+    def discussion() -> Action:
+        """A discussion: its reply is written from the paper and the conversation, unless the
+        message is only thanks, which gets one fixed line."""
+        only_thanks = "?" not in note and THANKS_ONLY.match(note.replace("\u2019", "'"))
+        return Action("discuss", note, text=WELCOME if only_thanks else None)
+
     def on_file(asked: bool) -> Action:
         """The task on the one paper among `files`, or why there is none."""
         ok = [i for i, (name, size) in enumerate(files) if not core.check_file(name, size)]
@@ -261,7 +287,7 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
             if not earlier_result and EARLIER_RESULT not in looked_up:
                 return Action("look up", note, needs=EARLIER_RESULT)
         if discuss:
-            return Action("discuss", note)
+            return discussion()
         if replies_to or names_task:
             if earlier:
                 return on_earlier()
@@ -279,7 +305,7 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     if wants_rereview:
         return Action("say", note, text=platform.rereview_needs_paper)
     if discuss:
-        return Action("discuss", note)
+        return discussion()
     if own_task and not names_task:
         return Action("standing", note)
     return Action("say", note, text=platform.help)
@@ -487,7 +513,10 @@ class Handler:
             await send(await control(action.word))    # fixed text: no model call
             return
         if action.kind == "discuss":
-            await discuss()
+            if action.text:                           # only thanks: one fixed line, no model run
+                await send(action.text)
+            else:
+                await discuss()
             return
         if action.kind in ("say", "standing"):
             core.report(on_state, core.DROPPED)       # the front end may have reported RECEIVED already

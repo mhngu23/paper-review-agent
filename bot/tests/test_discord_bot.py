@@ -2190,3 +2190,11 @@ def test_in_the_thread_of_a_request_its_paper_is_found_also_when_the_request_too
         await world.send(again.thread.post(ALICE, "check it again"))
         assert [r["paper"] for r in world.reviews] == ["p.pdf"] * 3
     play(scene)
+
+
+def test_thanks_in_the_thread_of_a_result_gets_one_short_line_and_no_discussion_run(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        ask = await world.send(first.thread.post(ALICE, "thanks, that helps!"))
+        assert ask.said == [chat_logic.WELCOME] and world.discussed == [] and ask.reacted == []
+    play(scene)

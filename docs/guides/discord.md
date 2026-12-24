@@ -329,6 +329,13 @@ What the bot does:
   never sends an access request for a discussion.
 - A discussion is not a task: no reaction, no first reply, no progress updates. It does not
   wait behind a running review. One discussion reply is written at a time.
+- The reply is written for chat: the answer first, plain prose, a few sentences for a simple
+  question and up to about 1200 characters for a detailed one, each claim about the paper with
+  its location. No tables: if the model writes one anyway, each row is posted as a plain line
+  ("AG News: LoRA 93.9, SparseAdapt 93.7"). Ask for "the full detail" to get more.
+- A message that is only thanks ("thanks!", "great, thank you") gets one fixed line, "You're
+  welcome. Good luck with the paper.", with no model run. Anything more than thanks, or a
+  question mark, is answered as a discussion (unit tests only).
 - It starts nothing. If your question needs a task, such as a reference check, the reply names
   the task and you ask for it. The posted review is not changed.
 - Any allowlisted requester can take part in the same thread.
