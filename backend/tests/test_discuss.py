@@ -132,7 +132,7 @@ def test_the_caps_are_its_own_and_well_below_a_review(agent, folder, monkeypatch
     monkeypatch.setenv("REVIEW_MODEL", "opus")
     asyncio.run(discuss.run_discussion(CONVERSATION, folder))
     default, own = agent.calls[0][1], agent.calls[1][1]
-    assert (default.max_budget_usd, default.max_turns, default.model) == (0.5, 12, None)
+    assert (default.max_budget_usd, default.max_turns, default.model) == (2.0, 12, None)
     assert (own.max_budget_usd, own.max_turns, own.model) == (0.2, 6, "opus")
 
 

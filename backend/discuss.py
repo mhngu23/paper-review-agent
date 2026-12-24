@@ -10,7 +10,7 @@ WORK_ROOT that holds only a copy of the paper and is deleted when the reply is w
 skills, no settings from disk, and only the tools that read (Read, Glob, Grep), each call
 checked by the tool policy (backend/policy.py). So there is no web access and nothing is
 written. Its own caps on turns and cost are DISCUSSION_MAX_TURNS and
-DISCUSSION_MAX_BUDGET_USD, well below a review's.
+DISCUSSION_MAX_BUDGET_USD, below a review's.
 """
 
 from __future__ import annotations
@@ -100,7 +100,7 @@ async def run_discussion(conversation: str, paper: Path | None = None) -> Discus
     paper could not be found or fetched. The caller owns paper and deletes it. A paper that
     cannot be opened is treated as no paper."""
     load_dotenv(REPO / ".env")
-    budget = float(os.environ.get("DISCUSSION_MAX_BUDGET_USD") or 0.5)
+    budget = float(os.environ.get("DISCUSSION_MAX_BUDGET_USD") or 2.0)
     max_turns = int(os.environ.get("DISCUSSION_MAX_TURNS") or 12)
     model = os.environ.get("REVIEW_MODEL") or None
 

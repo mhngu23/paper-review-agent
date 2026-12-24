@@ -36,7 +36,7 @@ These `.env` settings apply to every connector. Each guide lists its connector's
 | `REVIEW_MAX_TURNS` | Cap on the number of turns in one review. | 40 |
 | `REVIEW_MAX_TOOL_CALLS` | After this many tool calls the reviewer is told to write the review now. | The turn cap minus 6, and at least 5. |
 | `REVIEW_MODEL` | Model alias passed to the Agent SDK for reviews and discussion replies. | The Claude Code default. |
-| `DISCUSSION_MAX_BUDGET_USD` | Cap on one discussion reply, as an API-equivalent estimate in dollars. | 0.50 |
+| `DISCUSSION_MAX_BUDGET_USD` | Cap on one discussion reply, as an API-equivalent estimate in dollars. | 2.00 |
 | `DISCUSSION_MAX_TURNS` | Cap on the number of turns in one discussion reply. After this number minus 3 tool calls the reply must be written. | 12 |
 | `ACK_STYLE` | `model`: a small model writes the first reply. `template`: fixed text only. Chat connectors only. | `model` |
 | `ACK_MODEL` | The model that writes first replies. | `haiku` |
