@@ -37,7 +37,13 @@ Checking references with the bundled scripts:
 - To find duplicates and malformed entries without the network, run:
   python .claude/skills/bibtex-hygiene/scripts/bib_lint.py scratch/refs.bib
 - Any file a script writes (--json, --fix, -o) goes under scratch/.
-- A lookup that failed (network, rate limit) is "could not be checked", never evidence of a bad reference."""
+- A lookup that failed (network, rate limit) is "could not be checked", never evidence of a bad reference.
+- The lookup shows only that a cited work exists and that the entry matches its record. It says nothing about
+  whether the paper describes that work correctly. Keep the two apart, and say so in one line where you
+  report on the references: "existence and entry checked; what the paper says about it not checked".
+- Never write that a claim about a cited work is verified, supported or confirmed unless you read a source for
+  it in this session (the abstract or text a search returned). If you did, name the source; if you speak from
+  your own knowledge of the work, mark it "from memory, not verified"."""
 
 
 @dataclass(frozen=True)
@@ -76,7 +82,8 @@ _TASKS = {t.name: t for t in (
 ## Minor issues
 ## Writing and presentation (incl. AI-sounding prose, abstract and title)
 ## Figures and tables
-## References (what was checked, how, and what failed or could not be checked)
+## References (what was checked, how, and what failed or could not be checked; one line that existence was
+   checked and what the paper says about each work was not, except where you read a source)
 ## Questions for the authors""",
         skills=("peer-review", "scientific-critical-thinking", "claim-audit", "unslop-academic-writing",
                 "citation-lookup", "bibtex-hygiene"),
@@ -146,7 +153,10 @@ This task is a reference check only.
 - Also report duplicates, malformed entries, citations in the text that are missing from the reference
   list, and entries in the list that the text never cites.
 - Give every entry a status and say how it was checked (which service or search, which record). Say plainly
-  what could not be checked and why. Never mark an entry verified from memory.
+  what could not be checked and why. Never mark an entry verified from memory. "Verified" in the table
+  means the work exists and the entry matches, nothing more.
+- Under "What could not be checked", always say in one line that whether the paper describes each cited work
+  correctly was not checked, unless you read a source for a claim, which you then name.
 - Do not judge the science or the writing, and do not suggest works to add.
 
 """ + _CITATIONS,
@@ -156,7 +166,7 @@ This task is a reference check only.
 ## Entries (a table: key or number | cited work | status | how it was checked | what differs)
 ## Duplicates and malformed entries
 ## Cited in the text but missing from the list, and listed but never cited
-## What could not be checked""",
+## What could not be checked (always: one line on what the paper says about the cited works)""",
         skills=("citation-lookup", "bibtex-hygiene"),
     ),
 )}
@@ -325,10 +335,11 @@ changes what it says, write the whole {noun} again, not a note about it.
 
 # How long a review is. The other tasks state their own length in their brief.
 _REVIEW_LENGTH = """\
-- The length follows the paper. A paper of a few pages gets a review of about one page (600 to 900 words):
-  usually 3 to 5 major issues once related ones are merged, a short list of minor ones, at most 5
-  questions. A full-length paper rarely needs more than about 1,500 words. A requester's note may ask for
-  more or less.
+- The length follows the paper. When the request gives the length as a number of words, that number is the
+  limit: count your words before you finish and cut until you are under it. Without a number: a paper of a
+  few pages gets about one page (at most 600 words), usually 3 to 5 major issues once related ones are
+  merged, a short list of minor ones, at most 5 questions; a full-length paper rarely needs more than about
+  1,500 words. A requester's note may ask for more or less.
 - To keep it short, merge problems that share a cause or a fix into one issue, say a thing once (an issue is
   not repeated under writing, figures and questions), and cut minor points first. Never drop a major issue
   or its location to save space, and never shorten the account of the references: every entry that needs
@@ -343,11 +354,33 @@ def system_prompt(name: str, skills: list[str]) -> str:
                           length=_REVIEW_LENGTH if name == DEFAULT else "")
 
 
-def request(name: str, where: str, *, note: str | None = None, previous: bool = False) -> str:
+# How long a review may be, by the size of the paper: (the paper has at most this many words, the review this many).
+_BUDGETS = ((1500, 500), (4000, 800), (8000, 1100))
+MAX_REVIEW_WORDS = 1500
+
+
+def length_budget(paper_words: int | None) -> int | None:
+    """The most words a review of a paper of that many words may have; None when the size is not known."""
+    if not paper_words:
+        return None
+    return next((review for paper, review in _BUDGETS if paper_words <= paper), MAX_REVIEW_WORDS)
+
+
+def request(name: str, where: str, *, note: str | None = None, previous: bool = False,
+            paper_words: int | None = None) -> str:
     """The message that starts the run. previous: an earlier review is at ./previous_review.md;
-    only a review uses it."""
+    only a review uses it. paper_words: about how many words the paper has, when the bot could
+    count them; a review is then given its length as a number (`length_budget`), since a rule in
+    the system prompt alone did not hold for short papers."""
     t = get(name)
     prompt = f"{t.ask} the paper: {where}. Read all of it before writing the {t.noun}."
+    budget = length_budget(paper_words) if name == DEFAULT else None
+    if budget:
+        prompt += (f"\n\nLength: the paper has about {paper_words} words, so the review is at most {budget} words, "
+                   "every section included. If the requester's note limits the review to a part of the paper, at "
+                   "most half of that. Count your words before you finish. To stay under it, merge related "
+                   "problems and say each thing once; never drop a major issue or its location, and still name "
+                   "every reference that needs attention or could not be checked.")
     if previous and name == "review":
         prompt += ("\n\nThis is a follow-up review. An earlier review of this paper is at ./previous_review.md "
                    "(it may describe an older version). Start your review with a section "

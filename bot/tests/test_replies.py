@@ -120,7 +120,7 @@ def test_template_style_skips_the_model_call(model, monkeypatch):
     model.answer = "Invite `review-bot` to `alice/paper`."
     assert natural(ACCESS, "hi") == ACCESS
     text = asyncio.run(replies.ack("p.pdf", 1, followup=True, note="focus on section 3"))
-    assert "`p.pdf`" in text and "1 request ahead" in text and "what changed" in text and "note" in text
+    assert "`p.pdf`" in text and "1 request ahead" in text and "what changed" in text and "Noted what you asked for." in text
     assert model.calls == []
 
 
@@ -390,3 +390,32 @@ def test_what_the_requester_wrote_cannot_close_its_tag_in_a_reworded_message(mod
 def test_a_reworded_message_cannot_claim_what_the_fixed_text_does_not(model):
     model.answer = "I can't see `alice/paper`, so I've cancelled the review. Invite `review-bot` and tell me it's done."
     assert natural(ACCESS, "done") == ACCESS
+
+
+# ---------- round 3: the requester's language; fixed fallbacks stay English ----------
+
+def test_every_model_written_reply_is_asked_to_be_in_the_language_of_the_message():
+    import discuss
+    for system in (replies.CONVERSATION_SYSTEM, replies._SYSTEM, replies._NATURAL_SYSTEM, discuss.SYSTEM):
+        told = " ".join(system.split())
+        assert "in the language of" in told, told[:60]
+    assert "`backticks`" in replies.CONVERSATION_SYSTEM            # names and commands stay as they are
+
+
+def test_a_first_reply_in_the_requesters_language_need_not_name_the_task_in_english(model):
+    """Live (V2): a Vietnamese note got the English fallback because the reply did not say "summary"."""
+    model.answer = "Đã nhận `tiny.zip`, mình bắt đầu tóm tắt ngay. Mất khoảng một phút."
+    note = "tóm tắt bài này bằng tiếng Việt"
+    assert asyncio.run(replies.ack("tiny.zip", 0, note=note, task="summarize")) == model.answer
+    model.answer = "Got `tiny.zip`, starting now."                 # an English reply still has to name it
+    assert asyncio.run(replies.ack("tiny.zip", 0, note="summarise pls", task="summarize")) != model.answer
+
+
+def test_the_fixed_first_reply_does_not_say_here_and_notes_a_focus_only_when_it_can_tell(model, monkeypatch):
+    monkeypatch.setenv("ACK_STYLE", "template")
+    for _ in range(40):
+        text = asyncio.run(replies.ack("p.pdf", 0, note="tóm tắt bài này", task="summarize"))
+        assert "here" not in text and "note in mind" not in text and "Noted" not in text
+        focused = asyncio.run(replies.ack("p.pdf", 1, note="focus on section 3"))
+        assert focused.endswith("Noted what you asked for.") and "here" not in focused
+        assert "Noted" not in asyncio.run(replies.ack("p.pdf", 0, note="review this please"))

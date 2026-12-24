@@ -110,7 +110,8 @@ import progress  # noqa: E402
 import reactions  # noqa: E402
 import replies  # noqa: E402
 import watching  # noqa: E402
-from chat_logic import ACCESS_REQUEST, EARLIER_RESULT, MESSAGE, REVIEW, UNREADABLE, WAITING_LINK  # noqa: E402
+from chat_logic import (ACCESS_REQUEST, EARLIER_RESULT, EARLIER_REVIEW, MESSAGE, REVIEW, UNREADABLE,  # noqa: E402
+                        WAITING_LINK)
 from discord_logic import HISTORY_LIMIT, PLATFORM, Action  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -771,6 +772,11 @@ class Handler:
                     if action.needs == WAITING_LINK:       # "done", but the access request was before a restart
                         link_msg = await self._unreviewed_link_msg(msg)
                         known["pending"] = link_msg is not None
+                    elif action.needs == EARLIER_REVIEW:   # a new version with "re-review": the latest review here
+                        await begin()                      # it brings its own paper: the eyes go on first
+                        review_msg = await self._latest_review_for(msg)
+                        previous = await self._review_text(review_msg) if review_msg is not None else None
+                        known["remembered"] = previous is not None
                     elif action.needs == EARLIER_RESULT:
                         talk = await self._earlier_conversation(msg, referenced, read)
                         known["earlier_result"] = talk is not None
@@ -790,7 +796,7 @@ class Handler:
                     source_msg = link_msg or waiting[1]
                     (_, link), note = self._paper_and_note(source_msg)
                     action = chat_logic.retried(link, note)
-                elif own and action.rereview:              # a new version, sent as a reply to its review
+                elif own and action.rereview and previous is None:     # a new version, sent as a reply to its review
                     previous = await self._review_text(referenced)
                 if action.kind == "forget":                # "cancel" for the link that waited here
                     self.pending.pop(key, None)

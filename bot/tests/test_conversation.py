@@ -8,6 +8,7 @@ and "who are you, is my paper safe with you?".
 """
 
 import asyncio
+import time
 import sys
 from pathlib import Path
 
@@ -331,7 +332,7 @@ def test_help_thanks_and_a_bare_mention_cost_no_model_call(platform, model):
     async def scene(world):
         assert await world.send("alice", "what can you do?") == [platform.help]
         assert await world.send("alice", "thanks, that's all for today") == ["You're welcome."]
-        assert await world.send("alice", None) == [platform.help]                 # a bare mention, nothing before it
+        assert await world.send("alice", None) == [platform.how]                  # a bare mention: one short line
         model.env.setenv("ACK_STYLE", "template")
         await world.send("alice", "", [Paper("OPERA.pdf")])
         await asyncio.sleep(0)
@@ -460,12 +461,19 @@ def test_the_small_model_gets_only_the_newest_slice_of_a_long_conversation(platf
 
 
 @PLATFORMS
-def test_a_bare_mention_gets_the_help_text_only_where_nothing_was_said_before(platform, model):
+def test_a_bare_mention_gets_one_short_line(platform, model):
+    """Round 3, item 7. In a thread or a direct message the conversation may show the next step, so
+    the model writes the line; in a channel, where the last hour holds unrelated talk, and where
+    nothing was said, it is the fixed line on how to send a paper. Never the whole help text."""
     async def scene(world):
         model.answer = "What would you like me to do with `OPERA.pdf`?"
         assert await world.send("alice", None, conversation=talking()) == [model.answer]
         assert "(no text: only a mention of the bot)" in model.calls[0]
-        assert await world.send("alice", None, conversation=talking([])) == [platform.help]
+        assert await world.send("alice", None, conversation=talking([])) == [platform.how]
+        asked = len(model.calls)
+        assert await world.send("alice", None, conversation=talking(), channel_at=time.time()) == [platform.how]
+        assert len(model.calls) == asked                        # no model call for it
+        assert len(platform.how) < 160 and "\n" not in platform.how
         model.answer = RuntimeError("no login")
         assert await world.send("alice", None, conversation=talking()) == [platform.how]
     play(platform, scene, model.env)
@@ -717,7 +725,7 @@ def test_in_a_channel_a_reply_gets_only_the_recent_conversation_and_in_a_thread_
         await world.send("alice", "who has the experiments?", conversation=talking(turns))
         assert "Lan will handle" in model.calls[1] and "this morning" in model.calls[1]
         # a bare mention in a channel where nothing was said lately is a first contact again
-        assert await world.send("alice", None, conversation=talking(turns[:1]), channel_at=time.time()) == [platform.help]
+        assert await world.send("alice", None, conversation=talking(turns[:1]), channel_at=time.time()) == [platform.how]
     play(platform, scene, model.env)
 
 
@@ -863,3 +871,36 @@ def test_a_first_reply_that_reads_the_fact_lines_back_is_replaced_by_the_fixed_o
     assert said != form and "`tiny.zip`" in said
     assert "the model's reply was not used: the first reply reads the fact lines back" in capsys.readouterr().out
     assert 'never "Paper received:"' in " ".join(replies._SYSTEM.split())
+
+
+# ---------- round 3, item 6: a question about what the bot can do is not a request ----------
+
+@PLATFORMS
+@pytest.mark.parametrize("said", ["can you check references in a PDF?", "Can you summarize papers?",
+                                  "do you check the writing of Word files?", "are you able to proofread?",
+                                  "could you check citations too?", "hey, can you do a reference check on a .docx?",
+                                  "is it possible to check the references of a paper without a .bib?",
+                                  "does the bot summarize papers?"])
+def test_a_question_about_an_ability_gets_a_conversation_reply_and_looks_for_no_paper(platform, said):
+    looked = (chat_logic.EARLIER_RESULT, chat_logic.EARLIER_PAPER, chat_logic.WAITING_LINK)
+    assert chat_logic.decide(platform, said, []).kind in ("converse", "look up")
+    first = chat_logic.decide(platform, said, [])
+    assert first.kind == "converse" or first.needs == chat_logic.EARLIER_RESULT     # never the earlier paper
+    assert chat_logic.decide(platform, said, [], looked_up=looked).kind == "converse"
+    # where an earlier result is, it is a question for the discussion, still no task
+    assert chat_logic.decide(platform, said, [], looked_up=looked, earlier_result=True).kind == "discuss"
+
+
+@PLATFORMS
+@pytest.mark.parametrize("said", ["can you check the references of this?", "can you summarize it?",
+                                  "could you re-review my paper?", "can you check the references again?",
+                                  "check the references", "summarize", "can you summarize that paper?",
+                                  "could you proofread the draft?"])
+def test_a_request_phrased_as_a_question_is_still_a_request(platform, said):
+    looked = (chat_logic.EARLIER_RESULT, chat_logic.WAITING_LINK)
+    action = chat_logic.decide(platform, said, [], looked_up=looked)
+    plain = chat_logic.decide(platform, said.replace("?", ""), [], looked_up=looked)
+    assert (action.kind, action.needs, action.task) == (plain.kind, plain.needs, plain.task), said
+    if platform.looks_up:                        # Discord goes and looks for the paper that is meant
+        assert action.needs == chat_logic.EARLIER_PAPER, said
+    assert chat_logic.decide(platform, "can you check references in a PDF?", [("p.pdf", 10)]).kind == "review"

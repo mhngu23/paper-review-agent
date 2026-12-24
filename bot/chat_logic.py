@@ -57,9 +57,10 @@ three sentences from what is true (`fact_sheet`, where the requester's task stan
 queue, the conversation so far), with one short fixed sentence as the fallback
 (replies.conversation). So "are you still there?" is told where the task stands, "can you cancel it?"
 how a task is stopped, and "is my paper safe with you?" the privacy rules. The help text is
-sent only when it is asked for (`HELP_ASKED`), or for a bare mention with no conversation before
-it; it is fixed text and never reworded. A bare mention from a requester whose task runs or waits
-gets where it stands, as fixed text. Only thanks (`THANKS_ONLY`) outside a discussion gets the
+sent only when it is asked for (`HELP_ASKED`); it is fixed text and never reworded. A bare mention
+gets one short line: where the requester's task stands, as fixed text, when one runs or waits;
+the fixed line on how to send a paper in a channel or where nothing was said before; a line the
+small model writes from the conversation in a thread or a direct message. Only thanks (`THANKS_ONLY`) outside a discussion gets the
 fixed `THANKS_REPLY`. "done" when no link is waiting asks about the requester's task when they
 have one.
 
@@ -244,6 +245,7 @@ _WITH_THANKS = (r"(?:a\s+lot|so\s+much|very\s+much|a\s+ton|again"
                 r"|very\s+helpful|helpful|(?:all\s+)?clear\s+now|bye)")
 THANKS_ONLY = re.compile(rf"^\W*(?:{_AGREED}\W+)*{_THANKS}(?:\W+{_WITH_THANKS})*\W*$", re.IGNORECASE)
 REREVIEW_WORDS = core.tasks.REREVIEW_WORDS      # the re-review words: one rule for every front end
+_SAYS_AGAIN = re.compile(r"\b(?:re-?review|re-?check|again|once\s+more)\b", re.IGNORECASE)
 DONE_WORDS = core.DONE_WORDS
 # What a message can point at (a reply), as a front end that knows reports it to `decide`.
 ACCESS_REQUEST = "access request"     # the access request for the link that is waiting
@@ -254,6 +256,7 @@ UNREADABLE = "unreadable"             # a message whose text and files the chat 
 WAITING_LINK = "waiting link"         # a link from before a restart that still waits on an invitation
 EARLIER_RESULT = "earlier result"     # whether the conversation holds an earlier result of the bot
 EARLIER_PAPER = "earlier paper"       # the earlier paper the message is about, and the earlier review of it
+EARLIER_REVIEW = "earlier review"     # the latest review in the place, for a new version sent with the re-review words
 
 # The help text, shared by the front ends: {where} is how a requester reaches the bot there, {again}
 # how a new version is sent, {more} further lines, each ending in a line break.
@@ -406,11 +409,18 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     depends on something not yet looked up. The front end looks it up and asks again with what it
     found: WAITING_LINK as pending, EARLIER_RESULT as earlier_result, EARLIER_PAPER as
     earlier_link or the file with earlier_file, together with remembered for the earlier review
-    of that paper; each named in looked_up. A message that brings its own paper never needs one."""
+    of that paper; EARLIER_REVIEW as remembered; each named in looked_up. A message that brings
+    its own paper needs only EARLIER_REVIEW, and only when it says the re-review words."""
     note = platform.note_of(text, bot_name)
     wants_rereview = bool(note and REREVIEW_WORDS.search(note))
     task = core.tasks.choose(core.without_github_link(note))    # a link's own words select nothing
     names_task = wants_rereview or task != core.tasks.DEFAULT
+    # A question about what the bot can do ("can you check references in a PDF?") names a task and
+    # asks for none: with no paper of its own it is answered, and no earlier paper is looked for.
+    if (names_task and not wants_rereview and not files and not attachments and reply_to is None
+            and _asks_about_an_ability(note)
+            and not core.find_github_link(text or "")):
+        wants_rereview, names_task, task = False, False, core.tasks.DEFAULT
     # Only a review is compared with an earlier review ("re-check the references" is a reference check).
     is_review = task == core.tasks.DEFAULT
     compares = wants_rereview and is_review
@@ -439,9 +449,18 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
             return Action("say", note, text=core.check_file(*files[0]))
         return Action("review", note, file=ok[0], **compare(asked))
 
+    # A new version sent with the re-review words, not as a reply to a review: where history can be
+    # read, the latest review of the place is looked up first (reported back as `remembered`).
+    # Only for words that say "again": "review this" with a paper is a first review of that paper.
+    needs_review = (platform.looks_up and compares and not remembered and reply_to != REVIEW
+                    and EARLIER_REVIEW not in looked_up and bool(_SAYS_AGAIN.search(note or "")))
     if files and not earlier_file:
+        if needs_review and any(not core.check_file(name, size) for name, size in files):
+            return Action("look up", note, needs=EARLIER_REVIEW)
         return on_file(wants_rereview)
     link = core.find_github_link(text or "")
+    if link and needs_review:
+        return Action("look up", note, needs=EARLIER_REVIEW)
     if link:                                              # the link is the paper
         return Action("fetch", core.without_github_link(note), link=link, **compare(wants_rereview))
     if core.has_overleaf_link(text or ""):
@@ -646,6 +665,27 @@ def owner_word(platform: Platform, text: str | None, *, attached: bool = False,
         return None
     action = decide(platform, text, [], bot_name=bot_name, watching=True)
     return action.word if action.kind == "control" else None
+
+
+_ABILITY = re.compile(r"^\W*(?:(?:hi|hey|hello|ok|okay|so|and|also|btw|by\s+the\s+way|quick\s+question)\W+)*"
+                      r"(?:(?:can|could|do|does|will|would|are|is)\s+(?:you|u|it|this\s+bot|the\s+bot)\b"
+                      r"|is\s+it\s+possible\b|are\s+you\s+able\b)", re.IGNORECASE)
+# Words that point at a paper at hand: with one of them the question is a request for it.
+_THIS_PAPER = re.compile(r"\b(?:it|this|that|these|those|my|our|his|her|their|again|once\s+more|now"
+                         r"|the\s+(?:\w+\s+)?(?:paper|draft|file|pdf|manuscript|attachment|upload|repo|repository"
+                         r"|version|above|one))\b", re.IGNORECASE)
+
+
+def _asks_about_an_ability(note: str | None) -> bool:
+    """True for a question about what the bot can do in general ("can you summarize papers?",
+    "do you check references in a PDF?"), as against a request put as a question ("can you
+    summarize it?", "could you re-review my paper?"): it is a question, begins like one about the
+    bot, and points at no paper at hand."""
+    text = (note or "").replace("\u2019", "'")
+    if "?" not in text or not _ABILITY.match(text):
+        return False
+    return not _THIS_PAPER.search(re.sub(r"\bis\s+it\s+possible\b|\b(?:does|can|could|will|would|is)\s+it\b", " ", text,
+                                         flags=re.IGNORECASE))
 
 
 def owner_stop(platform: Platform, text: str | None, *, attached: bool = False,
@@ -1005,8 +1045,8 @@ class Handler:
                                   channel_at: float | None = None, speaker: str | None = None,
                                   place: str | None = None) -> str:
         """The conversation reply to a message of uid that starts no task. A bare mention gets
-        fixed text where it can: where uid's task stands, or the help text when nothing was said
-        in the place before. Anything else is answered by the small model from the fact sheet,
+        fixed text where it can: where uid's task stands, or one line on how to send a paper when
+        nothing was said in the place before or the place is a channel outside a thread. Anything else is answered by the small model from the fact sheet,
         where uid's task stands in the review queue at this moment, and the newest part of the
         conversation; the fallback is one sentence: where the task stands (after `HOW_TO_STOP`
         when the message asks about stopping it), or how to send a paper. The paper of the task
@@ -1017,8 +1057,11 @@ class Handler:
         if not action.note and stands:
             return stands
         turns = await self._talk(conversation, channel_at)
-        if not action.note and not turns:
-            return help_text(self.platform, watching)
+        # A bare mention gets one short line. In a thread or a direct message the conversation may
+        # show the next step, so the model writes it; in a channel, where the last hour holds talk
+        # the mention is not about, and where nothing was said, it is the fixed line.
+        if not action.note and (not turns or channel_at is not None):
+            return self.platform.how
         fallback = stands or self.platform.how
         if standing and action.note and STOP_ASKED.search(action.note):
             fallback = f"{HOW_TO_STOP} {stands}"

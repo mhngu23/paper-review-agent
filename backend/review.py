@@ -333,7 +333,8 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
                 print(f"stage callback failed: {e!r}", file=sys.stderr)
         if previous_review:
             (workspace / "previous_review.md").write_text(previous_review, encoding="utf-8")
-        prompt = tasks.request(task, where, note=note, previous=bool(previous_review))
+        prompt = tasks.request(task, where, note=note, previous=bool(previous_review),
+                               paper_words=paper_words(workspace / "paper"))
 
         result: ResultMessage | None = None
         last_text = ""
@@ -389,6 +390,28 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
         # Also when the run is ended from outside (the requester said "stop": the review queue
         # cancels this task, and the SDK stops the agent's process as the run is closed).
         remove_workspace(workspace)
+
+
+WORDS_PER_PAGE = 450            # of a paper that is only there as a PDF
+_TEXT_SUFFIXES = {".tex", ".md", ".txt", ".rst"}
+_PDF_PAGE = re.compile(rb"/Type\s*/Page(?![s\w])")
+
+
+def paper_words(paper_dir: Path) -> int | None:
+    """About how many words the paper in this folder has, for the length a review is given
+    (tasks.length_budget): the words of its text files (LaTeX, the Markdown of a Word document),
+    or for a PDF its pages times WORDS_PER_PAGE. None when neither can be told (a PDF whose
+    page objects are packed away). Only a count is taken; never raises."""
+    try:
+        files = [p for p in paper_dir.rglob("*") if p.is_file() and FROM_PAPER not in p.as_posix()]
+        words = sum(len(p.read_text(encoding="utf-8", errors="ignore").split())
+                    for p in files if p.suffix.lower() in _TEXT_SUFFIXES)
+        if words:
+            return words
+        pages = sum(len(_PDF_PAGE.findall(p.read_bytes())) for p in files if p.suffix.lower() == ".pdf")
+        return pages * WORDS_PER_PAGE or None
+    except OSError:
+        return None
 
 
 def bib_entries(workspace: Path, path: str) -> int | None:

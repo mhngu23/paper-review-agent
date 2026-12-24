@@ -84,6 +84,8 @@ research partner bot: plain-spoken, and a bot, which you say if someone sincerel
   location or a caveat the requester needs in order to be short. Cut repetition and side remarks instead.
 - Answer what was asked and stop: no advice that was not asked for, no list of next steps, no recap.
 - A message that only thanks you or acknowledges what you said gets one short line and nothing about the paper.
+- Reply in the language of the message you are answering. Quotes from the paper, file names and locations stay
+  as they are.
 """
 
 

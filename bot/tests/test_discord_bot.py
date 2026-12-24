@@ -1552,7 +1552,7 @@ def test_a_bare_mention_where_a_result_is_is_no_discussion_and_gets_no_help_text
         bare = await world.send(first.thread.post(ALICE, ""))
         assert bare.said == [discord_logic.HOW] and world.discussed == []
         alone = await world.send(Channel(id=901).post(ALICE, ""))
-        assert alone.said == [discord_logic.HELP]                    # nothing before it: the help text
+        assert alone.said == [discord_logic.HOW]                     # nothing before it: one line, not the help text
     play(scene)
 
 
@@ -2369,4 +2369,43 @@ def test_stop_in_the_thread_of_a_running_task_ends_it_and_takes_the_reaction_off
         await world.handler.queue._queue.join()
         worker.cancel()
         assert not [m for m in first.thread.messages if getattr(m, "attachments", None)]    # no result was posted
+    play(scene)
+
+
+# ---------- round 3, item 1: a new version sent in the review's thread with "re-review" ----------
+
+def test_a_new_version_sent_in_the_reviews_thread_with_re_review_is_compared_with_the_review_there(env):
+    """Not a Discord reply: just the new file and "re-review" in the thread that holds the review."""
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("tiny.zip")]))
+        again = await world.send(first.thread.post(ALICE, "re-review", attachments=[Attachment("tiny-v2.zip")]))
+        assert world.reviews[1] == {"paper": "tiny-v2.zip", "note": "re-review", "previous": "# Review 1"}
+        assert "what changed since the last review" in again.said[0]
+        # a second new version is compared with the latest review of the thread
+        await world.send(first.thread.post(ALICE, "re-review please", attachments=[Attachment("tiny-v3.zip")]))
+        assert world.reviews[2]["previous"] == "# Review 2"
+    play(scene)
+
+
+def test_a_new_version_with_re_review_in_the_channel_is_compared_with_the_latest_review_too(env):
+    async def scene(world, ch):
+        await world.send(ch.post(ALICE, attachments=[Attachment("tiny.zip")]))
+        await world.send(ch.post(ALICE, "re-review", attachments=[Attachment("tiny-v2.zip")]))
+        assert world.reviews[1] == {"paper": "tiny-v2.zip", "note": "re-review", "previous": "# Review 1"}
+    play(scene)
+
+
+def test_a_new_file_with_re_review_and_no_earlier_review_is_a_plain_review(env):
+    async def scene(world, ch):
+        sent = await world.send(ch.post(ALICE, "re-review", attachments=[Attachment("tiny-v2.zip")]))
+        assert world.reviews == [{"paper": "tiny-v2.zip", "note": "re-review", "previous": None}]
+        assert "what changed" not in sent.said[0]
+    play(scene)
+
+
+def test_a_new_file_with_another_task_reads_no_history_for_an_earlier_review(env):
+    async def scene(world, ch):
+        first = await world.send(ch.post(ALICE, attachments=[Attachment("tiny.zip")]))
+        await world.send(first.thread.post(ALICE, "summarize", attachments=[Attachment("tiny-v2.zip")]))
+        assert world.reviews[1]["previous"] is None
     play(scene)

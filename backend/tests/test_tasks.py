@@ -205,7 +205,8 @@ def test_the_length_of_a_review_follows_the_paper_and_nothing_that_matters_is_dr
     """Live, 2026-12-25: a 2-page paper got 9 major and 6 minor issues and 9 questions (13 KB)."""
     told = " ".join(tasks.system_prompt("review", ["x"]).split())
     assert "The length follows the paper" in told
-    assert "A paper of a few pages gets a review of about one page" in told
+    assert "a paper of a few pages gets about one page (at most 600 words)" in told
+    assert "that number is the limit" in told                   # round 3: the prompt alone did not hold
     assert "merge problems that share a cause" in told
     assert "Never drop a major issue or its location to save space" in told
     assert "the account of the references" in told
@@ -216,3 +217,61 @@ def test_the_length_of_a_review_follows_the_paper_and_nothing_that_matters_is_dr
 def test_a_reference_check_names_the_service_not_the_script():
     told = " ".join(tasks.system_prompt("references", ["x"]).split())
     assert "which service or search, which record" in told and "which script" not in told
+
+
+# ---------- round 3: length by the paper's size; existence is not support ----------
+
+@pytest.mark.parametrize("words, budget", [(0, None), (None, None), (300, 500), (700, 500), (1500, 500), (1501, 800),
+                                           (4000, 800), (4001, 1100), (8000, 1100), (8001, 1500), (30000, 1500)])
+def test_the_review_length_follows_the_papers_size(words, budget):
+    assert tasks.length_budget(words) == budget
+
+
+def test_a_review_is_given_its_length_as_a_number_of_words():
+    where = "LaTeX source in ./paper/"
+    prompt = tasks.request("review", where, paper_words=700)
+    assert "about 700 words" in prompt and "at most 500 words" in prompt
+    assert "at most half of that" in prompt                      # a note that narrows the scope narrows the length
+    assert "never drop a major issue" in prompt.lower() and "count" in prompt.lower()
+    assert "at most 1500 words" in tasks.request("review", where, paper_words=12000)
+    assert "words" not in tasks.request("review", where)         # size not known: the system prompt's rule stands
+    assert "at most" not in tasks.request("summarize", where, paper_words=700)       # the other tasks have their own
+    system = " ".join(tasks.system_prompt("review", ["peer-review"]).split())
+    assert "the request gives the length as a number of words" in system.lower()
+
+
+def test_how_long_a_paper_is_counts_its_text_only(tmp_path):
+    import review
+    paper = tmp_path / "paper"
+    (paper / "sections").mkdir(parents=True)
+    (paper / "main.tex").write_text("\\documentclass{article} " + "word " * 300, encoding="utf-8")
+    (paper / "sections" / "intro.tex").write_text("intro " * 200, encoding="utf-8")
+    (paper / "refs.bib").write_text("@article{a, title={" + "t " * 5000 + "}}", encoding="utf-8")
+    (paper / "fig.png").write_bytes(b"\x89PNG" + b"0" * 9000)
+    (paper / "CLAUDE.md.from-paper").write_text("x " * 9000, encoding="utf-8")
+    assert 480 <= review.paper_words(paper) <= 520
+    pdf_only = tmp_path / "pdf"
+    pdf_only.mkdir()
+    (pdf_only / "p.pdf").write_bytes(b"%PDF-1.4\n" + b"<< /Type /Pages /Count 2 >>\n" + b"<< /Type /Page >>\n" * 2)
+    assert review.paper_words(pdf_only) == 2 * review.WORDS_PER_PAGE
+    (pdf_only / "p.pdf").write_bytes(b"%PDF-1.5 compressed, no page objects to see")
+    assert review.paper_words(pdf_only) is None
+
+
+@pytest.mark.parametrize("task", ["review", "references"])
+def test_a_reference_that_exists_is_not_a_claim_that_is_supported(task):
+    """Round 3: the lookup shows that a work exists and that the entry matches. What the paper says
+    the work shows is another question, and it is only answered by reading a source."""
+    system = " ".join(tasks.system_prompt(task, ["citation-lookup"]).split())
+    assert "The lookup shows only that a cited work exists and that the entry matches its record" in system
+    assert "It says nothing about whether the paper describes that work correctly" in system
+    assert ("Never write that a claim about a cited work is verified, supported or confirmed unless you read a "
+            "source for it in this session") in system
+    assert "say so in one line" in system and "existence and entry checked; what the paper says about it not checked" in system
+
+
+def test_the_reference_check_says_what_it_did_not_check_about_attributions():
+    system = " ".join(tasks.system_prompt("references", ["citation-lookup"]).split())
+    assert "## What could not be checked" in system
+    assert "whether the paper describes each cited work correctly was not checked" in system
+    assert "Verified" in system and "means the work exists and the entry matches, nothing more" in system

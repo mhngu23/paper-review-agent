@@ -101,8 +101,16 @@ def test_another_task_on_a_new_paper_sent_as_a_reply_to_a_review_is_not_compared
 
 def test_re_review_with_a_new_paper_and_no_review_pointed_at_is_a_plain_review_and_says_nothing_about_it():
     for known in ({}, {"reply_to": MESSAGE}):
-        action = decide("re-review", [PDF], **known)
+        # The latest review of the place is looked up first (round 3, item 1); there is none.
+        assert needs(decide("re-review", [PDF], **known)) == chat_logic.EARLIER_REVIEW
+        assert needs(decide(f"re-review {LINK}", [], **known)) == chat_logic.EARLIER_REVIEW
+        action = decide("re-review", [PDF], looked_up=[chat_logic.EARLIER_REVIEW], **known)
         assert (action.kind, action.task, action.rereview, action.no_previous) == ("review", "review", False, False)
+        found = decide("re-review", [PDF], looked_up=[chat_logic.EARLIER_REVIEW], remembered=True, **known)
+        assert (found.kind, found.rereview) == ("review", True)
+    # Words that do not say "again", or another task, look nothing up.
+    assert decide("review this", [PDF]).kind == "review" and decide("re-check the references", [PDF]).kind == "review"
+    assert decide("summarize", [PDF]).kind == "review"
 
 
 @OTHERS

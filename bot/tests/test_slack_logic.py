@@ -1547,7 +1547,7 @@ def test_a_bare_mention_in_the_thread_of_a_review_is_no_discussion_and_gets_no_h
         reviewed_thread(world)
         assert await world.get(mention(text=f"<@{BOT}>", ts="300.9", thread_ts="300.1")) == [slack_logic.HOW]
         assert world.discussed == []
-        assert await world.get(mention(text=f"<@{BOT}>", ts="900.1")) == [slack_logic.HELP]   # nothing before it
+        assert await world.get(mention(text=f"<@{BOT}>", ts="900.1")) == [slack_logic.HOW]    # nothing before it
     play(scene)
 
 
@@ -2254,4 +2254,17 @@ def test_stop_in_the_thread_of_a_running_task_ends_it_and_takes_the_reaction_off
         await world.handler.queue._queue.join()
         worker.cancel()
         assert len(world.uploads) == uploads and world.discussed == []
+    play(scene)
+
+
+def test_a_new_version_sent_in_the_reviews_thread_with_re_review_is_compared_with_the_review_there(env):
+    """Round 3, item 1, on Slack: the new file comes with the message; the earlier review is the thread's."""
+    async def scene(world):
+        world.threads[("C1", "300.1")] = [
+            said_in_thread(text=f"<@{BOT}> review", files=[pdf("tiny.pdf")]),
+            world.review_in_thread("# Earlier review"),
+            said_in_thread(text=f"<@{BOT}> re-review", ts="300.9"),
+        ]
+        await world.get(mention(text=f"<@{BOT}> re-review", ts="300.9", thread_ts="300.1", files=[pdf("tiny-v2.pdf")]))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("tiny-v2.pdf", "# Earlier review")]
     play(scene)
