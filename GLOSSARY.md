@@ -40,6 +40,22 @@ _Avoid_: Report, feedback
 A review of a paper the bot has reviewed before, which states what changed since the earlier review.
 _Avoid_: Follow-up, second pass
 
+**Venue**:
+The conference or journal a paper is aimed at, as a requester names it. A watched paper keeps its venue.
+_Avoid_: Conference (a venue may be a journal), target, track
+
+**Rubric**:
+What one venue asks of a paper, for one year: the criteria its reviewers judge by and its submission requirements. A review for a venue is still a review, organised by that venue's rubric.
+_Avoid_: Checklist (venues have their own checklists), guidelines, template
+
+**Reviewer comments**:
+What a venue's reviewers wrote about a paper its authors submitted. A requester gives them to the bot for a rebuttal.
+_Avoid_: Reviews (a review is the bot's own assessment), referee reports, feedback
+
+**Rebuttal**:
+The result of the rebuttal task: a draft of the authors' answer to the reviewer comments on their paper.
+_Avoid_: Response, reply, author response
+
 **First reply**:
 The bot's single immediate answer to a requester's message, written to read like a person wrote it. Only progress updates may come between it and the result.
 _Avoid_: Ack, first responder, greeting

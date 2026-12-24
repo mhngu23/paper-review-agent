@@ -295,8 +295,7 @@ What the bot does:
 - It starts nothing. If your question needs a task, such as a reference check, the reply names
   the task and you ask for it. The posted review is not changed.
 - Any allowlisted requester can take part in the same thread.
-- The bot reads only messages addressed to it
-  ([decision record](../adr/0001-bot-reads-only-messages-addressed-to-it.md)), so every turn has to mention it. Of the
+- The bot reads only messages addressed to it, so every turn has to mention it. Of the
   conversation it sees its own messages and the ones that mentioned it.
 
 Each discussion reply stops at `DISCUSSION_MAX_BUDGET_USD` or `DISCUSSION_MAX_TURNS`.

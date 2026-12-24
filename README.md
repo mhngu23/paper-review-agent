@@ -75,20 +75,18 @@ safety rules.
 | **Summarize** | A faithful one-page summary for a co-author, with numbers and locations and no evaluation | ✅ Available |
 | **Writing check** | AI-sounding prose, unclear claims, abstract and title, each with a concrete rewrite | ✅ Available |
 | **Reference check** | Whether each cited work exists and matches, with how it was checked | ✅ Available |
-| **State reactions** | One reaction of the bot on your request: 👀 when it has seen it, ⏳ while it waits behind another task, then ✅ when the result is posted or ⚠️ when the task failed | ✅ Available |
-| **Progress updates** | Short messages in the thread of your request while a task runs, each naming the stage it has reached ("Now checking references.", "Now writing the review."). On Discord the bot opens a thread on your request for them and for the result | ✅ Available |
 | **Discussion** | Ask the bot what a finding meant, or disagree with one, in the thread of a result. It reads the paper again and answers; this is not a task and does not wait behind one | ✅ Available |
-| **Watched papers** | In a channel where the owner turned it on, a reviewed paper is watched: an offer of a re-review when its repository has new commits, a reminder 7 and 2 days before a deadline you give it, and a digest on Monday. Nothing runs until someone asks | ✅ Available · reminders and digest 🧪 |
+| **Watched papers** | In a channel where the owner turned it on, the bot offers a re-review when a reviewed paper's repository has new commits, reminds you before a deadline you give it, and posts a digest on Monday | ✅ Available · reminders and digest 🧪 |
 | **Reference finder**, **correctness check**, **idea check**, **code check**, **rebuttal** | | 🔜 Planned |
 | **Agents that discuss a paper among themselves**, with a person verifying the outcome | | 🔜 Planned |
 | **Other agent engines**: run the same tasks on OpenAI Codex or Cursor instead of Claude | | 🔜 Planned |
 
-The last four rows are what the bot does around a task, on Discord and Slack only. They were
-run live on 2026-12-24 ([what was run](docs/tested.md)); reminders and the Monday digest
-depend on the calendar and have unit tests only, and on Slack the state reactions need the
-`reactions:write` scope from the current manifest. All four work with the bot reading only
-the messages addressed to it
-([decision record](docs/adr/0001-bot-reads-only-messages-addressed-to-it.md)).
+While a task runs the bot shows where it stands: a reaction on your request and short
+progress updates in its thread. That, discussion and watched papers are on Discord and Slack
+only. They were run live on 2026-12-24 ([what was run](docs/tested.md)); reminders and the
+Monday digest depend on the calendar and have unit tests only, as do the reactions for a
+waiting and a failed task. On Slack the reaction needs the `reactions:write` scope from the
+current manifest. All of it works with the bot reading only the messages addressed to it.
 
 It reads a `.pdf`, a `.docx`, a `.tex` file, a `.zip` of LaTeX source, or a GitHub link, public
 or private. A note in the same message, such as *"focus on whether the experiments support the

@@ -6,8 +6,9 @@ first reply, then the review.
 
 > **Status: verified live on 2026-12-24** by a test bot in a public channel, including a
 > re-review asked for inside a thread. Section 6 lists what was run and what is not verified.
-> Progress updates, discussion and the watched line were run live the same day; the state
-> reactions were not, because the installed app did not yet have `reactions:write`.
+> Progress updates, discussion and the watched line were run live the same day. So were the
+> state reactions, after the app was reinstalled with `reactions:write`: a summary request got
+> 👀 and ended with ✅.
 
 Other connectors: [Discord](discord.md), [Teams](teams.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
@@ -207,8 +208,7 @@ or `message.groups`, so other channel messages are not delivered to it. The `cha
 and `groups:history` scopes do make the bot able to read the messages of a channel it was added
 to through Slack's API. The code does that in one case only: for a message that mentions the
 bot inside a thread, it reads that thread, to find the paper and the earlier review or to
-follow a discussion. This is a decision, not an accident of the setup
-([decision record](../adr/0001-bot-reads-only-messages-addressed-to-it.md)).
+follow a discussion. This is a decision, not an accident of the setup.
 
 The link to a review that the digest shows comes from `chat.getPermalink`, which needs no scope
 of its own. If Slack refuses it, the bot builds the link from the channel and message IDs.
@@ -423,8 +423,7 @@ does:
   the task and you ask for it. The posted review is not changed.
 - Any allowlisted requester can take part in the same thread. Of the thread, the bot is given
   its own messages and those of people on the allowlist.
-- The bot reads only messages addressed to it
-  ([decision record](../adr/0001-bot-reads-only-messages-addressed-to-it.md)), so in a channel every turn has to mention it.
+- The bot reads only messages addressed to it, so in a channel every turn has to mention it.
 
 Each discussion reply stops at `DISCUSSION_MAX_BUDGET_USD` or `DISCUSSION_MAX_TURNS`.
 
@@ -537,15 +536,16 @@ Verified live on Slack on 2026-12-24, by a test bot posting in a public channel:
   the bot took the paper and its own earlier review from the thread, and the new review opened
   with "Changes since the previous review";
 - a private repository link (the access request);
-- "done" after it (the retry).
+- "done" after it (the retry);
+- the state reactions, after the app was reinstalled with `reactions:write`: a summary request
+  got 👀 and ended with ✅.
 
 Unit tests cover the rest: `bot/slack_logic.py` and `bot/chat_logic.py`, which decide what an
 event means and what the bot answers, are tested without Slack's SDK.
 
 Not verified live:
 
-- the state reactions (the installed app lacked `reactions:write`; the review ran without
-  them, as it should), and offers, deadlines, reminders and the digest (unit tests only).
+- the ⏳ and ⚠️ state reactions, offers, deadlines, reminders and the digest (unit tests only).
   Progress updates, a discussion reply and the watched line were run on 2026-12-24: see
   [what has been tested](../tested.md);
 - the summarize, writing check and reference check tasks (unit tests only; not run against a
