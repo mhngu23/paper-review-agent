@@ -34,6 +34,17 @@ Threads. Because results now sit in threads, the search for an earlier paper and
 looks in the threads hanging off the requester's messages and, from inside a thread, at the
 message the thread hangs off.
 
+Discussion (bot/discussion.py): a message that says something, with no paper, no task word and
+none of the re-review words, where the conversation holds an earlier complete result of the bot,
+gets a discussion reply instead of the help text. The conversation is the thread the message is
+in, the last messages of a DM, or for a message in a server channel the thread on the message it
+replies to, else the latest thread there with a result. The bot hands over who said what there
+(allowlisted members and itself, its latest results read from their files), fetches the paper
+again as a re-review would and deletes it after the reply; a paper it cannot get means a reply
+from the conversation alone, never an access request. The reply is a reply to the message, split
+when it is long, with typing shown meanwhile; no reaction, no first reply, no progress updates,
+and it does not wait behind a review. A failed one is one fixed apology.
+
 Other bots are ignored, except the test bots listed in DISCORD_TEST_BOT_IDS, which are
 treated like any requester (they still have to be on the allowlist).
 
@@ -60,6 +71,7 @@ from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
+import discussion  # noqa: E402
 import reactions  # noqa: E402
 import replies  # noqa: E402
 
@@ -79,6 +91,8 @@ REREVIEW_WORDS = re.compile(r"\b(re-?review|review|again|re-?check|look)\b", re.
 DONE_WORDS = core.DONE_WORDS
 HISTORY_LIMIT = 50
 THREAD_NAME_LIMIT = 100          # Discord's limit on a thread's name
+TEXT_LIMIT = 2000                # Discord's limit on a message's text
+RESULTS_READ = 3                 # the latest results of a conversation whose files are read for a discussion
 HAS_THREAD = 160004              # Discord's error code: "a thread has already been created for this message"
 # Discord's emoji for the state reactions.
 STATE_REACTIONS = {reactions.EYES: "\N{EYES}", reactions.HOURGLASS: "\N{HOURGLASS WITH FLOWING SAND}",
@@ -89,8 +103,10 @@ STATE_REACTIONS = {reactions.EYES: "\N{EYES}", reactions.HOURGLASS: "\N{HOURGLAS
 class Handler:
     """What the bot does with one message. `me` is the bot's own user, set once logged in."""
 
-    def __init__(self, queue: core.ReviewQueue, *, fetch=core.fetch_github) -> None:
+    def __init__(self, queue: core.ReviewQueue, *, fetch=core.fetch_github,
+                 discussions: discussion.Discussions | None = None) -> None:
         self.queue, self.fetch, self.me = queue, fetch, None
+        self.discussions = discussions or discussion.Discussions()   # a fake discussion function in tests
         self.allowed_users = core.id_set("DISCORD_ALLOWED_USER_IDS")
         self.allowed_channels = core.id_set("DISCORD_ALLOWED_CHANNEL_IDS")
         self.owners = core.id_set("DISCORD_OWNER_USER_IDS")
@@ -286,6 +302,122 @@ class Handler:
                 return starter
         return None
 
+    # ---------- discussion ----------
+
+    def _is_result(self, msg) -> bool:
+        """True for a message of the bot that carries a complete result of any task as its file."""
+        return self._mine(msg) and any(_is_result_file(a.filename) for a in msg.attachments)
+
+    def _may_speak(self, msg) -> bool:
+        """True if msg is from an allowlisted member, so it is part of a conversation handed to a
+        discussion. Strangers never count, nor bots other than a listed test bot."""
+        if msg.author.bot and str(msg.author.id) not in self.test_bots:
+            return False
+        return str(msg.author.id) in self.allowed_users
+
+    async def _messages_of(self, place, before=None) -> list:
+        """The last messages of a channel, thread or DM, oldest first, up to `before`. For a
+        thread the message it hangs off comes first."""
+        found = [h async for h in place.history(before=before, limit=HISTORY_LIMIT)]
+        found.reverse()
+        starter = await self._starter(place)
+        return ([starter] if starter is not None else []) + found
+
+    async def _earlier_conversation(self, msg, referenced):
+        """(the conversation msg belongs to as its earlier messages, oldest first; the message to
+        look for its paper from), when that conversation holds a result of the bot. None when it
+        holds none or cannot be read. In a thread or a DM it is the messages there. In a server
+        channel the results are in threads. For a reply it is the thread on the message replied
+        to (or on the request the bot's message replied to), or the channel's own last messages
+        when the reply is to the bot: a reply to a member's message with no result on it stays a
+        request to review that message's paper. For a message that replies to nothing it is the
+        latest thread on a member's message there that holds a result, else the channel's own
+        last messages."""
+        try:
+            here = await self._messages_of(msg.channel, msg)
+            if msg.guild is not None and getattr(msg.channel, "parent_id", None) is None:
+                if referenced is None:
+                    anchors = [m for m in reversed(here) if not self._mine(m) and self._may_speak(m)]
+                else:
+                    anchors = [referenced, await self._request_of(referenced) if self._mine(referenced) else None]
+                for anchor in anchors:
+                    thread = await self._thread_of(anchor) if anchor is not None else None
+                    if thread is None:
+                        continue
+                    inside = await self._messages_of(thread)
+                    if any(self._is_result(m) for m in inside):
+                        return inside, anchor
+                if referenced is not None and not self._mine(referenced):
+                    return None
+            return (here, msg) if any(self._is_result(m) for m in here) else None
+        except Exception as e:                     # then the message is handled as before discussion
+            print(f"could not read the Discord conversation for a discussion: {type(e).__name__}: {e}"[:300])
+            return None
+
+    async def _turns(self, messages) -> list[discussion.Turn]:
+        """Messages (oldest first) as the turns of a conversation: the bot's own and those of
+        allowlisted members, nobody else's. One of the bot's latest results carries the text of
+        its file; an older one only names the file. A message that did not mention the bot
+        arrives without its text (ADR 0001) and is left out."""
+        read = [m.id for m in messages if self._is_result(m)][-RESULTS_READ:]
+        turns = []
+        for m in messages:
+            mine = self._mine(m)
+            if not mine and not self._may_speak(m):
+                continue
+            said = [(m.content or "").strip() if mine else self._note(m) or ""]
+            for a in m.attachments:
+                if not mine:
+                    said.append(f"[attached: {a.filename}]")
+                elif _is_result_file(a.filename):
+                    data = None
+                    if m.id in read and a.size <= core.MAX_FILE_BYTES:
+                        try:
+                            data = await a.read()
+                        except Exception:          # the file is gone: the conversation goes on without it
+                            data = None
+                    said.append("\n" + data.decode("utf-8", errors="replace").strip() if data
+                                else f"[result file {a.filename}]")
+            body = "\n".join(part for part in said if part)
+            if body:
+                speaker = "bot" if mine else getattr(m.author, "display_name", None) or str(m.author.id)
+                turns.append(discussion.Turn(speaker, body, result=self._is_result(m)))
+        return turns
+
+    async def _discuss(self, msg, note: str, earlier, anchor) -> None:
+        """Write the discussion reply to msg and post it as a reply, in parts when it is long.
+        earlier: the conversation before msg; anchor: the message its paper is looked for from.
+        The bot shows as typing meanwhile. Never raises."""
+        async def get_paper(inbox: Path) -> Path | None:
+            _, found = await self._paper_for_request(anchor)
+            if not found:
+                return None
+            kind, item = found
+            if kind == "att":
+                path = inbox / Path(item.filename).name
+                await item.save(path)
+                return path
+            return await asyncio.to_thread(self.fetch, item, inbox,
+                                           requester_is_owner=str(msg.author.id) in self.owners)
+
+        try:
+            async with msg.channel.typing():
+                turns = await self._turns(earlier)
+                name = getattr(msg.author, "display_name", None) or str(msg.author.id)
+                turns.append(discussion.Turn(name, note))
+                reply = await self.discussions.answer(discussion.transcript(turns), get_paper)
+        except Exception as e:
+            print(f"discussion reply failed in Discord channel {msg.channel.id}: {type(e).__name__}: {e}"[:300])
+            reply = discussion.SORRY
+        try:
+            first, *rest = discussion.chunks(reply, TEXT_LIMIT)
+            await msg.reply(first)
+            for part in rest:
+                await msg.channel.send(part)
+        except Exception as e:
+            print(f"could not post a discussion reply in Discord channel {msg.channel.id}: "
+                  f"{type(e).__name__}: {e}"[:300])
+
     # ---------- handling ----------
 
     async def _say(self, msg, fixed: str):
@@ -382,6 +514,16 @@ class Handler:
                 if found and found[0] != "bad":
                     await begin()                          # it brings its own paper: before anything is looked up
                 referenced = await self._referenced(msg)
+                retry = bool(waiting) and (referenced.id == waiting[0] if referenced else says_done)
+                # A message that says something and names no task can be a discussion. "done"
+                # is first looked up as the invitation for a link from before a restart.
+                restart_link = talk = None
+                if (not found and not retry and note and not core.has_overleaf_link(msg.content or "")
+                        and not REREVIEW_WORDS.search(note) and core.tasks.choose(note) == core.tasks.DEFAULT):
+                    if says_done and referenced is None:
+                        restart_link = await self._unreviewed_link_msg(msg)
+                    if restart_link is None:
+                        talk = await self._earlier_conversation(msg, referenced)
                 if found and found[0] == "bad":
                     await self._say(msg, found[1])
                     return
@@ -391,9 +533,12 @@ class Handler:
                 elif core.has_overleaf_link(msg.content or ""):
                     await self._say(msg, core.OVERLEAF_HELP)
                     return
-                elif waiting and (referenced.id == waiting[0] if referenced else says_done):
+                elif retry:
                     source_msg = waiting[1]                # the invitation is done: a normal review of that link
                     found, note = self._paper_and_note(source_msg)
+                elif talk is not None:                     # the conversation holds an earlier result
+                    await self._discuss(msg, note, *talk)
+                    return
                 elif referenced:                           # "review this" as a reply
                     if self._is_review(referenced):
                         previous = await self._review_text(referenced)
@@ -416,7 +561,7 @@ class Handler:
                     review_msg = await self._latest_review_for(msg)
                     previous = await self._review_text(review_msg) if review_msg else None
                 elif says_done:                            # "done", but the access request was before a restart
-                    source_msg = await self._unreviewed_link_msg(msg)
+                    source_msg = restart_link
                     if source_msg is None:
                         await self._say(msg, NOTHING_WAITING)
                         return
@@ -530,6 +675,12 @@ class Handler:
             except Exception as e:
                 self._log_once(self._send_refused, msg.channel.id, "could not post a result in its thread", e)
         return await send(msg.reply)
+
+
+def _is_result_file(name: str) -> bool:
+    """True for the name a result of any task is uploaded under (review-*.md, summary-*.md, ...)."""
+    return name.endswith(".md") and any(name.startswith(core.tasks.filename(task, "")[:-len(".md")])
+                                        for task in core.tasks.NAMES)
 
 
 def _thread_name(label: str) -> str:

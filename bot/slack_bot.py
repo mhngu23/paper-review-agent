@@ -11,6 +11,8 @@ to the same thread as review-<name>.md (summary-, writing- or references-<name>.
 other tasks). The requester's message carries one reaction that shows where its task stands
 (reactions.add / reactions.remove, which need the reactions:write scope). "re-review" said inside a thread makes it read that thread
 (conversations.replies) for the latest paper an allowlisted member sent and its own latest review.
+Any other message that says something in a thread with an earlier result gets a discussion reply
+there (bot/slack_logic.py, bot/discussion.py), read from the same thread.
 
 This file is only the adapter: it connects, downloads a shared file with the bot token,
 posts a message, uploads a file, reads a thread and adds or removes a reaction. Which events count, what a message means, the first
