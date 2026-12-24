@@ -1,6 +1,7 @@
 """What a Discord message asks for, decided by the shared rules from plain values: no Discord
 message, no history, no model. Each test is one rule the Discord handler has today
-(bot/discord_bot.py `Handler.handle`); the facts are what the adapter can report about a message."""
+(bot/discord_bot.py `Handler.handle`, which asks these rules); the facts are what the adapter can
+report about a message."""
 
 import sys
 from pathlib import Path
@@ -10,7 +11,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chat_logic  # noqa: E402
 import core  # noqa: E402
-import discord_bot  # noqa: E402
 import discord_logic  # noqa: E402
 import slack_logic  # noqa: E402
 import teams_logic  # noqa: E402
@@ -31,12 +31,9 @@ def needs(action):
 
 # ---------- the wording is Discord's ----------
 
-def test_the_fixed_texts_are_the_ones_the_discord_adapter_has_today():
-    assert PLATFORM.help == discord_bot.HELP
-    assert PLATFORM.not_allowed == discord_bot.NOT_ALLOWED
-    assert PLATFORM.nothing_waiting == discord_bot.NOTHING_WAITING
-    assert discord_logic.CONSENT_NOTE == discord_bot.CONSENT_NOTE
-    assert str(discord_bot.HISTORY_LIMIT) in PLATFORM.rereview_needs_paper
+def test_discord_has_no_text_for_a_file_it_could_not_download():
+    assert PLATFORM.cant_download is None     # it never reports one; Slack and Teams keep theirs
+    assert slack_logic.PLATFORM.cant_download and teams_logic.PLATFORM.cant_download
 
 
 def test_the_note_is_the_text_without_the_bots_own_mention():
@@ -192,7 +189,7 @@ def test_done_with_no_link_to_be_found_is_a_discussion_where_an_earlier_result_i
 
 def test_done_with_no_link_and_no_earlier_result_says_that_nothing_is_waiting_here():
     action = decide("done", [], looked_up=[WAITING_LINK, EARLIER_RESULT])
-    assert (action.kind, action.text) == ("say", discord_bot.NOTHING_WAITING)
+    assert (action.kind, action.text) == ("say", discord_logic.NOTHING_WAITING)
 
 
 # ---------- discussion ----------

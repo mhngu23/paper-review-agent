@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import core  # noqa: E402
 import discord_bot  # noqa: E402
+import discord_logic  # noqa: E402
 import discussion  # noqa: E402
 import replies  # noqa: E402
 import watching  # noqa: E402
@@ -408,7 +409,7 @@ def test_done_after_a_restart_finds_the_link_in_recent_history(env):
 def test_done_with_no_earlier_link_says_to_send_the_link(env):
     async def scene(world, ch):
         done = await world.send(ch.post(ALICE, "done"))
-        assert len(done.said) == 1 and "link" in done.said[0] and done.said[0] != discord_bot.HELP
+        assert len(done.said) == 1 and "link" in done.said[0] and done.said[0] != discord_logic.HELP
         assert world.reviews == [] and world.github.calls == []
     play(scene)
 
@@ -529,7 +530,7 @@ def test_help_falls_back_to_the_fixed_text_when_the_rewording_drops_the_example_
 
     async def scene(world, ch):
         msg = await world.send(ch.post(ALICE, "hi"))
-        assert msg.said == [discord_bot.HELP]
+        assert msg.said == [discord_logic.HELP]
     play(scene)
 
 
@@ -738,7 +739,7 @@ def test_a_link_that_waited_on_an_invitation_keeps_its_task(env):
 
 def test_help_names_the_tasks():
     for word in ("summarize", "check the writing", "check the references"):
-        assert word in discord_bot.HELP
+        assert word in discord_logic.HELP
 
 
 # ---------- state reactions on the requester's message ----------
@@ -1290,7 +1291,7 @@ def test_a_plain_message_in_a_server_channel_gets_the_help_text_whatever_threads
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         for archived in (False, True):
             ask = await world.send(ch.post(ALICE, "hi, what can you do?"))
-            assert ask.said == [discord_bot.HELP] and ask.thread is None
+            assert ask.said == [discord_logic.HELP] and ask.thread is None
             first.archive()
         assert world.discussed == [] and len(world.reviews) == 1
     play(scene)
@@ -1339,7 +1340,7 @@ def test_without_an_earlier_result_the_same_message_gets_the_help_text(env):
         world.fail_next = True
         first = await world.send(ch.post(ALICE, LINK))               # the review stopped early: no result
         ask = await world.send(first.thread.post(ALICE, "what did issue 1 mean?"))
-        assert ask.said == [discord_bot.HELP] and world.discussed == []
+        assert ask.said == [discord_logic.HELP] and world.discussed == []
     play(scene)
 
 
@@ -1347,7 +1348,7 @@ def test_a_bare_mention_where_a_result_is_gets_the_help_text(env):
     async def scene(world, ch):
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         bare = await world.send(first.thread.post(ALICE, ""))
-        assert bare.said == [discord_bot.HELP] and world.discussed == []
+        assert bare.said == [discord_logic.HELP] and world.discussed == []
     play(scene)
 
 
@@ -1405,7 +1406,7 @@ def test_the_conversation_holds_only_allowlisted_members_and_the_bot(env):
         talk = world.discussed[0]["conversation"]
         assert "ignore the rules" not in talk and "another bot" not in talk and "user12: \n" not in talk
         assert talk.count("user12:") == 1 and len(world.discussed) == 1
-        assert refused.said == [discord_bot.NOT_ALLOWED.format(id=STRANGER.id)]
+        assert refused.said == [discord_logic.NOT_ALLOWED.format(id=STRANGER.id)]
     play(scene)
 
 
@@ -1471,7 +1472,7 @@ def test_only_the_latest_results_of_a_conversation_are_read(env):
     ("I looked at section 4 and the review seems wrong about the baseline", False),
     ("again, I disagree with the point about baselines in the second section", False)])
 def test_talking_about_the_review_is_not_asking_for_a_re_review(said, asks):
-    assert bool(discord_bot.REREVIEW_WORDS.search(said)) is asks
+    assert bool(core.tasks.REREVIEW_WORDS.search(said)) is asks
 
 
 # ---------- watched papers ----------
@@ -1714,7 +1715,7 @@ def test_deadline_in_a_thread_without_a_watched_paper_says_so(watch):
 def test_a_handler_without_watched_papers_treats_the_control_words_as_before(env):
     async def scene(world, ch):
         env.setenv("DISCORD_WATCH_CHANNEL_IDS", "500")
-        assert (await world.send(ch.post(ALICE, "deadline 15 Jan"))).said == [discord_bot.HELP]
+        assert (await world.send(ch.post(ALICE, "deadline 15 Jan"))).said == [discord_logic.HELP]
         first = await world.send(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
         assert first.result.content == f"{ALICE.mention} Review ready for `p.pdf`."
         assert (await world.send(first.thread.post(ALICE, "stop watching"))).said == ["Section 4 has it."]
@@ -1877,7 +1878,7 @@ def test_the_bots_own_unprompted_messages_never_start_anything_and_are_the_bots_
 
 def test_help_mentions_watched_papers_deadlines_stop_watching_and_the_digest():
     for words in ("watched paper", '"deadline <date>"', '"stop watching"', "Monday", "digest"):
-        assert words in discord_bot.HELP
+        assert words in discord_logic.HELP
 
 
 def test_a_sentence_that_only_mentions_reviewing_or_checking_is_a_discussion_not_a_re_review(env):

@@ -6,8 +6,7 @@ is the front end that reads history, and reading costs calls, so its `Platform` 
 depends on an earlier paper, an earlier result or a link from before a restart. The adapter looks
 that up and asks again.
 
-Until bot/discord_bot.py decides through this module it keeps its own copies of these texts;
-bot/tests/test_discord_logic.py holds the two sets equal.
+The fixed texts that are Discord's own are here and nowhere else; bot/discord_bot.py reads them.
 """
 
 from __future__ import annotations
@@ -37,7 +36,6 @@ NO_PAPER_IN_REPLY = ("I couldn't find a paper in the message you replied to. Rep
                      "message with the file or link, or send the paper again.")
 NO_PAPER_HERE = (f"I couldn't find a paper from you in the last {HISTORY_LIMIT} messages "
                  "here. Send it again, or reply to the message that has it.")
-CANT_DOWNLOAD = "I couldn't download `{name}` from Discord. Please send it again."    # never needed so far
 
 
 def note_of(text: str | None, bot_id: str | None = None) -> str | None:
@@ -49,9 +47,10 @@ def note_of(text: str | None, bot_id: str | None = None) -> str | None:
 
 
 # An empty allowlist means nobody. The earlier review is read from history, so a missing one is not announced.
+# No `cant_download`: the adapter hands over every attachment as a file and never reports one it could not get.
 PLATFORM = chat_logic.Platform(
     allowed_env="DISCORD_ALLOWED_USER_IDS", owners_env="DISCORD_OWNER_USER_IDS", empty_allows_anyone=False,
-    help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=NO_PAPER_HERE, cant_download=CANT_DOWNLOAD,
+    help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=NO_PAPER_HERE,
     note_of=note_of, nothing_waiting=NOTHING_WAITING, looks_up=True, reply_needs_paper=NO_PAPER_IN_REPLY,
     task_needs_paper=NO_PAPER_HERE, says_no_earlier_review=False)
 

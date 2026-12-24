@@ -68,8 +68,11 @@ Needs no privileged intents: Discord delivers message content and attachments fo
 and for messages that mention the bot, which covers papers sent to the bot. Earlier
 messages that didn't mention the bot can't be read without the Message Content intent.
 
-`Handler` decides what a message is about and answers it; it only touches the few message
-attributes the tests' fakes provide. `ReviewBot` is the thin discord.py client around it.
+`Handler` does not decide what a message asks for: it reports what the message shows to the
+shared rules (bot/discord_logic.py, which is bot/chat_logic.py's `decide` set up for Discord),
+looks up in history what they ask for, asks again, and carries the answer out. It only touches
+the few message attributes the tests' fakes provide. `ReviewBot` is the thin discord.py client
+around it.
 """
 
 from __future__ import annotations
@@ -88,28 +91,18 @@ import discord
 from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import chat_logic  # noqa: E402
 import core  # noqa: E402
+import discord_logic  # noqa: E402
 import discussion  # noqa: E402
 import progress  # noqa: E402
 import reactions  # noqa: E402
 import replies  # noqa: E402
 import watching  # noqa: E402
+from chat_logic import ACCESS_REQUEST, EARLIER_RESULT, MESSAGE, REVIEW, WAITING_LINK  # noqa: E402
+from discord_logic import CONSENT_NOTE, HISTORY_LIMIT, PLATFORM  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
-CONSENT_NOTE = ("Only send papers you wrote, or that the author agreed to have reviewed. "
-                "I delete my copy when the review is done; you can delete your message too.")
-HELP = ("Send me a paper in a DM, or @mention me with it: attach a .pdf, .docx, .tex, or a .zip "
-        "of the LaTeX source, or paste a GitHub repo link "
-        "(e.g. https://github.com/user/repo/tree/main/paper). Say what you want done with it: a review "
-        "(the default), or \"summarize\", \"check the writing\" or \"check the references\". "
-        "To review something again, reply to it "
-        f"(or to my review) and mention me, or just say \"re-review\". {watching.HELP_LINES} {CONSENT_NOTE}")
-NOT_ALLOWED = "Sorry, you're not on this bot's allowlist. To be added, send its owner your Discord user ID: `{id}`"
-NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
-                   "Send the link again and I'll start the review.")
-REREVIEW_WORDS = core.tasks.REREVIEW_WORDS      # one rule for every front end
-DONE_WORDS = core.DONE_WORDS
-HISTORY_LIMIT = 50
 THREAD_NAME_LIMIT = 100          # Discord's limit on a thread's name
 TEXT_LIMIT = 2000                # Discord's limit on a message's text
 RESULTS_READ = 3                 # the latest results of a conversation whose files are read for a discussion
@@ -163,19 +156,17 @@ class Handler:
             or str(msg.channel.id) in self.allowed_channels
 
     def _note(self, msg) -> str | None:
-        text = re.sub(rf"<@!?{self.me.id}>", "", msg.content or "").strip()
-        return text or None
+        return discord_logic.note_of(msg.content, self.me.id)
 
     def _paper_in(self, msg):
-        """("att", attachment) | ("gh", link) | ("bad", reason) | None."""
+        """The paper an earlier message holds: ("att", attachment) | ("gh", link) | None. A
+        requester's message with several papers, or with files of which none can be one, holds none."""
         if msg.attachments:
             ok = [a for a in msg.attachments if not core.check_file(a.filename, a.size)]
             if len(ok) == 1:
                 return ("att", ok[0])
-            if len(ok) > 1:
-                return ("bad", "Please send one paper per message (zip several files together).")
-            if not self._mine(msg):
-                return ("bad", core.check_file(msg.attachments[0].filename, msg.attachments[0].size))
+            if ok or not self._mine(msg):
+                return None
         link = core.find_github_link(msg.content or "")
         return ("gh", link) if link else None
 
@@ -295,7 +286,7 @@ class Handler:
         hangs off: that is where the paper of a bot-made thread is."""
         while req is not None and hops > 0:
             found = self._paper_in(req)
-            if found and found[0] != "bad":
+            if found:
                 return req, found
             nxt = await self._referenced(req)
             if nxt is not None and self._is_review(nxt):
@@ -314,7 +305,7 @@ class Handler:
         async for h in msg.channel.history(before=msg, limit=HISTORY_LIMIT):
             if h.author.id == msg.author.id:
                 found = self._paper_in(h)
-                if found and found[0] != "bad":
+                if found:
                     return h
         return None
 
@@ -327,7 +318,7 @@ class Handler:
                 if await self._review_in_thread_of(h, msg.author):
                     return None                    # reviewed since: the review is in the thread on h
                 found = self._paper_in(h)
-                if found and found[0] != "bad":
+                if found:
                     return h if found[0] == "gh" else None
         starter = await self._starter(msg.channel)     # in a thread: the message it hangs off
         if starter is not None and starter.author.id == msg.author.id:
@@ -581,33 +572,52 @@ class Handler:
     def _log_once(logged: set[int], channel_id: int, what: str, e: Exception) -> None:
         core.log_once(logged, channel_id, f"{what} in Discord channel {channel_id}: {type(e).__name__}: {e}")
 
+    async def _earlier_paper(self, msg, referenced):
+        """What a message without a paper of its own is about: (the message with the paper, the
+        paper as `_paper_in` gives it, the text of the earlier review to compare with). The paper
+        is found from the message msg replies to (for one of the bot's reviews: from the request
+        it answered, and that review is the earlier one), else it is the requester's latest.
+        (None, None, None) when there is no paper."""
+        previous, request = None, msg
+        if referenced is not None:
+            request = referenced
+            if self._is_review(referenced):
+                previous = await self._review_text(referenced)
+                request = await self._request_of(referenced)
+        source_msg, found = await self._paper_for_request(request)
+        if found is None:
+            return None, None, None
+        if previous is None:
+            review_msg = await self._latest_review_for(msg, source_msg if referenced is not None else None)
+            previous = await self._review_text(review_msg) if review_msg else None
+        return source_msg, found, previous
+
     async def handle(self, msg) -> None:
         if self._mine(msg) or (msg.author.bot and str(msg.author.id) not in self.test_bots):
             return
         if not self._addressed(msg):
             return
         replies.start_timing("discord")
+        me = str(self.me.id)
         if str(msg.author.id) not in self.allowed_users:
             # The owner may always say "deadline <date>" and "stop watching", and nothing else.
             word = None
             if self.watching is not None and str(msg.author.id) in self.owners:
-                found, note = self._paper_and_note(msg)
-                if (not found and not core.has_overleaf_link(msg.content or "") and note
-                        and not REREVIEW_WORDS.search(note) and core.tasks.choose(note) == core.tasks.DEFAULT):
-                    word = watching.control_word(note)
+                word = chat_logic.owner_word(PLATFORM, msg.content, attached=bool(msg.attachments), bot_name=me)
             if word:
                 await self._control(msg, await self._referenced(msg), word)
                 return
-            await msg.reply(NOT_ALLOWED.format(id=msg.author.id))    # fixed text: strangers get no model call
+            await msg.reply(PLATFORM.not_allowed.format(id=msg.author.id))   # fixed text: strangers get no model call
             replies.reply_sent()
             print(f"refused user {msg.author} (id {msg.author.id}): not on the allowlist")
             return
 
-        found, note = self._paper_and_note(msg)
-        source_msg, previous = msg, None
         key = (msg.channel.id, msg.author.id)
         waiting = self.pending.get(key)
-        says_done = bool(note and DONE_WORDS.search(note))
+        # What the message itself shows and what is in memory. History is read only when asked for.
+        files = [(a.filename, a.size) for a in msg.attachments]
+        known = {"bot_name": me, "pending": waiting is not None, "watching": self.watching is not None}
+        looked_up: set[str] = set()
 
         on_state, begun, job = self._state_reaction(msg), False, None
 
@@ -623,74 +633,55 @@ class Handler:
 
         async with contextlib.AsyncExitStack() as typing:
             try:
-                if found and found[0] != "bad":
+                action = discord_logic.decide(msg.content, files, **known)
+                if action.kind in ("review", "fetch"):
                     await begin()                          # it brings its own paper: before anything is looked up
                 referenced = await self._referenced(msg)
-                retry = bool(waiting) and (referenced.id == waiting[0] if referenced else says_done)
-                names_task = bool(note and (REREVIEW_WORDS.search(note)
-                                            or core.tasks.choose(note) != core.tasks.DEFAULT))
-                # "deadline <date>" and "stop watching": after every way to start a task, before discussion.
-                word = watching.control_word(note) if self.watching is not None else None
-                if (word and not found and not retry and not names_task
-                        and not core.has_overleaf_link(msg.content or "")):
-                    await self._control(msg, referenced, word)
-                    return
-                # A message that says something and names no task can be a discussion. "done"
-                # is first looked up as the invitation for a link from before a restart.
-                restart_link = talk = None
-                if not found and not retry and note and not core.has_overleaf_link(msg.content or "") and not names_task:
-                    if says_done and referenced is None:
-                        restart_link = await self._unreviewed_link_msg(msg)
-                    if restart_link is None:
+                if referenced is not None:
+                    known["reply_to"] = (ACCESS_REQUEST if waiting and referenced.id == waiting[0]
+                                         else REVIEW if self._is_review(referenced) else MESSAGE)
+                    action = discord_logic.decide(msg.content, files, **known)
+                source_msg, found, previous, link_msg, talk = msg, None, None, None, None
+                while action.kind == "look up":
+                    looked_up.add(action.needs)
+                    if action.needs == WAITING_LINK:       # "done", but the access request was before a restart
+                        link_msg = await self._unreviewed_link_msg(msg)
+                        known["pending"] = link_msg is not None
+                    elif action.needs == EARLIER_RESULT:
                         talk = await self._earlier_conversation(msg, referenced)
-                if found and found[0] == "bad":
-                    await self._say(msg, found[1])
-                    return
-                if found:                                  # new paper in this message
-                    if referenced and self._is_review(referenced):
-                        previous = await self._review_text(referenced)   # new version of a reviewed paper
-                elif core.has_overleaf_link(msg.content or ""):
-                    await self._say(msg, core.OVERLEAF_HELP)
-                    return
-                elif retry:
-                    source_msg = waiting[1]                # the invitation is done: a normal review of that link
-                    found, note = self._paper_and_note(source_msg)
-                elif talk is not None:                     # the conversation holds an earlier result
-                    await self._discuss(msg, note, *talk)
-                    return
-                elif referenced:                           # "review this" as a reply
-                    if self._is_review(referenced):
-                        previous = await self._review_text(referenced)
-                        referenced = await self._request_of(referenced)
-                    source_msg, found = await self._paper_for_request(referenced)
-                    if found is None:
-                        await self._say(msg, "I couldn't find a paper in the message you replied to. Reply to the "
-                                             "message with the file or link, or send the paper again.")
-                        return
-                    if previous is None:
-                        review_msg = await self._latest_review_for(msg, source_msg)
-                        previous = await self._review_text(review_msg) if review_msg else None
-                elif note and (REREVIEW_WORDS.search(note) or core.tasks.choose(note) != core.tasks.DEFAULT):
-                    # "re-review" or "summarize" with nothing attached
-                    source_msg, found = await self._paper_for_request(msg)
-                    if found is None:
-                        await self._say(msg, f"I couldn't find a paper from you in the last {HISTORY_LIMIT} messages "
-                                             "here. Send it again, or reply to the message that has it.")
-                        return
-                    review_msg = await self._latest_review_for(msg)
-                    previous = await self._review_text(review_msg) if review_msg else None
-                elif says_done:                            # "done", but the access request was before a restart
-                    source_msg = restart_link
-                    if source_msg is None:
-                        await self._say(msg, NOTHING_WAITING)
-                        return
-                    found, note = self._paper_and_note(source_msg)
-                else:
-                    await self._say(msg, HELP)
-                    return
+                        known["earlier_result"] = talk is not None
+                    else:                                  # the earlier paper, and the earlier review of it
+                        paper_msg, found, previous = await self._earlier_paper(msg, referenced)
+                        if found is not None:
+                            source_msg = paper_msg
+                            if found[0] == "att":
+                                files = [(found[1].filename, found[1].size)]
+                                known["earlier_file"] = True
+                            else:
+                                known["earlier_link"] = found[1]
+                            known["remembered"] = previous is not None
+                    action = discord_logic.decide(msg.content, files, looked_up=looked_up, **known)
 
+                if action.kind == "control":
+                    await self._control(msg, referenced, action.word)
+                    return
+                if action.kind == "discuss":
+                    await self._discuss(msg, action.note, *talk)
+                    return
+                if action.kind == "say":
+                    await self._say(msg, action.text)
+                    return
+                note = action.note
+                if action.kind == "retry":                 # the invitation is done: a normal review of that link
+                    source_msg = link_msg or waiting[1]
+                    found, note = self._paper_and_note(source_msg)
+                elif found is None:                        # the paper is in this message
+                    found = ("att", msg.attachments[action.file]) if action.kind == "review" else ("gh", action.link)
+                    if action.rereview:                    # a new version, sent as a reply to its review
+                        previous = await self._review_text(referenced)
                 await begin()
-                job = await self._job(msg, key, source_msg, found, note, previous, on_state)
+                job = await self._job(msg, key, source_msg, found, note, previous if action.rereview else None,
+                                      on_state)
             finally:
                 if job is None and begun:
                     on_state(core.DROPPED)

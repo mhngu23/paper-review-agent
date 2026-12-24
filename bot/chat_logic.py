@@ -36,8 +36,9 @@ what it found there: an earlier paper to work on again and the earlier review to
 and Slack as they are: what the message replies to (the access request, one of the bot's reviews,
 another message) and that the earlier paper is a file. Discord reads history, which costs calls,
 so its `Platform` says `looks_up` (bot/discord_logic.py): `decide` answers "look up" with what it
-needs, and the front end looks that up and asks again. The Discord adapter does not ask `decide`
-yet. `owner_word` is the one rule for an owner who is not on the allowlist.
+needs, and the front end looks that up and asks again (`Handler.handle` in bot/discord_bot.py,
+which still carries the answer out itself). `owner_word` is the one rule for an owner who is not
+on the allowlist.
 """
 
 from __future__ import annotations
@@ -86,8 +87,10 @@ class Platform:
     help: str
     not_allowed: str               # may contain {id}, the ID the owner has to add
     rereview_needs_paper: str
-    cant_download: str             # contains {name}
     note_of: Callable[[str | None, str | None], str | None]   # (text, bot name or ID) -> the note
+    # Contains {name}. Only for a front end that reports `attachments`, the files it could not
+    # download, to `decide` (Teams, Slack). Discord reports none and has no such text.
+    cant_download: str | None = None
     # The longest a first-reply model call may take when ACK_TIMEOUT_SECONDS is not given.
     first_reply_seconds: float = replies.DEFAULT_ACK_TIMEOUT_SECONDS
     nothing_waiting: str = NOTHING_WAITING    # "done" was said and no link is waiting on an invitation
