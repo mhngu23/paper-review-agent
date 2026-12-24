@@ -18,6 +18,59 @@ Slack).
 Other connectors: [Discord](discord.md), [Slack](slack.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
 
+## Quick start
+
+For an owner who wants the shortest path and will read the details later. Each step links to
+the section that has them.
+
+On Teams that path takes longer than ten minutes, and how long has not been measured. The
+connector has unit tests only, and these steps have not been checked end to end. Four things
+cannot be skipped: a work or school Microsoft 365 tenant with custom app upload, an Azure app
+registration with an Azure Bot, a public HTTPS endpoint (a tunnel to the PC), and the Teams app
+package. Without a tenant, only the [local test](#test-locally-first-no-tenant-needed) runs.
+
+1. **Install on the PC.** You need Python 3.12 or newer and Claude Code logged in. In the repo
+   folder ([Install](#install)):
+
+   ```powershell
+   python -m venv .venv; .venv\Scripts\Activate.ps1
+   pip install -r bot/requirements.txt
+   python scripts/sync_skills.py
+   copy .env.example .env
+   ```
+2. **Register the bot.** Four parts, all needed:
+   - At https://portal.azure.com: a single-tenant app registration, a client secret, and an
+     Azure Bot on the free tier (F0) that uses the registration ([Azure](#azure)).
+   - A tunnel: `devtunnel create paper-review --allow-anonymous`, then
+     `devtunnel port create paper-review -p 3978`. Enter `https://<tunnel-host>/api/messages`
+     as the Azure Bot's messaging endpoint ([Tunnel to the PC](#tunnel-to-the-pc)).
+   - In the Azure Bot, under **Channels**, add **Microsoft Teams**
+     ([Turn on Teams](#turn-on-teams)).
+   - Zip the filled-in manifest with two icons and upload it in Teams as a custom app
+     ([Teams app package](#teams-app-package)).
+3. **Set the connection values and who is allowed.** In `.env` ([Settings](#3-settings);
+   [Who may use it](#who-may-use-it)):
+   - The four lines that start with `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__`: remove the
+     `#` and fill in `CLIENTID`, `CLIENTSECRET`, `TENANTID` and `AUTHTYPE=ClientSecret`.
+   - `TEAMS_ALLOWED_USER_IDS` and `TEAMS_OWNER_USER_IDS`: your Entra object ID, from your page
+     in the Microsoft Entra admin center. Do not leave the allowlist empty: on Teams an empty
+     allowlist means anyone in the tenant can ask.
+4. **Start it.** Run `python bot/teams_bot.py`, and in a second window
+   `devtunnel host paper-review`. Both have to keep running, and the PC has to stay on
+   ([Run it](#4-run-it)).
+5. **Send the first paper.** Open a 1:1 chat with the bot and attach a `.pdf`, `.docx`, `.tex`
+   or `.zip`, or paste a GitHub link. A file works only in a 1:1 chat; a link also works with
+   a mention in a channel or group chat ([Send a paper](#send-a-paper)).
+6. **What you should see.** A first reply straight away, which names the task, then nothing
+   until the result: Teams has no state reaction and no progress updates. After a few minutes
+   the review arrives in the same conversation as a message, with a mention, not as a file.
+7. **Next, try.** A paper with `summarize this` in the same message
+   ([Pick a task](#pick-a-task)), and the new version with `re-review` in the same message
+   ([Re-review](#re-review)). There is no discussion on Teams: a question with no paper gets
+   a [conversation reply](#talk-to-the-bot), which says nothing about the paper's content.
+
+If a step does not go as described, see [Troubleshooting](#7-troubleshooting).
+
 ## 1. What you need
 
 | Item | Detail |
@@ -49,6 +102,10 @@ registration, a tunnel and an app package), so allow more than the 10 minutes th
 3. Leave `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID` unset in `.env` (it is commented out
    in the example file) and run
    `python bot/teams_bot.py`. It listens on `localhost:3978` without authentication.
+   For this test, also empty the allowlist (`TEAMS_ALLOWED_USER_IDS=` with nothing after it):
+   the placeholder that `.env.example` puts there matches nobody, so every message would get
+   the allowlist refusal. Put real IDs in before you connect a tenant
+   ([Who may use it](#who-may-use-it)).
 4. Run `agentsplayground -e http://localhost:3978/api/messages -c msteams`, then send a
    message and a file.
 

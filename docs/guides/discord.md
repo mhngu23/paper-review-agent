@@ -7,6 +7,47 @@ In a server channel the review goes in a thread the bot opens on your message.
 Other connectors: [Slack](slack.md), [Teams](teams.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
 
+## Quick start
+
+For an owner who wants the bot running in about ten minutes and will read the details later.
+Each step links to the section that has them.
+
+1. **Install on the PC.** You need Python 3.12 or newer and Claude Code logged in. In the repo
+   folder ([Set up, step 1](#2-set-up)):
+
+   ```powershell
+   python -m venv .venv; .venv\Scripts\Activate.ps1
+   pip install -r bot/requirements.txt
+   python scripts/sync_skills.py
+   copy .env.example .env
+   ```
+2. **Create the bot.** At https://discord.com/developers/applications click **New
+   Application**. Leave every privileged intent off. Under **OAuth2 → URL Generator** pick the
+   scope `bot` and the seven permissions listed in [Set up, step 6](#2-set-up), open the URL
+   and add the bot to your server. No public URL is needed.
+3. **Set the token and who is allowed.** In `.env` ([Set up, steps 3, 7 and 9](#2-set-up);
+   [Settings](#3-settings)):
+   - `DISCORD_TOKEN`: the token from **Bot → Reset Token**.
+   - `DISCORD_ALLOWED_USER_IDS` and `DISCORD_OWNER_USER_IDS`: your user ID. Turn on
+     **Settings → Advanced → Developer Mode**, then right-click your name → **Copy User ID**.
+     An empty allowlist means nobody can ask.
+4. **Start it.** Run `python bot/discord_bot.py`. It prints `logged in as <name> (id <id>)`
+   when it is connected. The PC has to stay on ([Run it](#4-run-it)).
+5. **Send the first paper.** In a server channel, mention the bot with a `.pdf`, `.docx`,
+   `.tex` or `.zip` attached, or with a GitHub link. A DM to the bot works too, with no
+   mention ([Send a paper](#send-a-paper)).
+6. **What you should see.** 👀 on your message, and a first reply straight away, which names
+   the task. The bot opens a thread on your message. Progress updates follow in the thread
+   after the first minute, at most four. After a few minutes the review arrives in the thread
+   as `review-<name>.md`, with a mention, and 👀 turns to ✅
+   ([Reactions and progress updates](#reactions-and-progress-updates)).
+7. **Next, try.** In that thread, with a mention each time: `summarize it`
+   ([Pick a task](#pick-a-task)); a question such as "what did you mean by issue 1?", which
+   starts a [discussion](#discuss-a-result); and, as a reply to the bot's review, the new
+   version attached, which starts a [re-review](#re-review).
+
+If a step does not go as described, see [Troubleshooting](#7-troubleshooting).
+
 ## 1. What you need
 
 | Item | Detail |

@@ -13,6 +13,48 @@ first reply, then the review.
 Other connectors: [Discord](discord.md), [Teams](teams.md), [command line](cli.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
 
+## Quick start
+
+For an owner who wants the bot running in about ten minutes and will read the details later.
+Each step links to the section that has them.
+
+1. **Install on the PC.** You need Python 3.12 or newer and Claude Code logged in. In the repo
+   folder ([Step 1](#step-1-install-the-reviewer-on-your-pc)):
+
+   ```powershell
+   python -m venv .venv; .venv\Scripts\Activate.ps1
+   pip install -r bot/requirements.txt
+   python scripts/sync_skills.py
+   copy .env.example .env
+   ```
+2. **Create the app.** At https://api.slack.com/apps click **Create New App → Paste a
+   manifest**, pick your workspace and paste the YAML from
+   [Step 2](#step-2-create-the-slack-app). No public URL is needed.
+3. **Set the tokens and who is allowed.** In `.env`:
+   - `SLACK_APP_TOKEN`: the `xapp-...` token from **Basic Information → App-Level Tokens**,
+     with the scope `connections:write` ([Step 3](#step-3-get-the-app-token-xapp-)).
+   - `SLACK_BOT_TOKEN`: the `xoxb-...` token shown after **Install App → Install to
+     Workspace** ([Step 4](#step-4-install-the-app-and-get-the-bot-token-xoxb-)).
+   - `SLACK_ALLOWED_USER_IDS` and `SLACK_OWNER_USER_IDS`: your member ID (`U...`), from your
+     Slack profile → **⋮** → **Copy member ID** ([Step 5](#step-5-say-who-may-use-the-bot)).
+     An empty allowlist means nobody can ask.
+4. **Start it.** Run `python bot/slack_bot.py`. It prints `Bolt app is running!` when it is
+   connected. The PC has to stay on ([Run it](#4-run-it)).
+5. **Send the first paper.** In a channel, type `/invite @Research Partner`, then mention the
+   bot with a `.pdf`, `.docx`, `.tex` or `.zip` attached, or with a GitHub link. A direct
+   message to the bot works too, with no mention ([Send a paper](#send-a-paper)).
+6. **What you should see.** 👀 on your message, and a first reply straight away in a thread on
+   it, which names the task. Progress updates follow in the thread after the first minute, at
+   most four. After a few minutes the review arrives in the same thread as `review-<name>.md`,
+   with a mention, and 👀 turns to ✅
+   ([Reactions and progress updates](#reactions-and-progress-updates)).
+7. **Next, try.** In that thread, with a mention each time: `summarize this`
+   ([Pick a task](#pick-a-task)); a question such as "what did you mean by issue 1?", which
+   starts a [discussion](#discuss-a-result); and `re-review` with the new version attached
+   ([Re-review](#re-review)).
+
+If a step does not go as described, see [Troubleshooting](#7-troubleshooting).
+
 ## 1. What you need
 
 | Item | Detail |

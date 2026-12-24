@@ -6,13 +6,48 @@ reviewer the bots use, run directly by the owner.
 Other connectors: [Discord](discord.md), [Slack](slack.md), [Teams](teams.md).
 Shared topics (install, usage caps, GitHub links, safety rules) are in the [README](../../README.md).
 
+## Quick start
+
+For an owner who wants a first review in a few minutes and will read the details later. Each
+step links to the section that has them.
+
+1. **Install on the PC.** You need Python 3.12 or newer and Claude Code logged in. In the repo
+   folder ([Set up](#2-set-up)):
+
+   ```powershell
+   python -m venv .venv; .venv\Scripts\Activate.ps1
+   pip install -r backend/requirements.txt
+   python scripts/sync_skills.py
+   copy .env.example .env
+   ```
+2. **Create the app.** Nothing to do. The command line needs no chat app, no token and no
+   public URL.
+3. **Set the caps and who is allowed.** In `.env`, `REVIEW_MAX_BUDGET_USD` and
+   `REVIEW_MAX_TURNS` cap one task. The example values (2 dollars, 40 turns) stop a review of
+   a whole LaTeX folder early, so raise them for one. There is no allowlist: whoever runs it
+   is the requester and the owner ([Settings](#3-settings)).
+4. **Start it.** Nothing stays running. Each run handles one paper and then ends
+   ([Run it](#4-run-it)).
+5. **Send the first paper.** Run `python backend/review.py paper.pdf -o review.md`, with a
+   `.pdf`, `.docx`, `.tex` or `.zip` file or a GitHub link in place of `paper.pdf`
+   ([Send a paper](#send-a-paper)).
+6. **What you should see.** Nothing while it runs, unless you add `-v`, which logs each tool
+   call. There is no first reply and there are no progress updates. At the end it prints one
+   line that starts with `[success]`, and the review is in `review.md`. Exit code 1 means the
+   review is incomplete ([Run it](#4-run-it)).
+7. **Next, try.** `python backend/review.py paper.pdf --task summarize -o summary.md`
+   ([Pick a task](#pick-a-task)). Discussion and [re-review](#re-review) are not on the
+   command line: they need a chat connector.
+
+If a step does not go as described, see [Troubleshooting](#7-troubleshooting).
+
 ## 1. What you need
 
 | Item | Detail |
 |---|---|
 | Python and this repository | On the PC that runs the review. |
 | Claude Code logged in on that PC | The reviewer uses that login (a Claude subscription). Or set `ANTHROPIC_API_KEY` to bill an API key instead. |
-| The default skills | In `~/.claude/skills`, or another folder you pass to the sync script. |
+| The default skills | Bundled in this repository (`skills/default/`). The sync script checks them against their pinned versions. `~/.claude/skills` is read only for the extras you list in `skills/local.txt`. |
 | Optional: the GitHub CLI, logged in | Only for private repository links. |
 
 No chat account, token or server is needed. Setup takes a few minutes once Claude Code is

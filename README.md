@@ -104,10 +104,10 @@ Then pick where your team talks and follow its guide:
 
 | | Connector | Guide | Status |
 |---|---|---|---|
-| 💬 | **Discord** | [Set up and use](docs/guides/discord.md) | ✅ Verified live |
-| 💼 | **Slack** | [Set up and use](docs/guides/slack.md) | ✅ Verified live |
-| 🏢 | **Microsoft Teams** | [Set up and use](docs/guides/teams.md) | 🧪 Unit tests only |
-| ⌨️ | **Command line** | [Set up and use](docs/guides/cli.md) | ✅ Verified with a full paper |
+| 💬 | **Discord** | [Quick start](docs/guides/discord.md#quick-start)<br>[Set up and use](docs/guides/discord.md) | ✅ Verified live |
+| 💼 | **Slack** | [Quick start](docs/guides/slack.md#quick-start)<br>[Set up and use](docs/guides/slack.md) | ✅ Verified live |
+| 🏢 | **Microsoft Teams** | [Quick start](docs/guides/teams.md#quick-start)<br>[Set up and use](docs/guides/teams.md) | 🧪 Unit tests only |
+| ⌨️ | **Command line** | [Quick start](docs/guides/cli.md#quick-start)<br>[Set up and use](docs/guides/cli.md) | ✅ Verified with a full paper |
 
 ## Built for unpublished work
 
