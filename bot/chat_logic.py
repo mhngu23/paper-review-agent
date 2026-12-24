@@ -18,7 +18,8 @@ Two things are remembered per requester, in memory only and lost on restart:
 
 A message in a conversation that holds an earlier result of the bot, with no paper and no task
 word, is a discussion (GLOSSARY.md): `decide` says so when the front end reports the earlier
-result, and the front end writes the discussion reply. Teams never reports one.
+result, which it does by giving `Handler.handle` the callable that writes and posts the
+discussion reply (Slack). Teams never gives one.
 
 The requester's note also selects the task (core.tasks.choose): a review unless it asks for a
 summary, a writing check or a reference check.
@@ -49,6 +50,7 @@ REREVIEW_WORDS = re.compile(r"\b(re-?review|review\s+(it\s+|this\s+)?again)\b", 
 DONE_WORDS = core.DONE_WORDS    # shared with Discord
 
 SendFn = Callable[[str], Awaitable[object]]
+DiscussFn = Callable[[], Awaitable[None]]      # writes and posts one discussion reply; never raises
 DeliverFn = Callable[[str, core.ReviewResult], Awaitable[None]]
 
 
@@ -68,7 +70,7 @@ class Platform:
 @dataclass
 class Action:
     """What to do with one message. kind: "review" | "fetch" | "retry" | "say" | "discuss".
-    "discuss" asks for a discussion reply; `Handler` does not carry it out, the front end does."""
+    "discuss" asks for a discussion reply, which the front end's own callable writes."""
     kind: str
     note: str | None = None
     file: int | None = None      # review: index of the paper in the files given
@@ -86,8 +88,9 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     download. pending: a link is waiting on an invitation. remembered: the bot holds an earlier
     review for this requester. earlier_link: the GitHub link of an earlier paper, when the
     front end found one, used for a "re-review" or another task that has no paper of its own.
-    earlier_result: the conversation holds an earlier result of the bot. A message there that is
-    no task, no "done" for a waiting link and gets no other fixed reply is a discussion."""
+    earlier_result: the conversation holds an earlier result of the bot. A message there that
+    says something and is no task, no "done" for a waiting link and gets no other fixed reply is
+    a discussion. A message with no words (a bare mention) gets the help text."""
     note = platform.note_of(text, bot_name)
     wants_rereview = bool(note and REREVIEW_WORDS.search(note))
     task = core.tasks.choose(core.without_github_link(note))    # a link's own words select nothing
@@ -109,7 +112,8 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         return Action("say", note, text=platform.cant_download.format(name=attachments[0]))
     if (wants_rereview or task != core.tasks.DEFAULT) and earlier_link:
         return Action("fetch", note, link=earlier_link, **compare)
-    discuss = earlier_result and not wants_rereview and task == core.tasks.DEFAULT
+    # A discussion reply costs a model run, so the requester has to have said something.
+    discuss = earlier_result and bool(note) and not wants_rereview and task == core.tasks.DEFAULT
     if note and DONE_WORDS.search(note):      # "done", "invited", ...: the invitation should be done
         if pending:
             return Action("retry", note)
@@ -120,6 +124,12 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     if discuss:
         return Action("discuss", note)
     return Action("say", note, text=platform.help)
+
+
+def safe_name(filename: str) -> str:
+    """The name a paper is saved under. It comes from the chat app as typed: keep only what any
+    file system accepts."""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(filename).name).strip(" .") or "paper"
 
 
 class Handler:
@@ -147,7 +157,7 @@ class Handler:
                      send: SendFn, deliver: DeliverFn, *, bot_name: str | None = None,
                      previous: str | None = None, earlier_link: object = None, earlier: bool = False,
                      place: str | None = None, on_state: core.StateFn | None = None,
-                     on_progress: core.ProgressFn | None = None) -> None:
+                     on_progress: core.ProgressFn | None = None, discuss: DiscussFn | None = None) -> None:
         """files have .filename and .content (bytes); one that was refused before its download has
         .declared_size instead of its bytes. send posts a first reply now; deliver(label, result)
         posts the review later and must work after this call has returned.
@@ -170,7 +180,11 @@ class Handler:
         core.DROPPED.
 
         on_progress, if the front end gives one, is called by the review queue with the text of
-        each progress update while the task runs (bot/progress.py); the front end posts it."""
+        each progress update while the task runs (bot/progress.py); the front end posts it.
+
+        discuss is given when the conversation holds an earlier result of the bot. A message that
+        `decide` then takes for a discussion is answered by awaiting it and by nothing else: no
+        first reply, no state, no job."""
         if not self.permits(uid):
             await send(self.refusal(uid))             # fixed text: strangers get no model call
             return
@@ -179,8 +193,11 @@ class Handler:
         action = decide(self.platform, text, sizes, attachments=attachments,
                         pending=waiting is not None and waiting[2] == place,
                         remembered=previous is not None or uid in self.last_review, bot_name=bot_name,
-                        earlier_link=earlier_link)
+                        earlier_link=earlier_link, earlier_result=discuss is not None)
         said = action.note
+        if action.kind == "discuss":
+            await discuss()
+            return
         if action.kind == "say":
             core.report(on_state, core.DROPPED)       # the front end may have reported RECEIVED already
             await send(await replies.natural(action.text, said))
@@ -225,9 +242,7 @@ class Handler:
         inbox = core.new_inbox()
         if action.kind == "review":
             paper = files[action.file]
-            # The name comes from the chat app as typed: keep only what any file system accepts.
-            safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(paper.filename).name).strip(" .") or "paper"
-            path, label = inbox / safe, paper.filename
+            path, label = inbox / safe_name(paper.filename), paper.filename
             try:
                 path.write_bytes(paper.content)
             except OSError:

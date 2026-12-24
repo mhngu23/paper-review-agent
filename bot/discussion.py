@@ -1,28 +1,95 @@
-"""One discussion reply at a time, outside the review queue.
+"""One discussion reply at a time, outside the review queue, and what the front ends share for it.
 
 A discussion reply (backend/discuss.py) is short, so it does not wait behind a review: a
 requester gets an answer while another requester's review runs. `Discussions` holds the lock
 that keeps it to one reply at a time, so this computer never runs more than one task and one
 discussion reply. A second reply waits for the first; nothing is queued, counted or refused.
 
-The front end finds the conversation and the paper, calls `reply`, posts the text and deletes
-its copy of the paper. A discussion reply gets no reaction, no first reply and no progress
-updates.
+A front end (bot/slack_logic.py, bot/discord_bot.py) reads the conversation and gives it here as
+`Turn`s; `transcript` makes the text the backend takes, within a size that keeps the latest
+result and the most recent messages. `Discussions.answer` gets the paper into a fresh inbox
+through a callable of the front end, has the reply written and deletes the inbox, whether the
+reply succeeded or not; a paper that cannot be fetched means a reply from the conversation
+alone, never an access request. It returns the text to post, `SORRY` when the reply failed, and
+never raises. `chunks` splits a long reply at the platform's limit. A discussion reply gets no
+reaction, no first reply and no progress updates.
 """
 
 from __future__ import annotations
 
 import asyncio
 import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
-from discuss import DiscussionReply, run_discussion  # noqa: E402
+import core  # noqa: E402
+from discuss import MAX_CONVERSATION_CHARS, DiscussionReply, run_discussion  # noqa: E402
 
-__all__ = ["DiscussFn", "DiscussionReply", "Discussions", "run_discussion"]
+__all__ = ["CONVERSATION_CHARS", "MAX_CONVERSATION_CHARS", "SORRY", "DiscussFn", "DiscussionReply",
+           "Discussions", "PaperFn", "Turn", "chunks", "run_discussion", "transcript"]
 
 DiscussFn = Callable[..., Awaitable[DiscussionReply]]
+# (a fresh inbox folder) -> the paper inside it, or None when the conversation has none. It may
+# raise: the reply is then written from the conversation alone.
+PaperFn = Callable[[Path], Awaitable[Path | None]]
+
+SORRY = "Sorry, I couldn't write a reply just now. Please ask me again in a moment."
+CONVERSATION_CHARS = 36_000     # of a conversation handed to the backend, which keeps MAX_CONVERSATION_CHARS
+LEFT_OUT = "(earlier messages are left out)"
+CUT = " (cut)"
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One message of a conversation. result: it is a result the bot posted, with its text."""
+    speaker: str
+    text: str
+    result: bool = False
+
+
+def _entry(turn: Turn, room: int) -> str:
+    entry = f"{turn.speaker}: {turn.text.strip()}"
+    return entry if len(entry) <= room else entry[:max(0, room - len(CUT))].rstrip() + CUT
+
+
+def transcript(turns: Sequence[Turn], limit: int = CONVERSATION_CHARS) -> str:
+    """The conversation as the backend takes it: who said what, oldest first, the message to
+    answer last. One longer than limit keeps the message to answer, the latest result and as
+    many of the most recent other messages as fit, each cut when it is very long."""
+    whole = "\n\n".join(_entry(t, limit) for t in turns)
+    if len(whole) <= limit or not turns:
+        return whole[:limit]
+    last = len(turns) - 1
+    kept = {last: _entry(turns[last], limit // 4)}
+    latest = next((i for i in range(last - 1, -1, -1) if turns[i].result), None)
+    if latest is not None:
+        kept[latest] = _entry(turns[latest], limit * 6 // 10)
+    room = limit - len(LEFT_OUT) - sum(len(e) + 2 for e in kept.values())
+    for i in range(last - 1, -1, -1):
+        if i == latest:
+            continue
+        entry = _entry(turns[i], limit // 8)
+        if len(entry) + 2 > room:
+            break
+        kept[i], room = entry, room - len(entry) - 2
+    entries = [kept[i] for i in sorted(kept)]
+    return "\n\n".join(entries if len(kept) == len(turns) else [LEFT_OUT, *entries])
+
+
+def chunks(text: str, limit: int) -> list[str]:
+    """A reply as the messages it is posted in: one when it fits in limit characters, else split
+    at a line end, at a space when a line is too long, and inside a word only when it must."""
+    text, parts = text.strip(), []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit + 1)
+        if cut <= 0:
+            cut = text.rfind(" ", 0, limit + 1)
+        part, text = (text[:cut], text[cut + 1:]) if cut > 0 else (text[:limit], text[limit:])
+        if part.strip():
+            parts.append(part)
+    return parts + [text] if text.strip() else parts
 
 
 class Discussions:
@@ -38,3 +105,30 @@ class Discussions:
         Waits while another reply is being written. Whatever discuss_fn raises is raised here."""
         async with self._lock:
             return await self.discuss_fn(conversation, paper)
+
+    async def answer(self, conversation: str, get_paper: PaperFn | None = None) -> str:
+        """The text to post in reply to the last message of the conversation. get_paper puts the
+        paper the conversation is about into the inbox it is given; the inbox is deleted when the
+        reply is written or has failed. Without get_paper, or when it finds nothing or raises (no
+        access to the repository, a failed download), the reply comes from the conversation alone
+        and says so. Never raises: a reply that failed is SORRY."""
+        inbox = None
+        try:
+            paper = None
+            if get_paper is not None:
+                inbox = core.new_inbox()
+                try:
+                    paper = await get_paper(inbox)
+                except Exception as e:
+                    print(f"no paper for a discussion reply: {type(e).__name__}: {e}"[:300])
+            reply = await self.reply(conversation, paper)
+            return reply.text.strip() or SORRY
+        except Exception as e:
+            print(f"discussion reply failed: {type(e).__name__}: {e}"[:300])
+            return SORRY
+        finally:
+            if inbox is not None:
+                try:
+                    core._rmtree(inbox)          # the paper is never kept
+                except Exception as e:
+                    print(f"could not delete {inbox}: {e!r}", file=sys.stderr)

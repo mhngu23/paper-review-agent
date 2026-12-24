@@ -16,6 +16,15 @@ the result; one that Slack refuses is ignored. Each first reply is timed
 allowlisted member sent there and the bot's most recent complete review in it, so co-authors
 in a thread can ask about each other's paper. Another task named in a thread without a paper
 ("summarize this") uses the thread's paper the same way.
+
+Any other message that says something inside a thread which holds an earlier result of the bot
+starts a discussion (bot/discussion.py): `Front` reads the thread, hands over who said what
+there (allowlisted members and the bot only, with the text of its latest results read from
+their files), fetches the thread's paper again as a re-review would, and posts the reply in the
+thread, split when it is long. The paper is deleted after the reply. When it cannot be fetched
+the reply comes from the thread alone, never an access request. A discussion reply gets no
+reaction, no first reply and no progress updates, does not wait behind a review, and never
+raises: a failed one is one fixed apology.
 bot/slack_bot.py is the thin adapter that connects to Slack and gives `Front` its
 callables: download a file, post a message, upload a file, read a thread, add a reaction,
 remove a reaction.
@@ -34,6 +43,7 @@ from typing import Awaitable, Callable, Mapping, Sequence
 
 import chat_logic
 import core
+import discussion
 import reactions
 import replies
 from chat_logic import CONSENT_NOTE, NO_EARLIER_REVIEW, NOTHING_WAITING, Action
@@ -55,7 +65,8 @@ REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper in this thread to revi
                         "compare it with my last review.")
 CANT_DOWNLOAD = "I couldn't download `{name}` from Slack. Please send it again, or send it to me in a direct message."
 SETTINGS = ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
-TEXT_LIMIT = 3500          # characters per message when a review has to be posted as text
+TEXT_LIMIT = 3500          # characters per message when a review or a discussion reply is posted as text
+RESULTS_READ = 3           # the latest results of a thread whose files are read for a discussion
 _SLACK_HOSTS = ("slack.com", "slack-files.com", "slack-gov.com")   # where Slack serves url_private
 _LINK = re.compile(r"<((?:https?://|mailto:)[^|>\s]+)(?:\|[^>]*)?>")
 
@@ -166,14 +177,26 @@ def _is_review_file(shared: Mapping) -> bool:
     return name.startswith("review-") and name.endswith(".md")
 
 
+# The same for a complete result of any task, and the file it was uploaded as.
+_RESULT_READY = re.compile(r"^<@\w+> (?:%s)\b" % "|".join(
+    re.escape(core.tasks.status(name, True)) for name in core.tasks.NAMES))
+
+
+def _is_result_file(shared: Mapping) -> bool:
+    name = shared.get("name") or ""
+    return name.endswith(".md") and any(name.startswith(core.tasks.filename(task, "")[:-len(".md")])
+                                        for task in core.tasks.NAMES)
+
+
 class Front:
     """Feeds Slack events to a Handler and sends what it says back to Slack."""
 
     def __init__(self, handler: chat_logic.Handler, *, download: DownloadFn, post: PostFn,
                  upload: UploadFn, thread: ThreadFn | None = None, react: ReactFn | None = None,
-                 unreact: ReactFn | None = None) -> None:
+                 unreact: ReactFn | None = None, discussions: discussion.Discussions | None = None) -> None:
         self.handler, self.download, self.post, self.upload = handler, download, post, upload
         self.thread, self.react, self.unreact = thread, react, unreact
+        self.discussions = discussions or discussion.Discussions()   # a fake discussion function in tests
         self._react_refused: set[str] = set()        # channels where a refused reaction was already logged
         self._progress_refused: set[str] = set()     # the same for a refused progress update
         self._seen: deque[tuple[str, str]] = deque(maxlen=500)   # (channel, ts) of the messages handled
@@ -249,21 +272,107 @@ class Front:
                 if data and len(data) <= core.MAX_FILE_BYTES:
                     found.previous = data.decode("utf-8", errors="replace")
                 break
-            for m in () if has_paper else before:
-                if not self._may_share(m, bot_id):
-                    continue
-                shared = m.get("files") or []
-                names = [(f.get("name") or f.get("title") or "file", int(f.get("size") or 0)) for f in shared]
-                if sum(not core.check_file(*n) for n in names) == 1:
-                    found.files, found.failed = await self._files(shared)
-                    break
-                found.link = core.find_github_link(plain(m.get("text")))
-                if found.link:
-                    break
+            if not has_paper:
+                await self._thread_paper(before, bot_id, found)
         except Exception as e:                       # the request is then handled without the thread
             print(f"could not use the Slack thread for a re-review: {type(e).__name__}: {e}"[:300])
             return Earlier(previous=found.previous)
         return found
+
+    async def _thread_paper(self, before: Sequence[Mapping], bot_id: str, found: Earlier) -> None:
+        """Put into found the most recent paper an allowlisted member sent among a thread's
+        messages (latest first): its downloaded file, or its GitHub link."""
+        for m in before:
+            if not self._may_share(m, bot_id):
+                continue
+            shared = m.get("files") or []
+            names = [(f.get("name") or f.get("title") or "file", int(f.get("size") or 0)) for f in shared]
+            if sum(not core.check_file(*n) for n in names) == 1:
+                found.files, found.failed = await self._files(shared)
+                return
+            found.link = core.find_github_link(plain(m.get("text")))
+            if found.link:
+                return
+
+    async def _discussion(self, event: Mapping, bot_id: str | None, text: str) -> chat_logic.DiscussFn | None:
+        """The callable that writes and posts a discussion reply to event, when event can start a
+        discussion: it says something that is no task inside a thread which holds an earlier
+        complete result of the bot. None otherwise, and when the thread cannot be read. Whether
+        the message is a discussion is still `decide`'s call (it may be a "done" for a waiting link)."""
+        root, note = event.get("thread_ts"), note_of(text, bot_id)
+        if not self.thread or not bot_id or not root or root == event["ts"] or not note:
+            return None
+        if chat_logic.REREVIEW_WORDS.search(note) or core.tasks.choose(note) != core.tasks.DEFAULT:
+            return None
+        channel, uid = event["channel"], event["user"]
+        try:
+            now = float(event["ts"])
+            before = sorted((m for m in await self.thread(channel, root) if float(m["ts"]) < now),
+                            key=lambda m: float(m["ts"]))            # oldest first
+        except Exception as e:
+            print(f"could not read the Slack thread for a discussion: {type(e).__name__}: {e}"[:300])
+            return None
+        results = [m for m in before if m.get("user") == bot_id and _RESULT_READY.match(m.get("text") or "")]
+        if not results:
+            return None
+
+        async def get_paper(inbox: Path) -> Path | None:
+            found = Earlier()
+            await self._thread_paper(before[::-1], bot_id, found)
+            paper = next((f for f in found.files if f.content), None)
+            if paper is not None and not core.check_file(paper.filename, len(paper.content)):
+                path = inbox / chat_logic.safe_name(paper.filename)
+                path.write_bytes(paper.content)
+                return path
+            if found.link:
+                return await asyncio.to_thread(self.handler.fetch, found.link, inbox,
+                                               requester_is_owner=uid in self.handler.owners)
+            return None
+
+        async def discuss() -> None:
+            try:
+                turns = await self._turns(before, bot_id, results[-RESULTS_READ:])
+                turns.append(discussion.Turn(uid, note))
+                reply = await self.discussions.answer(discussion.transcript(turns), get_paper)
+            except Exception as e:
+                print(f"discussion reply failed in Slack channel {channel}: {type(e).__name__}: {e}"[:300])
+                reply = discussion.SORRY
+            try:
+                for part in discussion.chunks(to_mrkdwn(reply), TEXT_LIMIT):
+                    await self.post(channel, root, part)
+            except Exception as e:
+                print(f"could not post a discussion reply in Slack channel {channel}: {type(e).__name__}: {e}"[:300])
+
+        return discuss
+
+    async def _turns(self, messages: Sequence[Mapping], bot_id: str, read: Sequence[Mapping]) -> list[discussion.Turn]:
+        """A thread's messages (oldest first) as the turns of a conversation: the bot's own and
+        those of allowlisted members, nobody else's. A result of the bot carries the text of its
+        file when it is one of `read`; an older one only names the file."""
+        turns = []
+        for m in messages:
+            mine = m.get("user") == bot_id
+            if not mine and not self._may_share(m, bot_id):
+                continue
+            said = [plain(m.get("text")).strip() if mine else note_of(m.get("text"), bot_id) or ""]
+            for shared in m.get("files") or []:
+                name = shared.get("name") or shared.get("title") or "file"
+                if not mine:
+                    said.append(f"[attached: {name}]")
+                    continue
+                if not _is_result_file(shared):
+                    continue
+                url = shared.get("url_private_download") or shared.get("url_private")
+                data = await self.download(url) if url and any(m is r for r in read) else None
+                if data and len(data) <= core.MAX_FILE_BYTES:
+                    said.append("\n" + data.decode("utf-8", errors="replace").strip())
+                else:
+                    said.append(f"[result file {name}]")
+            body = "\n".join(part for part in said if part)
+            if body:
+                turns.append(discussion.Turn("bot" if mine else m["user"], body,
+                                             result=mine and bool(_RESULT_READY.match(m.get("text") or ""))))
+        return turns
 
     async def _reaction(self, call: ReactFn | None, channel: str, ts: str, name: str) -> None:
         """Add or remove one reaction. A refusal (e.g. missing_scope without reactions:write) is
@@ -365,10 +474,11 @@ class Front:
             core.report(on_state, core.DROPPED)
             raise
         from_thread = bool(found.files or found.failed or found.link)
+        discuss = None if has_paper or from_thread else await self._discussion(event, bot_id, text)
         await self.handler.handle(uid, text, files or found.files, failed or found.failed, send, deliver,
                                   bot_name=bot_id, previous=found.previous, earlier_link=found.link,
                                   earlier=from_thread, place=channel, on_state=on_state,
-                                  on_progress=on_progress)
+                                  on_progress=on_progress, discuss=discuss)
 
     async def _send_review(self, channel: str, thread: str, uid: str, label: str,
                            result: core.ReviewResult) -> None:

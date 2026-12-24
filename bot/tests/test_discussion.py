@@ -1,5 +1,7 @@
-"""Discussion: which messages start a discussion reply (`decide`, fixed rules, no model), and the
-lock that lets one discussion reply run at a time. The backend entry point is a fake here."""
+"""Discussion: which messages start a discussion reply (`decide`, fixed rules, no model), the
+lock that lets one discussion reply run at a time, and what the front ends share: the conversation
+as text, the paper's short stay in an inbox and a long reply in parts. The backend entry point is
+a fake here."""
 
 import asyncio
 import sys
@@ -20,10 +22,16 @@ PDF = ("p.pdf", 1000)
 # ---------- decide: a discussion, a task or the help text ----------
 
 @pytest.mark.parametrize("text", ["what did you mean by major issue 2?", "I disagree, section 4 has that ablation",
-                                  "how do I fix the first one?", ""])
+                                  "how do I fix the first one?"])
 def test_a_message_without_a_paper_or_task_word_is_a_discussion_where_an_earlier_result_is(text):
     action = decide(text, [], earlier_result=True)
-    assert (action.kind, action.note) == ("discuss", text or None)
+    assert (action.kind, action.note) == ("discuss", text)
+
+
+@pytest.mark.parametrize("text", ["", "<@UBOT>", None])
+def test_a_message_with_no_words_gets_the_help_text_even_where_an_earlier_result_is(text):
+    action = decide(text, [], earlier_result=True, bot_name="UBOT")
+    assert (action.kind, action.text) == ("say", slack_logic.HELP)
 
 
 def test_without_an_earlier_result_the_same_message_gets_the_help_text():
@@ -116,3 +124,113 @@ def test_the_paper_is_passed_on_to_the_entry_point():
         return got
 
     assert asyncio.run(scenario()) == [("a", Path("fetched")), ("b", None)]
+
+
+# ---------- the conversation as text ----------
+
+def test_the_conversation_is_who_said_what_in_order():
+    turns = [discussion.Turn("alice", "please review p.pdf"), discussion.Turn("bot", "# Review\n1. No ablation", True),
+             discussion.Turn("bob", "section 4 has that ablation")]
+    assert discussion.transcript(turns) == ("alice: please review p.pdf\n\nbot: # Review\n1. No ablation\n\n"
+                                            "bob: section 4 has that ablation")
+
+
+def test_a_long_conversation_keeps_the_latest_result_and_the_most_recent_messages():
+    turns = [discussion.Turn("alice", "first request"), discussion.Turn("bot", "# Old review " + "o" * 3000, True),
+             discussion.Turn("bot", "# Latest review " + "r" * 3000, True)]
+    turns += [discussion.Turn("alice", f"message {i} " + "x" * 500) for i in range(20)]
+    turns.append(discussion.Turn("alice", "so does issue 2 still hold?"))
+    text = discussion.transcript(turns, limit=6000)
+    assert len(text) <= 6000
+    assert "# Latest review " + "r" * 3000 in text and text.endswith("alice: so does issue 2 still hold?")
+    assert "message 19" in text and "message 0 " not in text and "first request" not in text
+    assert "# Old review" not in text
+    assert text.index("# Latest review") < text.index("message 19")          # still in order
+    assert text.startswith("(earlier messages are left out)")
+
+
+def test_a_result_or_a_message_too_long_for_the_limit_is_cut_and_says_so():
+    turns = [discussion.Turn("bot", "# Review " + "r" * 50_000, True), discussion.Turn("alice", "q " * 30_000)]
+    text = discussion.transcript(turns, limit=10_000)
+    assert len(text) <= 10_000 and "# Review rrr" in text and "\n\nalice: q q" in text
+    assert text.count("(cut)") == 2
+
+
+def test_what_is_sent_to_the_backend_fits_what_the_backend_keeps():
+    assert discussion.CONVERSATION_CHARS <= discussion.MAX_CONVERSATION_CHARS
+
+
+# ---------- a long reply in several messages ----------
+
+def test_a_short_reply_is_one_message_and_a_long_one_is_split_at_line_ends_within_the_limit():
+    assert discussion.chunks("Section 4 has it.", 100) == ["Section 4 has it."]
+    lines = [f"line {i} " + "w" * 30 for i in range(20)]
+    parts = discussion.chunks("\n".join(lines), 200)
+    assert all(len(p) <= 200 for p in parts) and len(parts) > 1
+    assert "\n".join(parts).split("\n") == lines
+    assert discussion.chunks("x" * 450, 200) == ["x" * 200, "x" * 200, "x" * 50]
+    assert discussion.chunks("  \n", 200) == []
+
+
+# ---------- the paper, fetched for one reply and deleted after it ----------
+
+def answer(fake_discuss, get_paper=None):
+    async def scenario():
+        return await discussion.Discussions(fake_discuss).answer("alice: why?", get_paper)
+    return asyncio.run(scenario())
+
+
+def test_the_paper_is_put_in_a_fresh_inbox_and_deleted_after_the_reply():
+    seen = []
+
+    async def get_paper(inbox):
+        (inbox / "p.pdf").write_bytes(b"%PDF")
+        return inbox / "p.pdf"
+
+    async def fake_discuss(conversation, paper=None):
+        seen.append((conversation, paper, paper.read_bytes()))
+        return discussion.DiscussionReply("Because of table 2.", 0.01, 2, False, "success")
+
+    assert answer(fake_discuss, get_paper) == "Because of table 2."
+    (conversation, paper, data), = seen
+    assert conversation == "alice: why?" and data == b"%PDF" and paper.parent.name.startswith("inbox-")
+    assert not paper.parent.exists()
+
+
+def test_the_paper_is_deleted_when_the_reply_fails_and_the_requester_gets_the_apology(capsys):
+    seen = []
+
+    async def get_paper(inbox):
+        seen.append(inbox)
+        (inbox / "p.pdf").write_bytes(b"%PDF")
+        return inbox / "p.pdf"
+
+    async def fake_discuss(conversation, paper=None):
+        raise RuntimeError("the agent broke")
+
+    assert answer(fake_discuss, get_paper) == discussion.SORRY
+    assert seen and not seen[0].exists()
+    assert "discussion reply failed" in capsys.readouterr().out
+
+
+def test_a_paper_that_cannot_be_fetched_leaves_the_reply_to_the_conversation_alone():
+    seen = []
+
+    async def get_paper(inbox):
+        seen.append(inbox)
+        raise discussion.core.SourceError("no access")
+
+    async def fake_discuss(conversation, paper=None):
+        seen.append(paper)
+        return discussion.DiscussionReply("From the conversation only: yes.", None, 1, False, "success")
+
+    assert answer(fake_discuss, get_paper) == "From the conversation only: yes."
+    assert seen[1] is None and not seen[0].exists()
+
+
+def test_a_reply_that_stopped_at_a_cap_is_posted_as_the_backend_worded_it():
+    async def fake_discuss(conversation, paper=None):
+        return discussion.DiscussionReply("I couldn't finish this reply because it reached the turn cap.", 0.5, 12,
+                                          True, "error_max_turns")
+
+    assert answer(fake_discuss).startswith("I couldn't finish this reply")
