@@ -55,6 +55,7 @@ READS_ALL = ("The owner has switched on reading along: when I write a reply I al
 # The opt-in to count what allowlisted members say without addressing the bot (docs/adr/0001). It
 # needs the Message Content intent, which the adapter asks Discord for only when this is on.
 READS_ALL_SETTING = "DISCORD_READ_UNADDRESSED"
+RESULT_GOES = "Its result is posted in the thread on the message that asked for it; in a DM it is a reply there."
 NOT_ALLOWED = "You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner your Discord user ID: `{id}`"
 NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
                    "Send the link again and I'll start the review.")
@@ -85,7 +86,7 @@ PLATFORM = chat_logic.Platform(
     reply_needs_paper=NO_PAPER_IN_REPLY, reply_unreadable=UNREADABLE_REPLY,
     says_no_earlier_review=False, consent=f"\n-# {CONSENT_NOTE}",
     how=HOW, facts=FACTS, help_watching=watching.HELP_LINES, reads=READS, reads_all=READS_ALL,
-    reads_all_env=READS_ALL_SETTING, help_reads_all=HELP_READS_ALL)
+    reads_all_env=READS_ALL_SETTING, help_reads_all=HELP_READS_ALL, result_goes=RESULT_GOES)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

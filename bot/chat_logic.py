@@ -279,6 +279,8 @@ class Platform:
     reads_all: str = ""
     reads_all_env: str | None = None
     help_reads_all: str | None = None    # the help text once the owner has opted in; None: the same
+    # Where the result of a running or waiting task will be posted, for a conversation reply.
+    result_goes: str = ""
 
 
 @dataclass
@@ -901,6 +903,8 @@ class Handler:
         if standing and action.note and STOP_ASKED.search(action.note):
             fallback = f"{HOW_TO_STOP} {stands}"
         said_before = await self.told(where, turns, context.small_tokens())
+        if standing and self.platform.result_goes:    # for the model only: the fixed line stays short
+            stands = f"{stands} {self.platform.result_goes}"
         return await replies.conversation(action.note, facts=fact_sheet(self.platform, watching),
                                           standing=stands, fallback=fallback, context=said_before,
                                           speaker=speaker or uid)

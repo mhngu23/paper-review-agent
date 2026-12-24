@@ -106,6 +106,7 @@ READS_ALL = ("The owner has switched on reading along: when I write a reply I al
              "of them. I still answer only messages addressed to me.")
 # The opt-in to count what allowlisted members say without addressing the bot (docs/adr/0001).
 READS_ALL_SETTING = "SLACK_READ_UNADDRESSED"
+RESULT_GOES = "Its result is posted in the thread on the message that asked for it; in a direct message it is posted there."
 NOT_ALLOWED = "You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner your Slack member ID: `{id}`"
 REREVIEW_NEEDS_PAPER = ("I couldn't find an earlier paper here to work on again. Send the new version (the "
                         "file or the repository link) in the same message as the word \"re-review\", and I'll "
@@ -202,7 +203,7 @@ PLATFORM = chat_logic.Platform(
     allowed_env="SLACK_ALLOWED_USER_IDS", owners_env="SLACK_OWNER_USER_IDS", empty_allows_anyone=False,
     help=HELP, not_allowed=NOT_ALLOWED, rereview_needs_paper=REREVIEW_NEEDS_PAPER, cant_download=CANT_DOWNLOAD,
     note_of=note_of, how=HOW, facts=FACTS, help_watching=watching.HELP_LINES, reads=READS, reads_all=READS_ALL,
-    reads_all_env=READS_ALL_SETTING, help_reads_all=HELP_READS_ALL)
+    reads_all_env=READS_ALL_SETTING, help_reads_all=HELP_READS_ALL, result_goes=RESULT_GOES)
 
 
 def decide(text: str | None, files: Sequence[tuple[str, int]], **known) -> Action:

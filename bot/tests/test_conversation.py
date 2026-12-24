@@ -308,7 +308,7 @@ def test_a_question_about_cancelling_is_told_the_truth_whatever_the_model_writes
         model.answer = "Got it, I've cancelled that."
         said = await world.send("alice", "could you cancel that for me?")
         assert said == ["Say \"stop\" on its own and I'll end it. I've just started the review of `OPERA.pdf`."]
-        assert "<task>\nI've just started the review of `OPERA.pdf`.\n</task>" in model.calls[0]
+        assert "<task>\nI've just started the review of `OPERA.pdf`." in model.calls[0]
         model.answer = "Yes: say stop on its own and the review of `OPERA.pdf` ends."
         assert await world.send("alice", "could you cancel that for me?") == [model.answer]
         assert world.handler.queue.standing("alice").running
@@ -830,3 +830,36 @@ def test_a_statement_with_no_question_gets_a_short_acknowledgement():
                  "No refusal, no list of what you cannot do, and no advice it did not ask for"):
         assert rule in system
     assert system.index("asks nothing gets a short acknowledgement") < system.index("you cannot act")
+
+
+# ---------- smaller live points of 2026-12-25 ----------
+
+@pytest.mark.parametrize("platform", [discord_logic.PLATFORM, slack_logic.PLATFORM], ids=["discord", "slack"])
+def test_a_reply_about_a_task_is_told_where_its_result_will_be_posted(platform, model):
+    """Live on Slack: "I'll post the result in this thread", said in the thread of a side question."""
+    async def scene(world):
+        model.env.setenv("ACK_STYLE", "template")
+        await world.send("alice", "", [Paper("OPERA.pdf")])
+        await asyncio.sleep(0)
+        model.env.delenv("ACK_STYLE")
+        model.answer = "Still on it."
+        await world.send("alice", "where will I find it?")
+        task = model.calls[0][model.calls[0].index("<task>"):model.calls[0].index("</task>")]
+        assert "I've just started the review of `OPERA.pdf`." in task
+        assert "Its result is posted in the thread on the message that asked for it" in task
+        model.answer = RuntimeError("no login")                    # the fixed line stays as it was
+        assert await world.send("alice", "where will I find it?") == ["I've just started the review of `OPERA.pdf`."]
+    play(platform, scene, model.env)
+    assert 'never "in this thread" or "here" unless <task> says so' in " ".join(replies.CONVERSATION_SYSTEM.split())
+
+
+@pytest.mark.parametrize("form", [
+    "Paper received: tiny.zip. Task: review. Starting now. Focus is on whether this is ready for NeurIPS.",
+    "Task: review of `tiny.zip`, starting now.", "Got it.\nQueue: starting now"])
+def test_a_first_reply_that_reads_the_fact_lines_back_is_replaced_by_the_fixed_one(model, capsys, form):
+    """Live (case 20): the first reply was the prompt's lines read back."""
+    model.answer = form
+    said = asyncio.run(replies.ack("tiny.zip", 0, note="is this ready for NeurIPS?"))
+    assert said != form and "`tiny.zip`" in said
+    assert "the model's reply was not used: the first reply reads the fact lines back" in capsys.readouterr().out
+    assert 'never "Paper received:"' in " ".join(replies._SYSTEM.split())
