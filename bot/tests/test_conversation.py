@@ -816,3 +816,16 @@ def test_a_slow_or_failed_call_still_logs_no_reply_text(model, capsys):
     reply("hm?")
     out = capsys.readouterr().out
     assert "secret-draft" not in out and "was not used" in out
+
+
+# ---------- a statement that asks nothing is acknowledged, not refused (live, 2026-12-25) ----------
+
+def test_a_statement_with_no_question_gets_a_short_acknowledgement():
+    """Live: "Lan will handle the experiments, I only care about the intro" got "I can't act on a
+    message like this one, so there's nothing to change here"."""
+    system = " ".join(replies.CONVERSATION_SYSTEM.split())
+    for rule in ("A message that tells you something and asks nothing gets a short acknowledgement",
+                 '"Noted: Lan has the experiments."',
+                 "No refusal, no list of what you cannot do, and no advice it did not ask for"):
+        assert rule in system
+    assert system.index("asks nothing gets a short acknowledgement") < system.index("you cannot act")
