@@ -7,7 +7,7 @@ whether it's a re-review). It always names the task, so a requester can tell whe
 the wrong one, and it is told of a focus only when the note says more than the task's own words.
 
 `conversation` answers a message that starts no task ("are you still there?", "is my paper safe
-with you?", "cancel that"). The model is given what is true (a fact sheet about the bot, where the
+with you?", "can you cancel that?"). The model is given what is true (a fact sheet about the bot, where the
 requester's task stands, the conversation so far) and answers from that alone. Its reply is used
 only if it passes a cheap check: every `name` and link in it comes from what it was given, it
 claims no cancellation and promises no time. Otherwise, and when the call fails or takes longer
@@ -255,8 +255,9 @@ Rules:
 - Mention <task> only when the message is about a task or asks you to do something. Never say unasked
   that no task is running.
 - You only reply: you cannot act. Never say that something was done, started, stopped, cancelled,
-  paused, saved or changed because of this message. A task cannot be cancelled, stopped or paused; if
-  asked, say so plainly and that its result will still be posted.
+  paused, saved or changed because of this message. Stopping a task is not yours to do: the words
+  "stop" or "cancel" sent on their own do that, and that message never reaches you. If asked whether or
+  how a task can be stopped, say that. A task cannot be paused.
 - Use the numbers in <task> as they are given. "Started about 6 minutes ago" does not mean "ready in 6
   minutes": never say when a task will be done.
 - Thanks or a goodbye gets one short line. A greeting gets one line and at most how to send a paper.

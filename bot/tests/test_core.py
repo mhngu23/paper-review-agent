@@ -521,3 +521,143 @@ def test_the_next_task_does_not_show_the_stage_of_the_one_before():
         await q._queue.join()
         worker.cancel()
     asyncio.run(go())
+
+
+# ---------- stopping a job: really taken out, really ended, the paper's copy deleted ----------
+
+class Runs:
+    """A review function that notes each run (the note it was given) and waits until released;
+    `cleaned` counts the runs that were ended from outside and got to clean up."""
+
+    def __init__(self):
+        self.release, self.started, self.notes, self.cleaned = asyncio.Event(), asyncio.Event(), [], 0
+
+    async def __call__(self, p, *, note=None, **kw):
+        self.notes.append(note)
+        self.started.set()
+        try:
+            await self.release.wait()
+        except asyncio.CancelledError:
+            self.cleaned += 1
+            raise
+        return core.ReviewResult(f"# Review ({note})", 0.1, 3, False, "success")
+
+
+def _stopping(scene):
+    """Run scene(q, review, posted, states) with a worker; states maps a requester to the states of its job."""
+    async def go():
+        review, posted, states = Runs(), [], {}
+        q = core.ReviewQueue(review_fn=review)
+        worker = asyncio.create_task(q.worker())
+
+        def submit(requester, name="p.pdf", **given):
+            async def reply(result):
+                posted.append((requester, result.text))
+            path = _paper(name)
+            q.submit(core.Job(requester, path, reply, label=name, **given), on_state=states.setdefault(requester, []).append)
+            return path
+        try:
+            await scene(q, review, posted, states, submit)
+        finally:
+            review.release.set()
+            await asyncio.wait_for(q._queue.join(), 5)
+            worker.cancel()
+    asyncio.run(go())
+
+
+def test_a_waiting_job_that_is_stopped_never_runs_and_its_paper_is_deleted():
+    async def scene(q, review, posted, states, submit):
+        submit("u1", "first.pdf")
+        second = submit("u2", "second.pdf")
+        await review.started.wait()
+        stopped = await q.stop("u2")
+        assert [(s.requester, s.label, s.task, s.was_running, s.ended) for s in stopped] == [
+            ("u2", "second.pdf", "review", False, True)]
+        assert not second.parent.exists() and q.standing("u2") is None
+        assert states["u2"] == [core.QUEUED, core.STOPPED]
+        review.release.set()
+        await q._queue.join()
+        assert posted == [("u1", "# Review (None)")] and len(review.notes) == 1      # the stopped job never ran
+        submit("u2", "third.pdf")                                                   # and its requester may ask again
+    _stopping(scene)
+
+
+def test_a_running_job_that_is_stopped_is_ended_posts_nothing_and_its_paper_is_deleted():
+    async def scene(q, review, posted, states, submit):
+        paper = submit("u1")
+        await review.started.wait()
+        stopped = await q.stop("u1")
+        assert [(s.label, s.was_running, s.ended) for s in stopped] == [("p.pdf", True, True)]
+        assert review.cleaned == 1                       # the run itself was ended, not left to finish
+        assert not paper.parent.exists() and q.standing("u1") is None
+        assert posted == [] and states["u1"] == [core.STARTED, core.STOPPED]
+        assert await q.stop("u1") == []                  # twice: there is nothing left to stop
+        submit("u1", "next.pdf")                         # the worker lives on and takes the next job
+        review.release.set()
+        await q._queue.join()
+        assert posted == [("u1", "# Review (None)")]
+    _stopping(scene)
+
+
+def test_a_job_whose_result_is_being_posted_is_not_stopped():
+    async def scene(q, review, posted, states, submit):
+        posting, go_on = asyncio.Event(), asyncio.Event()
+
+        async def slow_reply(result):
+            posting.set()
+            await go_on.wait()
+            posted.append(result.text)
+        q.submit(core.Job("u1", _paper(), slow_reply, label="p.pdf"))
+        review.release.set()
+        await posting.wait()
+        assert await q.stop("u1") == []                  # it has finished: nothing is claimed
+        go_on.set()
+        await q._queue.join()
+        assert posted == ["# Review (None)"]
+    _stopping(scene)
+
+
+def test_only_the_job_of_the_one_named_is_stopped_and_an_owner_may_stop_any():
+    async def scene(q, review, posted, states, submit):
+        submit("u1", "one.pdf")
+        submit("u2", "two.pdf")
+        submit("u3", "three.pdf")
+        await review.started.wait()
+        assert await q.stop("u9") == [] and q.standing("u1").running
+        stopped = await q.stop(None, by_other=True)       # an owner: the one that is running
+        assert [(s.requester, s.label) for s in stopped] == [("u1", "one.pdf")]
+        assert posted[0][0] == "u1" and "stopped" in posted[0][1] and states["u1"][-1] == core.FAILED
+        stopped = await q.stop(None, everything=True, by_other=True)
+        assert sorted(s.requester for s in stopped) == ["u2", "u3"]
+        await q._queue.join()
+        assert sorted(who for who, _ in posted) == ["u1", "u2", "u3"] and len(review.notes) <= 2
+    _stopping(scene)
+
+
+def test_a_running_job_starts_again_with_a_new_note_and_a_waiting_one_just_takes_it():
+    async def scene(q, review, posted, states, submit):
+        paper = submit("u1", note="everything")
+        waiting = submit("u2", note="everything")
+        await review.started.wait()
+        review.started.clear()
+        assert q.refocus("u1", "only the introduction") == core.Standing("review", "p.pdf", running=True)
+        assert q.refocus("u2", "only the method", task="summarize") == core.Standing("summarize", "p.pdf", running=False, ahead=1)
+        assert q.refocus("u9", "x") is None
+        await review.started.wait()
+        assert review.notes == ["everything", "only the introduction"] and review.cleaned == 1
+        assert paper.exists() and waiting.exists()        # the same copy is used again
+        assert states["u1"] == [core.STARTED]             # it is still the running job
+        review.release.set()
+        await q._queue.join()
+        assert posted == [("u1", "# Review (only the introduction)"), ("u2", "# Review (only the method)")]
+        assert not paper.parent.exists() and not waiting.parent.exists()
+    _stopping(scene)
+
+
+def test_a_stopped_job_frees_its_place_in_a_full_queue():
+    async def go():
+        q = core.ReviewQueue(review_fn=Held(), maxsize=1)
+        q.submit(core.Job("u1", _paper(), _no_reply))
+        assert await q.stop("u1")
+        assert q.submit(core.Job("u2", _paper(), _no_reply)) == 0
+    asyncio.run(go())

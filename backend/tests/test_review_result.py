@@ -199,3 +199,69 @@ def test_a_failed_run_says_that_what_it_had_written_follows(run):
 
 def test_a_run_that_ended_well_has_nothing_for_the_log(run):
     assert run([said(REVIEW), ended(REVIEW)]).detail == ""
+
+
+# ---------- a run that is ended from outside (the requester said "stop") ----------
+
+def test_a_run_that_is_ended_from_outside_closes_the_agent_and_deletes_the_papers_copy(monkeypatch, tmp_path):
+    """The review queue stops a task by cancelling the asyncio task that runs it. The agent's run
+    is closed on the way out (the SDK then stops its process) and the workspace is deleted."""
+    closed = []
+
+    def workspace_with_paper(paper, workspace, task="review"):
+        (workspace / ".claude" / "skills").mkdir(parents=True)
+        (workspace / "paper").mkdir()
+        (workspace / "paper" / paper.name).write_bytes(paper.read_bytes())
+        return f"PDF at ./paper/{paper.name}"
+
+    async def endless_query(*, prompt, options):
+        try:
+            yield said("I'll read the paper first.")
+            await asyncio.Event().wait()
+        finally:
+            closed.append(True)
+
+    monkeypatch.setattr(review, "prepare_workspace", workspace_with_paper)
+    monkeypatch.setattr(review, "load_dotenv", lambda *a, **kw: None)
+    monkeypatch.setattr(review, "WORK_ROOT", tmp_path / "work")
+    monkeypatch.setattr(review, "query", endless_query)
+    paper = tmp_path / "p.pdf"
+    paper.write_bytes(b"%PDF-1.4 test")
+
+    async def go():
+        task = asyncio.create_task(review.run_review(paper))
+        while not list((tmp_path / "work").glob("review-*/paper/p.pdf")):
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(go())
+    assert closed == [True] and list((tmp_path / "work").iterdir()) == []
+
+
+def test_a_workspace_that_cannot_be_removed_at_once_still_loses_the_paper_and_is_removed_later(monkeypatch, tmp_path, capsys):
+    """On Windows a command the agent started can outlive it for a moment (the citation lookup,
+    110 seconds at most) and holds the workspace folder open. The files in it are deleted at
+    once all the same, and the folder as soon as it can be."""
+    workspace = tmp_path / "review-x"
+    (workspace / "paper").mkdir(parents=True)
+    (workspace / "paper" / "p.pdf").write_bytes(b"%PDF-1.4 test")
+    (workspace / "scratch").mkdir()
+    real, held, waits = review._rmtree, [True], []
+
+    def rmtree(path):
+        if held[0] and path == workspace:
+            raise PermissionError("the folder is in use")
+        real(path)
+
+    def wait(seconds):
+        waits.append(seconds)
+        held[0] = False                      # the command has ended by now
+
+    monkeypatch.setattr(review, "_rmtree", rmtree)
+    retry = review.remove_workspace(workspace, wait=wait)
+    assert not list(workspace.rglob("*.pdf")), "the paper's copy is gone at once"
+    assert workspace.exists()
+    retry.join(5)
+    assert not workspace.exists() and waits == [review.REMOVE_RETRY_SECONDS]
+    assert "p.pdf" not in capsys.readouterr().out

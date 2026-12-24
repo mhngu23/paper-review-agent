@@ -5,7 +5,8 @@
 and the review queue call it with the states of the request (core.RECEIVED, ...), and it keeps
 one reaction of the bot on that message in step: eyes from the moment the message is seen to
 be a task request, the hourglass while its job waits behind another, then a check mark or a
-warning. A request that ends without a job (core.DROPPED) loses its reaction. The front end
+warning. A request that ends without a job (core.DROPPED) loses its reaction, and so does one
+whose task its requester stopped (core.STOPPED): nothing came of it, and it did not fail. The front end
 supplies its platform's emoji and the two calls that add and remove one.
 """
 
@@ -20,7 +21,7 @@ EYES, HOURGLASS, CHECK, WARNING = "eyes", "hourglass", "check", "warning"
 # The reaction shown for each state. A job that starts after waiting gets the eyes back, so
 # the hourglass is there only while it waits.
 SHOWN = {core.RECEIVED: EYES, core.QUEUED: HOURGLASS, core.STARTED: EYES,
-         core.FINISHED: CHECK, core.FAILED: WARNING, core.DROPPED: None}
+         core.FINISHED: CHECK, core.FAILED: WARNING, core.DROPPED: None, core.STOPPED: None}
 
 ChangeFn = Callable[[str], Awaitable[object]]    # (the platform's emoji) -> adds or removes it; never raises
 

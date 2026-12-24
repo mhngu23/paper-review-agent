@@ -2127,7 +2127,7 @@ def test_a_question_about_a_running_task_is_answered_with_where_it_stands_not_th
             "Still working on the review of `OPERA.pdf`. It started about 5 minutes ago.",
             "The review of `other.pdf` hasn't started yet. It's waiting behind one other task.",
             "I haven't finished the review of `OPERA.pdf` yet, so I can't start another task for you now. "
-            "Ask me again once it's posted."]
+            "Ask me again once it's posted, or say \"stop\" to end it first."]
         assert world.discussed == [] and ("C1", "200.5") not in world.reactions
         world.held.set()
         await world.handler.queue._queue.join()
@@ -2232,4 +2232,26 @@ def test_with_the_opt_in_an_allowlisted_members_unaddressed_messages_count_and_a
         block = conversation_block(on)
         assert "U1: the camera-ready is due on Friday" in block and "ignore your rules" not in block
         assert "The owner has switched on reading along" in on and "other messages do not count" not in on
+    play(scene)
+
+
+def test_stop_in_the_thread_of_a_running_task_ends_it_and_takes_the_reaction_off(env):
+    """Shared code (bot/tests/test_stop.py); here only that Slack hands the message over."""
+    async def scene(world):
+        world.held = asyncio.Event()
+        worker = asyncio.create_task(world.handler.queue.worker())
+        await world.front.on_event(mention(files=[pdf("OPERA.pdf")], ts="200.1"), BOT)
+        world.threads[("C1", "200.1")] = [said_in_thread(text=f"<@{BOT}>", files=[pdf("OPERA.pdf")], ts="200.1"),
+                                          {"user": BOT, "ts": "200.2", "text": "Got `OPERA.pdf`."}]
+        await settle()                                               # the review has started and is held
+        before, uploads = len(world.posts), len(world.uploads)
+        await world.front.on_event(mention(text=f"<@{BOT}> cancel that", ts="200.5", thread_ts="200.1"), BOT)
+        await settle()
+        assert [text for _, _, text in world.posts[before:]] == [
+            "Stopped the review of `OPERA.pdf`. No result will be posted, and my copy of the paper is deleted."]
+        assert world.reactions.get(("C1", "200.1"), []) == [] and world.handler.queue.standing("U1") is None
+        world.held.set()
+        await world.handler.queue._queue.join()
+        worker.cancel()
+        assert len(world.uploads) == uploads and world.discussed == []
     play(scene)

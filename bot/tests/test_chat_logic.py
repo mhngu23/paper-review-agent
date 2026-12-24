@@ -219,7 +219,7 @@ def test_on_link_is_called_once_the_queue_has_taken_the_job_and_not_for_one_it_r
         await world.carry_out(Action("fetch", link=LINK), on_link=on_link, finish=False)    # alice again
         assert links == [("alice/paper", 1)]
         assert world.said[-1] == ("I haven't finished the review of `alice/paper` yet, so I can't start another "
-                                  "task for you now. Ask me again once it's posted.")
+                                  "task for you now. Ask me again once it's posted, or say \"stop\" to end it first.")
     play(scene, maxsize=1)
 
 

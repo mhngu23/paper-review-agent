@@ -406,8 +406,16 @@ It works in a direct message, in a channel and in a thread.
   stands, for example "Still working on the review of `paper.pdf`: checking 17 references now.
   It started about 6 minutes ago." or "The review of `paper.pdf` hasn't started yet. It's
   waiting behind one other task." The bot never says when a task will be done: it does not know.
-- "cancel that" or "stop": the bot cannot stop a task once it has taken it, and says so. The
-  result is still posted; ignore it.
+- "stop", "cancel", "cancel that", "never mind" or "forget it", as the whole message, from the
+  requester of a task: the task is really stopped. One that waits is taken out of the queue; one
+  that runs is ended, no result is posted and the bot's copy of the paper is deleted. The answer
+  is fixed text written from what the queue did ("Stopped the review of `paper.pdf`. No result
+  will be posted, and my copy of the paper is deleted."), never a model's. The bot's owner can
+  stop the running task of someone else the same way ("stop all": every task), and its requester
+  is told. "stop, review only the introduction instead" or "actually focus on the experiments"
+  ends the task and starts it again on the same paper with the new note. A question ("can you
+  cancel it?") stops nothing and is told how to. The state reaction of a stopped request is
+  taken off. Unit tests only.
 - "who are you, is my paper safe with you?": what happens to a paper (the copy is deleted when
   the task ends; only allowlisted people can ask).
 - "can you find related work?": no, and what it can do instead.
@@ -692,7 +700,8 @@ Limits to know:
 - Start a task that nobody asked for. A discussion, an offer and a reminder start nothing.
 - Discuss outside the thread of a result. A message with no paper, anywhere else, gets a
   conversation reply, which says nothing about a paper's content.
-- Stop, cancel or pause a task it has taken.
+- Pause a task, or keep a second request of the same requester waiting: it is refused until the
+  first has ended or was stopped.
 - Watch a paper in a direct message, or in a channel the owner did not name.
 - Answer someone who is not on the allowlist, apart from the refusal that shows their member
   ID. Their file is not downloaded.
@@ -760,7 +769,10 @@ Not verified live:
 - a reference check of a paper with a long reference list (the live one had one cited work);
 - the time limit on the citation lookup, and a result that is kept when the run writes a note
   after it (unit tests only);
-- conversation replies (the answer to "are you still there?", "cancel that", a question about
+- stopping a task ("stop", "cancel that", a new note) (unit tests only: on Windows a command
+  the task had started may outlive it by up to 110 seconds; the paper's copy is deleted at once
+  and the empty folder a little later);
+- conversation replies (the answer to "are you still there?", "can you cancel it?", a question about
   the bot), the help text only when asked, and the reply to a second request while a task is
   under way (unit tests only: no conversation reply has been seen from the real model);
 - the conversation given to a reply, its cap, the summary of its older part and the read of the

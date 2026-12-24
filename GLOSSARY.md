@@ -69,11 +69,11 @@ A short message the bot posts in the thread of a request while a task runs, nami
 _Avoid_: Status, progress line, heartbeat
 
 **State reaction**:
-The single emoji the bot keeps on a requester's message to show where the task it started has got to: seen, waiting, done or failed.
+The single emoji the bot keeps on a requester's message to show where the task it started has got to: seen, waiting, done or failed. A task its requester stopped loses it.
 _Avoid_: Status emoji, ack reaction
 
 **Control word**:
-A fixed phrase a requester sends the bot about a watched paper: "deadline" with a date, or "stop watching".
+A fixed phrase a requester sends the bot, carried out by fixed rules and answered with fixed text. About a watched paper: "deadline" with a date, or "stop watching". About their own task: "stop" (also "cancel", "cancel that", "never mind", "forget it") as the whole message, which really stops it, and "stop" followed by a new note, which starts it again on the same paper.
 _Avoid_: Command, slash command
 
 **Re-review words**:

@@ -4,7 +4,8 @@ An adapter (discord_bot.py, teams_bot.py, slack_bot.py) downloads the attachment
 folder from `new_inbox()`, then calls `ReviewQueue.submit()`. The queue runs one
 job at a time, whatever its task (a review, a summary, ...: backend/tasks.py), so a burst
 of requests doesn't burn through the subscription, and deletes the inbox folder once the
-job is done or fails. A caller that wants to show where a job stands gives `submit()` a
+job is done, fails or is stopped. `stop()` takes a waiting job out and ends a running one;
+`refocus()` gives a job a new note, starting a running one again on the same copy. A caller that wants to show where a job stands gives `submit()` a
 state callback; one that wants progress updates while the task runs gives it a progress
 callback, which gets the texts to post, already limited (bot/progress.py). `standing()` says
 where a requester's job stands, for a requester who asks: running (since when, and the last
@@ -36,7 +37,7 @@ from sources import (OVERLEAF_HELP, AccessNeeded, SourceError, download_github, 
 from stages import Stage  # noqa: E402
 
 # Re-exported so the front ends only import this module.
-__all__ = ["ACCEPTED", "OVERLEAF_HELP", "AccessNeeded", "ReviewResult", "SourceError", "Stage", "Standing",
+__all__ = ["ACCEPTED", "OVERLEAF_HELP", "AccessNeeded", "ReviewResult", "SourceError", "Stage", "Standing", "Stopped",
            "download_github", "fetch_github", "fetched_commit", "find_github_link", "has_overleaf_link", "run_review",
            "stages", "sweep_work_root", "tasks", "without_github_link"]
 
@@ -61,6 +62,7 @@ QUEUED = "queued"          # the job waits behind another job
 STARTED = "started"        # its task is running
 FINISHED = "finished"      # its result was posted
 FAILED = "failed"          # the task failed or stopped early, or its result could not be posted
+STOPPED = "stopped"        # the job was stopped because its requester asked: nothing is posted
 # Called from the event loop and never awaited, so it must return at once: a front end that
 # has to call its chat platform starts that as its own asyncio task.
 StateFn = Callable[[str], None]
@@ -152,6 +154,25 @@ class Job:
     on_state: StateFn | None = None     # set by ReviewQueue.submit
     on_progress: ProgressFn | None = None   # set by ReviewQueue.submit
     label: str | None = None            # the paper as the requester knows it: a file name, "owner/repo"
+    stopped: bool = False               # set by ReviewQueue.stop: it is not run, or its run is ended
+    by_other: bool = False              # stopped by someone else (an owner): its requester is told
+    again: tuple[str | None, str | None] | None = None    # set by ReviewQueue.refocus: (note, task) to run again with
+    ended: asyncio.Event = field(default_factory=asyncio.Event)    # set once the queue is done with it
+
+
+@dataclass(frozen=True)
+class Stopped:
+    """A job that `ReviewQueue.stop` stopped."""
+    requester: str
+    task: str                    # a name from tasks.NAMES
+    label: str                   # the paper as the requester knows it
+    was_running: bool            # its task was running; False for one that was taken out while it waited
+    ended: bool                  # the run has ended and the paper's copy is deleted; False: still shutting down
+
+
+# What the requester of a job is told when someone else (an owner) stopped it.
+STOPPED_BY_OWNER = "The bot's owner stopped this {noun} before it finished. Nothing was written."
+STOP_WAIT_SECONDS = 20.0     # the longest `stop` waits for a run to end and its copy to be deleted
 
 
 @dataclass(frozen=True)
@@ -179,7 +200,13 @@ class ReviewQueue:
     _stage: Stage | None = field(default=None, init=False)         # the last stage it reached
 
     def __post_init__(self) -> None:
-        self._queue = asyncio.Queue(maxsize=self.maxsize)
+        # Unbounded: a stopped job stays in it until the worker passes it, so `submit` counts the
+        # waiting jobs itself.
+        self._queue = asyncio.Queue()
+        self._run: asyncio.Future | None = None    # the running job's task, while it runs
+
+    def _waiting(self) -> list[Job]:
+        return [job for job in self._jobs if job is not self._running]
 
     def submit(self, job: Job, on_state: StateFn | None = None, on_progress: ProgressFn | None = None) -> int:
         """Queue a job; return how many reviews are ahead of it. on_state, if given, is called
@@ -190,18 +217,95 @@ class ReviewQueue:
         if job.requester in self._pending:
             _rmtree(job.paper.parent)
             raise AlreadyQueued
-        try:
-            self._queue.put_nowait(job)
-        except asyncio.QueueFull:
+        if len(self._waiting()) >= self.maxsize:
             _rmtree(job.paper.parent)
-            raise QueueFull from None
+            raise QueueFull
+        self._queue.put_nowait(job)
         behind_another = bool(self._pending)    # a job is running or waiting
         self._pending.add(job.requester)
         self._jobs.append(job)
         job.on_state, job.on_progress = on_state, on_progress
         if behind_another:
             report(on_state, QUEUED)
-        return self._queue.qsize() - 1          # as before: the running job is not counted
+        return len(self._waiting()) - 1         # as before: the running job is not counted
+
+    def has_jobs(self) -> bool:
+        """True while any job runs or waits, whoever asked for it."""
+        return bool(self._jobs)
+
+    async def stop(self, requester: str | None, *, everything: bool = False, by_other: bool = False,
+                   wait: float = STOP_WAIT_SECONDS) -> list[Stopped]:
+        """Stop jobs for real and say which. requester: whose job (a requester has one at most);
+        None, for an owner, means the job that is running, or with everything every job. A job
+        that waits is taken out: it never runs, and its paper's copy is deleted here. A running
+        job's task is ended (its asyncio task is cancelled, which ends the agent run), nothing of
+        it is posted, and the worker deletes the copy; this call waits up to `wait` seconds for
+        that and says in `Stopped.ended` whether it was in time. A job whose task has ended and
+        whose result is being posted is not stopped. by_other: someone else than the requester
+        asked, so the requester is told through the job's own reply. Never claims a stop that did
+        not happen: the list holds only what was stopped."""
+        if requester is not None:
+            chosen = [job for job in self._jobs if job.requester == requester]
+        elif everything:
+            chosen = list(self._jobs)
+        else:
+            chosen = [job for job in self._jobs if job is self._running]
+        stopped, running = [], None
+        for job in chosen:
+            if job.stopped:
+                continue
+            label = job.label or job.paper.name
+            if job is self._running:
+                if self._run is None or self._run.done():     # its result is being posted: too late
+                    continue
+                job.stopped, job.by_other, job.again = True, by_other, None
+                self._run.cancel()
+                running = job
+                stopped.append(Stopped(job.requester, job.task, label, True, False))
+                continue
+            job.stopped, job.by_other = True, by_other
+            _rmtree(job.paper.parent)                         # the paper is never kept
+            self._pending.discard(job.requester)
+            self._jobs.remove(job)
+            if by_other:
+                await self._tell_stopped(job)
+            report(job.on_state, FAILED if by_other else STOPPED)
+            job.ended.set()
+            stopped.append(Stopped(job.requester, job.task, label, False, True))
+        if running is not None:
+            try:
+                await asyncio.wait_for(running.ended.wait(), wait)
+            except TimeoutError:
+                pass
+            stopped = [replace(s, ended=running.ended.is_set()) if s.was_running else s for s in stopped]
+        return stopped
+
+    async def _tell_stopped(self, job: Job) -> None:
+        """Tell the requester of a job that someone else stopped it, as a failed result."""
+        try:
+            await job.reply(ReviewResult(STOPPED_BY_OWNER.format(noun=tasks.get(job.task).noun), None, 0, True,
+                                         "stopped", job.task))
+        except Exception as e:
+            print(f"reply failed: {e!r}", file=sys.stderr)
+
+    def refocus(self, requester: str, note: str | None, task: str | None = None) -> Standing | None:
+        """Give the requester's job a new note (and task, when one is named) and say where it
+        stands; None when they have no job that can still take it. A job that waits simply runs
+        with the new note when its turn comes. A running job's task is ended and started again at
+        once on the same copy of the paper, as the running job: it keeps its place."""
+        for ahead, job in enumerate(self._jobs):
+            if job.requester != requester or job.stopped:
+                continue
+            label = job.label or job.paper.name
+            if job is not self._running:
+                job.note, job.task = note, task or job.task
+                return Standing(job.task, label, running=False, ahead=ahead)
+            if self._run is None or self._run.done():
+                return None
+            job.again = (note, task)
+            self._run.cancel()
+            return Standing(task or job.task, label, running=True)
+        return None
 
     def standing(self, requester: str) -> Standing | None:
         """Where the job of this requester stands; None when they have none running or waiting.
@@ -220,38 +324,67 @@ class ReviewQueue:
         self._stage = stage         # kept whether or not the limiter makes a progress update of it
         limiter(stage)
 
+    async def _run_once(self, job: Job) -> ReviewResult | None:
+        """Run the job's task once. None when the run was ended from outside (`stop`, `refocus`)."""
+        self._started, self._stage = self.clock(), None
+        staged, limiter = {}, None
+        if job.on_progress is not None:     # only then is the review function asked for stages
+            limiter = progress.Limiter(job.on_progress, job.task, clock=self.clock, later=self.later)
+            staged = {"on_stage": lambda stage, limiter=limiter: self._reached(stage, limiter)}
+        # Its own asyncio task, so that it can be ended alone; started eagerly, so it begins at
+        # the same moment as when the worker awaited the review function itself.
+        self._run = asyncio.Task(self.review_fn(job.paper, task=job.task, note=job.note,
+                                                previous_review=job.previous_review, **staged),
+                                 loop=asyncio.get_running_loop(), eager_start=True)
+        try:
+            return await self._run
+        except asyncio.CancelledError:
+            if not (job.stopped or job.again):      # the worker itself is being stopped
+                self._run.cancel()
+                raise
+            return None
+        except Exception as e:  # report, keep the worker alive
+            return ReviewResult(failures.told(failures.OTHER, tasks.get(job.task).noun, False),
+                                None, 0, True, "exception", detail=f"{type(e).__name__}: {e}")
+        finally:
+            if limiter is not None:
+                limiter.close()         # no progress update after the task has ended
+            if not self._run.done():    # ended from outside while it was being awaited
+                self._run.cancel()
+
     async def worker(self) -> None:
         while True:
             job: Job = await self._queue.get()
+            if job.stopped:             # taken out while it waited: `stop` has dealt with it
+                self._queue.task_done()
+                continue
             posted_ok = False
-            self._running, self._started, self._stage = job, self.clock(), None
+            self._running = job
             report(job.on_state, STARTED)
-            staged, limiter = {}, None
-            if job.on_progress is not None:     # only then is the review function asked for stages
-                limiter = progress.Limiter(job.on_progress, job.task, clock=self.clock, later=self.later)
-                staged = {"on_stage": lambda stage, limiter=limiter: self._reached(stage, limiter)}
             try:
-                try:
-                    result = await self.review_fn(job.paper, task=job.task, note=job.note,
-                                                  previous_review=job.previous_review, **staged)
-                except Exception as e:  # report, keep the worker alive
-                    result = ReviewResult(failures.told(failures.OTHER, tasks.get(job.task).noun, False),
-                                          None, 0, True, "exception", detail=f"{type(e).__name__}: {e}")
-                finally:
-                    if limiter is not None:
-                        limiter.close()         # no progress update after the task has ended
-                result = replace(result, task=job.task)   # the reply names the task that was asked for
-                if result.is_error:     # the requester reads plain words; why is for the owner
-                    log(f"{tasks.get(job.task).noun} of {job.label or job.paper.name} failed: "
-                        f"{result.detail or result.subtype}")
-                await job.reply(result)
-                posted_ok = not result.is_error
+                result = await self._run_once(job)
+                while result is None and job.again and not job.stopped:     # a new note: run it again
+                    (job.note, task), job.again = job.again, None
+                    job.task = task or job.task
+                    result = await self._run_once(job)
+                if result is None:      # stopped: nothing of it is posted
+                    if job.by_other:
+                        await self._tell_stopped(job)
+                else:
+                    result = replace(result, task=job.task)   # the reply names the task that was asked for
+                    if result.is_error:     # the requester reads plain words; why is for the owner
+                        log(f"{tasks.get(job.task).noun} of {job.label or job.paper.name} failed: "
+                            f"{result.detail or result.subtype}")
+                    await job.reply(result)
+                    posted_ok = not result.is_error
             except Exception as e:
                 print(f"reply failed: {e!r}", file=sys.stderr)
             finally:
                 _rmtree(job.paper.parent)   # the paper is never kept
                 self._pending.discard(job.requester)
                 self._jobs.remove(job)
-                self._running = None
-                report(job.on_state, FINISHED if posted_ok else FAILED)
+                self._running = self._run = None
+                stopped_by_self = job.stopped and not job.by_other
+                report(job.on_state, STOPPED if stopped_by_self else FINISHED if posted_ok else FAILED)
+                job.ended.set()
                 self._queue.task_done()

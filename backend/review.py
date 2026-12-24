@@ -22,6 +22,8 @@ import shutil
 import stat
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,6 +66,46 @@ def _rmtree(path: Path) -> None:
         os.chmod(p, stat.S_IWRITE)
         func(p)
     shutil.rmtree(path, onexc=onexc)
+
+
+REMOVE_RETRY_SECONDS = 10.0     # between two tries to remove a workspace that is still in use
+REMOVE_TRIES = 15               # then it is left to the sweep at the next start
+
+
+def remove_workspace(workspace: Path, wait: Callable[[float], None] = time.sleep) -> threading.Thread | None:
+    """Delete a run's workspace, the paper's copy in it first of all. A folder that is still in
+    use cannot be removed on Windows: a command the agent started may outlive it for a moment
+    (the citation lookup ends by itself after 110 seconds at most). Then every file that can be
+    deleted is deleted now, and the folder itself is tried again from a background thread,
+    which is returned; None when the workspace is gone at once. Never raises: the result of a
+    task, or its being stopped, must not be lost to a folder that lingers."""
+    try:
+        _rmtree(workspace)
+        return None
+    except OSError:
+        pass
+    for file in sorted((p for p in workspace.rglob("*") if p.is_file()), key=lambda p: "paper" not in p.parts):
+        try:
+            os.chmod(file, stat.S_IWRITE)
+            file.unlink()
+        except OSError:
+            pass
+    print(f"workspace {workspace.name} is still in use; its files were deleted and the folder is removed later",
+          file=sys.stderr)
+
+    def later() -> None:
+        for _ in range(REMOVE_TRIES):
+            wait(REMOVE_RETRY_SECONDS)
+            try:
+                _rmtree(workspace)
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                continue
+    thread = threading.Thread(target=later, daemon=True, name=f"remove-{workspace.name}")
+    thread.start()
+    return thread
 
 
 def _safe_extract(zip_path: Path, dest: Path) -> None:
@@ -276,7 +318,9 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
         return ReviewResult(_result_text(task, written, result.result or last_text), result.total_cost_usd, result.num_turns, False,
                             result.subtype, task)
     finally:
-        _rmtree(workspace)
+        # Also when the run is ended from outside (the requester said "stop": the review queue
+        # cancels this task, and the SDK stops the agent's process as the run is closed).
+        remove_workspace(workspace)
 
 
 def bib_entries(workspace: Path, path: str) -> int | None:

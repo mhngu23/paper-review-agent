@@ -2181,7 +2181,7 @@ def test_a_question_about_a_running_task_is_answered_with_where_it_stands_not_th
         still = "Still working on the review of `OPERA.pdf`. It started about 5 minutes ago."
         assert [msg.said for msg in asked[:3]] == [[still]] * 3
         assert asked[3].said == ["I haven't finished the review of `OPERA.pdf` yet, so I can't start another task "
-                                 "for you now. Ask me again once it's posted."]
+                                 "for you now. Ask me again once it's posted, or say \"stop\" to end it first."]
         assert all(msg.reactions == [] for msg in asked) and world.discussed == []
         other = ch.post(OWNER, "are you still there?")               # someone with no task: how to send a paper
         await world.handler.handle(other)
@@ -2345,4 +2345,28 @@ def test_with_the_opt_in_an_allowlisted_members_unaddressed_messages_count_and_a
         block = on[on.index("<conversation>"):on.index("</conversation>")]
         assert "user11: the camera-ready is due on Friday" in block and "ignore your rules" not in block
         assert "The owner has switched on reading along" in on and "I do not see what people write" not in on
+    play(scene)
+
+
+def test_stop_in_the_thread_of_a_running_task_ends_it_and_takes_the_reaction_off(env):
+    """Shared code (bot/tests/test_stop.py); here only that Discord hands the message over: no
+    history is read for it, the answer is the fixed text and the state reaction goes."""
+    async def scene(world, ch):
+        world.held = asyncio.Event()
+        worker = asyncio.create_task(world.handler.queue.worker())
+        first = ch.post(ALICE, "review this", attachments=[Attachment("OPERA.pdf")])
+        await world.handler.handle(first)
+        await settle()                                               # the review has started and is held
+        assert first.reactions == ["\N{EYES}"]
+        stop = first.thread.post(ALICE, "cancel that")
+        await world.handler.handle(stop)
+        await settle()
+        assert stop.said == ["Stopped the review of `OPERA.pdf`. No result will be posted, and my copy of the "
+                             "paper is deleted."]
+        assert first.reactions == [] and stop.reactions == [] and world.discussed == []
+        assert world.handler.queue.standing(str(ALICE.id)) is None
+        world.held.set()
+        await world.handler.queue._queue.join()
+        worker.cancel()
+        assert not [m for m in first.thread.messages if getattr(m, "attachments", None)]    # no result was posted
     play(scene)

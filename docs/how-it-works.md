@@ -49,8 +49,27 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   (`bot/progress.py`): nothing in the first 60 seconds, then at most four per task. On Discord
   the bot opens a thread on the request for the progress updates and the result; in a DM, or
   when it may not open a thread, the result is a reply as before.
+- **Stopping a task.** "stop", "cancel", "cancel that", "never mind" or "forget it" as the whole
+  message is a control word (`stop_word` in `bot/chat_logic.py`), checked before a discussion or
+  a conversation reply and with nothing looked up. The shared handler carries it out through the
+  review queue (`ReviewQueue.stop` in `bot/core.py`) and answers with fixed text written from
+  what the queue reports, so a stop is never claimed that did not happen. A request whose paper
+  is still being fetched never starts. A waiting job is taken out and its copy deleted. A running
+  job's asyncio task is cancelled: the Agent SDK then closes the run (it closes the agent
+  process's input, waits up to 5 seconds, then terminates it), nothing is posted, and the
+  workspace and the inbox copy are deleted. The reply waits up to 20 seconds for that and says
+  "still shutting down" if it took longer. On Windows a command the agent had started (the
+  citation lookup) can outlive it; it ends by itself within 110 seconds, the paper's files are
+  deleted at once and the then empty folder as soon as it is free (`remove_workspace` in
+  `backend/review.py`). A job whose result is already being posted is not stopped, and the
+  requester is told that it had finished. Only the requester of a task and the bot's owner can
+  stop it; when the owner does, the requester gets a failed result that says so. A stop word
+  followed by an instruction ("stop, review only the introduction instead"), or "actually focus
+  on the experiments", starts the task again on the same copy with the new note
+  (`ReviewQueue.refocus`). A second request of the same requester is still refused while the
+  first runs or waits, and is told to say "stop" first. Unit tests only.
 - **Conversation reply.** A message that starts no task, is no control word and is not a
-  discussion ("are you still there?", "cancel that", "is my paper safe with you?") gets a reply
+  discussion ("are you still there?", "can you cancel it?", "is my paper safe with you?") gets a reply
   of one to three sentences. The rule is in `decide` (`bot/chat_logic.py`). The small model is
   given what is true and nothing to reword: a fact sheet (what the bot can and cannot do, what
   happens to a paper: `FACTS` in `bot/chat_logic.py`), where the requester's task stands in the
