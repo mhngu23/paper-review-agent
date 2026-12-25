@@ -15,7 +15,8 @@ Setup, settings, usage and troubleshooting for each one are in its guide:
 | `zalo_bot.py` | Zalo (Bot Platform, long polling) | [docs/guides/zalo.md](../docs/guides/zalo.md) | Unit tests only, not run against Zalo |
 
 The state reactions, discussion and watched papers are on Discord and Slack only, progress updates
-also in a private chat on Zalo. They were run live on 2026-12-24; [docs/tested.md](../docs/tested.md) says which parts.
+also in a private chat on Zalo. On Discord and Slack they were run live on 2026-12-24
+([docs/tested.md](../docs/tested.md) says which parts); on Zalo they have unit tests only.
 
 The reviewer also runs without a chat platform: [docs/guides/cli.md](../docs/guides/cli.md).
 GitHub links, private repositories and the bot account are described under "GitHub links" in
@@ -72,7 +73,8 @@ supplies what its platform lets it see of a message and how to post there.
   timer for watched papers in the channels named in `DISCORD_WATCH_CHANNEL_IDS`. It ignores
   other bots except those in `DISCORD_TEST_BOT_IDS`.
 - `zalo_logic.py`: the same for Zalo, and its `Front`. A file on Zalo carries no words, so `Front`
-  puts a file and the message next to it together before it hands them on. It also reads the
+  puts a file and the message next to it together before it hands them on; what the words mean is
+  decided by `chat_logic.meaning`, which `decide` uses too. It also reads the
   updates, remembers the address of the paper sent last, and posts a result as a message or a file.
 - `teams_bot.py`, `slack_bot.py` and `zalo_bot.py`: thin adapters that connect to the platform.
 

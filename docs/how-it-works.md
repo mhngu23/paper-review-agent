@@ -64,8 +64,9 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   through the review queue (`ReviewQueue.stop` in `bot/core.py`) and answers with fixed text
   written from what the queue reports, so a stop is never claimed that did not happen. A request
   whose paper is still being fetched, or whose task is still being chosen, never starts; the softer
-  words and a new note count then too (unit tests only). On Zalo a file that waits for its note
-  is dropped the same way. A waiting job is taken out and its copy
+  words and a new note count then too (unit tests only). Several requests of one person can be in
+  that state, and "stop" ends all of them. On Zalo a file that waits for its note and a request
+  that waits for a new paper are dropped the same way. A waiting job is taken out and its copy
   deleted. A running job's asyncio task is cancelled: the Agent SDK then closes the run (it
   closes the agent process's input, waits up to 5 seconds, then terminates it), nothing is
   posted, and the workspace and the inbox copy are deleted. The reply waits up to 20 seconds for
@@ -81,7 +82,9 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
     stop word only stop.
   - **The owner.** The bot's owner can stop other people's tasks, with "stop" or "cancel" as the
     whole message only: it stops the tasks that were asked for in the place where the owner says
-    it, and "stop all" stops every task. Each requester gets a failed result that says so. An
+    it, and "stop all" stops every task. Both reach requests whose paper is still being fetched, and
+    on Zalo files that wait for their note. Each requester is told. The answer to the owner lists
+    only what was stopped. An
     owner who is not on the allowlist can do this too, and nothing else.
   - **The place of a task.** A reply names a paper only in the place its task was asked in.
     Elsewhere it says "your review", so the name of a paper sent in a direct message is not said
@@ -91,7 +94,8 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
     again. What is still there when the bot stops is removed by the sweep at a later start.
   - **Not built: a second request waiting behind the first.** A requester has one task at a
     time. A second request while the first runs or waits is refused and told to say "stop"
-    first. So "stop all" from a requester never has two tasks of theirs to stop.
+    first. While papers are still being fetched there can be more than one request; the first
+    whose paper is there gets the place in the queue.
   - **A link that waits on an invitation.** "cancel" or "never mind" as a reply to the access
     request, or from a requester with no task, forgets the link; a later "done" starts nothing.
     On Discord a link whose access request is older than the last restart is found again from

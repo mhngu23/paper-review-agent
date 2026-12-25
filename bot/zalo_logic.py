@@ -8,7 +8,8 @@ run against Zalo. What differs from the other chat apps:
 - A file arrives as an event of its own, with an address to download it from and, as far as the
   documentation says, without the words that belong to it. So `Front` puts the two together: a
   file is held for NOTE_SECONDS, and what its sender writes in that time is its note; a request
-  written shortly before a file is the note of that file. Which words are a note is `_is_note`.
+  written shortly before a file is the note of that file, also when it could start on an earlier
+  file: it waits as long for a new one. Which words are a note is `_is_note`.
 - The bot can't read earlier messages. chat_logic.RememberingHandler keeps the turns in memory,
   and `Front` the address of the paper a requester sent last (never the paper), so that
   "check the references" after a review works without sending the file again, for as long as
@@ -53,6 +54,8 @@ HOW = ("Send me a paper as a file or a GitHub link and I'll review it. Say \"hel
 FACTS = f"""\
 - A requester reaches me in a private chat, or in a group by mentioning me or replying to me. A file has to come in a private chat; a GitHub link works in both.
 - A file and its note are two messages on Zalo. After a file I wait about {NOTE_SECONDS:.0f} seconds for the note, then start a review; "stop" in that time means the task does not start. A request sent just before the file counts too.
+- A request without a paper is for the paper sent last. When that is a file, I say so and wait about {NOTE_SECONDS:.0f} seconds first, in case a new paper comes; "stop" in that time takes the request back.
+- A GitHub link sent while a file waits for its note replaces that file.
 - The result is posted in the chat where the task was asked for: as a message when it is short, else as a .txt file. In a private chat I also post progress updates while the task runs.
 - I can't read earlier messages on Zalo. For another task on the paper sent last I use the download address Zalo gave me, which I remember for a day at most and which may stop working before that. Then the file has to be sent again.
 - For a re-review: say "re-review", then send the new file. I compare it with my last review of yours, which I remember until I am restarted.

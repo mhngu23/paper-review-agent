@@ -82,7 +82,8 @@ Zalo's documentation names no review or approval step.
   most, which they send to you.
 - **Owner.** Put your own ID in `ZALO_OWNER_USER_IDS`. Only an owner gets reviews of private
   repositories that the bot account itself owns. An owner can stop other people's tasks: "stop"
-  stops those asked for in the same chat, "stop all" every task. That works also for an owner who is
+  stops those asked for in the same chat, "stop all" every task, also a file that still waits for
+  its note or is being downloaded. Each requester is told. That works also for an owner who is
   not on the allowlist, and nothing else does.
 
 Tell the people you allow that they are talking to an AI system and what happens to a paper.
@@ -144,7 +145,13 @@ One paper at a time, 20 MB at most. Whether Zalo passes on all four file types i
   write in that time is the note, and the task starts at once. With nothing written, it is a
   review.
 - Your words, then the file: "check the references" is kept for ten minutes and used for the
-  paper you send next. A remark that names no task ("the method is new") is kept for two.
+  paper you send next. A remark that names no task ("the method is new") is kept for two. If you
+  sent another paper within the last day, the request may start on that one:
+  see [Another task on the same paper](#pick-a-task).
+
+A GitHub link sent in those 20 seconds replaces the file. The bot says so, and the words around the
+link are the link's note. A request for another task while the file is still being downloaded changes
+the task; it does not start a second one.
 
 "stop", "never mind" or "stop, wrong file" in those 20 seconds means the task does not start, and
 "stop, just summarize it" starts it with that request. A question ("how long does it take?")
@@ -169,8 +176,13 @@ and takes a review when it is unsure. When the model does not answer within 8 se
 how to get another task. With `ACK_STYLE=template` only the English words count.
 
 **Another task on the same paper.** Write "check the references" after a review, without the
-file. The bot remembers for a day where Zalo keeps the file you sent last, not the file itself, and
-downloads it again. When Zalo no longer serves it, the bot asks for the file.
+file. The bot says which paper it will use and waits about 20 seconds. If you send a new file or a
+GitHub link in that time, the request is for that one. If you say "stop", nothing starts.
+After a GitHub repository there is no such wait: the task starts on the repository at once.
+
+The bot remembers for a day where Zalo keeps the file you sent last, not the file itself, and
+downloads it again. When Zalo no longer serves it, the bot asks for the file and uses your request
+for it when it comes.
 
 ### Re-review
 
@@ -182,7 +194,7 @@ it restarts.
 
 "stop" or "cancel" as the whole message ends your task, in whichever chat with the bot you say it:
 nothing is posted and the bot's copy is deleted. It works while the file waits for your note, while
-it is downloaded, while the task waits behind another, and while it runs. "never mind", "forget it"
+a request waits for a new paper, while the paper is downloaded, while the task waits behind another, and while it runs. "never mind", "forget it"
 and a stop with a reason ("stop, I sent the wrong file") work in the chat where you asked for the
 task.
 
@@ -236,6 +248,7 @@ or the token.
 |---|---|
 | "hello" | Your Zalo ID; a formatted answer and a file `sample.txt` that opens with its Vietnamese letters |
 | A `.pdf`, a `.docx`, a `.tex` and a `.zip`, one by one | `message.file.received` for each, `download at once` with the right size, and whether `after 600 s` still works |
+| The same files again, reading the console | The `host` of each file's address. Write it down: the bot accepts any public https host today, and the real one could be made the only one. `failed` for a good file can mean a redirect to plain http or to an address that is not public; the console line says which |
 | A file with words, if the app offers it | `with words: True` would mean the wait is not needed |
 | A pasted GitHub link, alone and with words | `holds a GitHub link: True` both times |
 | In a group, if the bot can join: a mention, a reply to the bot, a file | Which of them arrive, and whether `ZALO_BOT_NAME` was found |
@@ -246,10 +259,12 @@ or the token.
 |---|---|
 | `help` | The help text |
 | A `.pdf`, then `summarize this` within 20 seconds | "Got `...`", then a reply that names a summary, then the summary |
-| `check the references`, without a file | A reference check of the same paper |
+| `check the references`, without a file | "I'll start a reference check of `...`, the paper you sent last", and after about 20 seconds that task |
+| `check the references`, then a new `.pdf` within 20 seconds | A reference check of the new paper and none of the old one |
+| A `.pdf`, then a GitHub link within 20 seconds | "OK, I won't start on ...", then a review of the repository |
 | A `.pdf` and nothing else | "Got `...`", a review starting after about 20 seconds, progress updates, and the review as a `.txt` file |
 | `are you still there?` while it runs | Where the task stands |
-| A `.pdf`, then `stop` within 20 seconds | "OK, I won't start on ...", and no task |
+| A `.pdf`, then `stop` within 20 seconds | "Stopped. The review of ... will not start ...", and no task |
 | `stop` while a task runs | "Stopped the ...", and no result |
 | `stop, just summarize it` while a review runs | "Stopped the ... and started it again ...", then one summary and no review |
 | `re-review`, then the new version | A review that starts with what changed |
@@ -268,6 +283,7 @@ Write what happened, with the date, in [what has been tested](../tested.md).
 | "You're not on my allowlist ..." | Your Zalo ID is not in `ZALO_ALLOWED_USER_IDS`. | Send the ID in the message to the owner, who adds it and restarts the bot. |
 | No answer at all | The bot is not running, another program polls with the same token, the quota is used up, or you were refused less than an hour ago. | Read the console. |
 | "There's nothing I can read in that message ..." | A picture or voice message, or a file Zalo did not pass on. | Send the file as a `.zip`, or a GitHub link. |
-| "I couldn't download ..." | Zalo no longer serves the file. | Send it again. |
+| "I couldn't download ..." | Zalo no longer serves the file, or sent something that is not a file of that type. | Send it again. The owner reads the reason in the console. |
+| A task is about to start on an older paper | You wrote the request first, and the new file has not come yet. | Send the new file within 20 seconds, or say "stop". |
 | "The review of ... has ended, but Zalo refused to post all of the result here" | Zalo refused the text or the quota ran out. The number is Zalo's [error code](https://bot.zaloplatforms.com/docs/error-code/). | The owner reads the console. |
 | A review started, but you wanted something else | Your words came after the 20 seconds. | Say "stop, check the writing instead". |

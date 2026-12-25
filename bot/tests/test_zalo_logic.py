@@ -751,7 +751,8 @@ def test_a_reply_while_a_file_waits_knows_of_the_file_and_who_is_asking(patient)
 def test_the_fact_sheet_is_true_of_zalo():
     facts = chat_logic.fact_sheet(zalo_logic.PLATFORM)
     for true in ("There are no threads", "no discussion of a result", "no watching of papers", "no reactions that show",
-                 "20 seconds", "\"stop\" in that time means the task does not start"):
+                 "20 seconds", "\"stop\" in that time means the task does not start", "in case a new paper comes",
+                 "replaces that file"):
         assert true in facts
     assert "Reading along" not in facts                      # nothing to switch on: Zalo gives the bot no other messages
 
