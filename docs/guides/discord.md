@@ -279,6 +279,8 @@ It works in a DM and anywhere the bot answers your mention.
   the review of `paper.pdf`. No result will be posted, and I'm deleting my copy of the paper."),
   never a model's. A question ("can you cancel it?") stops nothing and is told how to. The state
   reaction of a stopped request is taken off.
+  - It also works before the task has started, while the bot is still getting the paper ready. If
+    you asked for more than one thing by then, "stop" ends all of them and names each.
   - "never mind", "forget it", and a stop with a reason ("stop the review, I uploaded the wrong
     file", "never mind, just kidding") stop it too, in the channel or DM where you asked for the
     task. Elsewhere they are ordinary words. Words after a stop word never start anything again,
@@ -288,13 +290,15 @@ It works in a DM and anywhere the bot answers your mention.
     the new note: an explicit request for a task or a focus, said where you asked for the task.
   - The bot's owner can stop other people's tasks with "stop" or "cancel" as the whole message:
     it stops the tasks asked for in the channel or DM where the owner says it, and "stop all"
-    stops every task. Each requester is told. An owner who is not on the allowlist can do this.
+    stops every task, the owner's own included. Both also reach papers that are still being
+    fetched. Each requester is told. An owner who is not on the allowlist can do this.
   - Outside the place you asked in, the bot does not name your paper: it says "your review".
   Seen live on 2026-12-25: stop while a task runs, "stop all", stop twice, stop with nothing
   running, stop after the result, a new request right after a stop, a restart with a new note,
   the reaction taken off. Unit tests only: the rules for words after a stop word, for the place
   and for the owner as they are now (changed after that run), stop while waiting behind another
-  requester and during a fetch.
+  requester and while a file is downloaded. After that change, also on 2026-12-25, "stop" was seen
+  live while a request was still being prepared: it never started, and the next request ran.
 - "who are you, is my paper safe with you?": what happens to a paper (the copy is deleted when
   the task ends; only allowlisted people can ask).
 - "can you find related work?": no, and what it can do instead.
@@ -661,14 +665,14 @@ Not verified:
 
 - everything that was changed after the last round of 2026-12-25 (unit tests only): the rules
   for words after a stop word, the place of a task and the owner's stop; a new version with
-  "re-review" in the thread; the reply in your language; a question about what the bot can do;
-  the length of a review; the one-line answer to a bare mention; the reworded fixed texts; the
-  tool policy and the lookup's bounds;
+  "re-review" in the thread; the length of a review; the one-line answer to a bare mention; the
+  reworded fixed texts; the tool policy and the lookup's bounds. Seen live since: a question about
+  what the bot can do, in English and in Vietnamese, each answered in its language;
 - the ⏳ and ⚠️ state reactions, reminders and the digest (unit tests only);
 - the writing check on Discord (unit tests only);
 - a result that is kept when the run writes a note after it (unit tests only);
-- stop while waiting behind another requester, during a fetch, or by the owner (unit tests
-  only: one test account could not arrange them);
+- stop while waiting behind another requester, while a repository is fetched, or by the owner
+  (unit tests only: one test account could not arrange them);
 - the summary of a long conversation and the cap (unit tests only);
 - a model failure told in plain words (unit tests only);
 - accepting a real collaborator invitation (unit tests only, with GitHub replaced by a fake);

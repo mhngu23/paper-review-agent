@@ -83,7 +83,8 @@ safety rules.
 
 While a task runs the bot shows where it stands: a reaction on your request and short
 progress updates in its thread. That, discussion and watched papers are on Discord and Slack
-only. You can ask it things in between ("are you still there?"), and "stop" ends your task. [What has been tested](docs/tested.md) says what was run live.
+only. You can ask it things in between ("are you still there?"). "stop" ends your task, and
+"stop, just summarize it" changes it. [What has been tested](docs/tested.md) says what was run live.
 
 It reads a `.pdf`, a `.docx`, a `.tex` file, a `.zip` of LaTeX source, or a GitHub link, public
 or private. A note in the same message, such as *"focus on whether the experiments support the

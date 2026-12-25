@@ -416,6 +416,8 @@ It works in a direct message, in a channel and in a thread.
   the review of `paper.pdf`. No result will be posted, and I'm deleting my copy of the paper."),
   never a model's. A question ("can you cancel it?") stops nothing and is told how to. The state
   reaction of a stopped request is taken off.
+  - It also works before the task has started, while the bot is still getting the paper ready. If
+    you asked for more than one thing by then, "stop" ends all of them and names each.
   - "never mind", "forget it", and a stop with a reason ("stop the review, I uploaded the wrong
     file", "never mind, just kidding") stop it too, in the channel or direct message where you asked for the
     task. Elsewhere they are ordinary words. Words after a stop word never start anything again,
@@ -425,7 +427,8 @@ It works in a direct message, in a channel and in a thread.
     the new note: an explicit request for a task or a focus, said where you asked for the task.
   - The bot's owner can stop other people's tasks with "stop" or "cancel" as the whole message:
     it stops the tasks asked for in the channel or direct message where the owner says it, and "stop all"
-    stops every task. Each requester is told. An owner who is not on the allowlist can do this.
+    stops every task, the owner's own included. Both also reach papers that are still being
+    fetched. Each requester is told. An owner who is not on the allowlist can do this.
   - Outside the place you asked in, the bot does not name your paper: it says "your review".
   Seen live on 2026-12-25: "stop all" while a task runs and "stop" with nothing running (the
   other cases ran on Discord, through the same code). Unit tests only: the rules for words after a stop word, for the place
@@ -792,8 +795,9 @@ Not verified live:
 
 - everything that was changed after the last round of 2026-12-25 (unit tests only): the rules
   for words after a stop word, the place of a task and the owner's stop; the reply in your
-  language; a question about what the bot can do; the length of a review; the one-line answer to
-  a bare mention; the reworded fixed texts; the tool policy and the lookup's bounds;
+  language; the length of a review; the
+  reworded fixed texts; the tool policy and the lookup's bounds. Seen live since: a question about
+  what the bot can do, the one-line answer to a bare mention, and "stop" during a review;
 - the ⏳ and ⚠️ state reactions, offers, deadlines, reminders and the digest (unit tests only).
   Progress updates, a discussion reply and the watched line were run on 2026-12-24: see
   [what has been tested](../tested.md);

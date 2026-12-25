@@ -250,7 +250,9 @@ Teams has no control words and no discussion, so that is every message without a
   again, unless they ask for a task or a focus ("stop, review only the introduction instead",
   "actually focus on the experiments"), which starts the task again on the same paper with the
   new note. The bot's owner can stop other people's tasks with "stop" as the whole message, in
-  the chat where they were asked for, or every task with "stop all"; each requester is told. A
+  the chat where they were asked for, or every task with "stop all"; each requester is told.
+  "stop" also works while the bot is still getting the paper ready, and ends everything you asked
+  for by then. A
   question ("can you cancel it?") stops nothing and is told how to. Unit tests only.
 - "who are you, is my paper safe with you?": what happens to a paper (the copy is deleted when
   the task ends; only allowlisted people can ask).

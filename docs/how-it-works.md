@@ -104,7 +104,9 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   a task runs, "stop all", stop twice, stop with nothing running, stop after the result, a new
   request right after a stop, and on Discord a restart with a new note. Unit tests only: all of
   it as it is now (the rule for words after a stop word, the place of a task, the owner's stop,
-  a failed delete, a forgotten link), and stop while waiting, during a fetch and on Teams.
+  a failed delete, a forgotten link), and stop while waiting, during a fetch and on Teams and
+  Zalo. After the change, also on 2026-12-25, a plain "stop" was seen live while a request was
+  being prepared (Discord) and during a review (Slack).
 - **Conversation reply.** A message that starts no task, is no control word and is not a
   discussion ("are you still there?", "can you cancel it?", "is my paper safe with you?") gets a reply
   of one to three sentences. The rule is in `decide` (`bot/chat_logic.py`). The small model is
