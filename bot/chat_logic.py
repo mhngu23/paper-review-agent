@@ -91,7 +91,7 @@ import asyncio
 import re
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable, Collection, Hashable, Sequence
@@ -120,6 +120,8 @@ QUEUE_FULL = "Too many papers are waiting right now, so I can't take another. Tr
 JUST_ENDED = "That one has just finished. The result is where you asked for it."
 # The requester asked while their paper is still being fetched or saved. {What} as in STOPPED_FETCHING.
 STILL_PREPARING = "{What} hasn't started yet. I'm still getting the paper ready for it."
+# The same request was stopped, where nothing was being fetched for it.
+NOT_STARTED = "Stopped. {What} will not start."
 
 # Stopping a task. The words are fixed, like a control word (GLOSSARY.md), and every reply below is
 # written from what the review queue did: a model never says that a task was stopped.
@@ -762,12 +764,25 @@ def safe_name(filename: str) -> str:
 
 
 @dataclass
-class _Preparing:
-    """A task request between "seen" and "queued"."""
-    action: Action
+class Preparing:
+    """One task request between "seen" and "queued". Each request has its own, and whoever prepares
+    it looks at this object, so a requester's other requests change nothing in it."""
+    action: Action               # its note and task may change until the job is queued
     label: str
-    stopped: bool = False
     place: str | None = None     # where it was asked for
+    tell: SendFn | None = None   # says something to its requester: that the owner stopped it
+    stands: str = STILL_PREPARING    # what its requester is told who asks for it; may hold {What}
+    fetching: bool = True        # a copy of the paper is being fetched for it
+    stopped: bool = False
+    changed: asyncio.Event = field(default_factory=asyncio.Event)    # it was stopped or got another note
+
+    def stop(self) -> None:
+        self.stopped = True
+        self.changed.set()
+
+    def renote(self, note: str, task: str | None = None) -> None:
+        self.action.note, self.action.task = note, task or self.action.task
+        self.changed.set()
 
 
 class Handler:
@@ -782,9 +797,9 @@ class Handler:
         # requester -> (link, note, place) awaiting an invitation; place is where the link was sent
         self.pending: dict[str, tuple[object, str | None, str | None]] = {}
         self.last_review: dict[str, str] = {}         # requester -> text of the last successful review
-        # requester -> the task request that is being prepared (the paper is fetched, nothing is
-        # queued yet), so that it can be stopped or given a new note before it starts
-        self.preparing: dict[str, _Preparing] = {}
+        # requester -> their task requests that are being prepared (the paper is fetched, nothing is
+        # queued yet), oldest first, so that each can be stopped or given a new note before it starts
+        self.preparing: dict[str, list[Preparing]] = {}
         # requester -> ("finished" | "stopped", task, label, when, place): what their last task came to
         self.recent: dict[str, tuple[str, str, str, float, str | None]] = {}
         # place -> the summary of the older part of its conversation; in memory only
@@ -802,15 +817,31 @@ class Handler:
     def has_task(self, uid: str) -> bool:
         """True if uid has a task that is running, waiting or still being prepared (its paper is
         fetched and nothing is queued yet), for `decide` (own_task)."""
-        prep = self.preparing.get(uid)
-        return self.queue.standing(uid) is not None or (prep is not None and not prep.stopped)
+        return self.queue.standing(uid) is not None or bool(self.being_prepared(uid))
+
+    def being_prepared(self, uid: str) -> list[Preparing]:
+        """The requests of uid that are being prepared and were not stopped, oldest first."""
+        return [prep for prep in self.preparing.get(uid, ()) if not prep.stopped]
+
+    def prepare(self, uid: str, prep: Preparing) -> Preparing:
+        """Register a request that is being prepared. Whoever does so calls `prepared` when it is
+        handed on or given up, and does nothing more for it once `prep.stopped` is set."""
+        self.preparing.setdefault(uid, []).append(prep)
+        return prep
+
+    def prepared(self, uid: str, prep: Preparing) -> None:
+        left = [other for other in self.preparing.get(uid, ()) if other is not prep]
+        if left:
+            self.preparing[uid] = left
+        else:
+            self.preparing.pop(uid, None)
 
     def task_here(self, uid: str, place: str | None) -> bool:
-        """True if uid's task (running, waiting or being fetched) was asked for in this place,
+        """True if a task of uid (running, waiting or being fetched) was asked for in this place,
         for `decide`; also True when they have none, which `decide` learns from own_task."""
-        standing, prep = self.queue.standing(uid), self.preparing.get(uid)
-        asked_in = standing.place if standing else prep.place if prep else None
-        return same_place(asked_in, place)
+        standing = self.queue.standing(uid)
+        tasks = [standing] * (standing is not None) + self.being_prepared(uid)
+        return not tasks or any(same_place(task.place, place) for task in tasks)
 
     async def owner_only(self, uid: str, text: str | None, *, attached: bool = False, bot_name: str | None = None,
                          place: str | None = None) -> str | None:
@@ -1005,7 +1036,7 @@ class Handler:
         # Read beside the fetch, so the first reply does not wait for it.
         talk = asyncio.ensure_future(self._talk(conversation if replies.model_written() else None, channel_at))
         label = action.link.label if action.kind == "fetch" else files[action.file].filename
-        prep = self.preparing.setdefault(uid, _Preparing(action, label, place=place))
+        prep = self.prepare(uid, Preparing(action, label, place, tell=send))
         choice = None
         if action.task == core.tasks.DEFAULT:
             # The review may only be a guess: the note's words named no task ("sumarize this pls",
@@ -1014,15 +1045,14 @@ class Handler:
             choice = asyncio.ensure_future(self._choose(action))
         job = None
         try:
-            job = await self._job(uid, action, files, send, deliver, said=said, previous=previous,
+            job = await self._job(uid, prep, files, send, deliver, said=said, previous=previous,
                                   on_state=on_state, on_progress=on_progress, on_link=on_link,
                                   before_fetch=before_fetch, on_access_needed=on_access_needed, place=place,
                                   choice=choice)
         finally:
             if choice is not None and not choice.done():
                 choice.cancel()                       # no job came of it: nothing waits for the answer
-            if self.preparing.get(uid) is prep:
-                del self.preparing[uid]
+            self.prepared(uid, prep)
             if job is None:
                 talk.cancel()
                 core.report(on_state, core.DROPPED)
@@ -1094,14 +1124,16 @@ class Handler:
         when the message asks about stopping it), or how to send a paper. The paper of the task
         is named only in the place it was asked in (place); elsewhere it is "your review"."""
         standing = self.queue.standing(uid)
-        prep = self.preparing.get(uid)
+        preparing = self.being_prepared(uid)
         if standing:
             stands = where_it_stands(standing, same_place(standing.place, place))
-        elif prep is not None and not prep.stopped:
+        elif preparing:
+            prep = preparing[-1]
             what = _what(prep.action.task, prep.label, same_place(prep.place, place))
-            stands = STILL_PREPARING.format(What=what[0].upper() + what[1:])
-        else:
-            stands = JUST_ENDED if action.own_task else None
+            stands = prep.stands.format(What=what[0].upper() + what[1:])
+        else:                                         # finished, and not a fetch that failed meanwhile
+            finished = self.recent.get(uid, ("",))[0] == "finished"
+            stands = JUST_ENDED if action.own_task and finished else None
         if not action.note and stands:
             return stands
         turns = await self._talk(conversation, channel_at)
@@ -1111,7 +1143,7 @@ class Handler:
         if not action.note and (not turns or channel_at is not None):
             return self.platform.how
         fallback = stands or self.platform.how
-        busy = standing is not None or prep is not None
+        busy = standing is not None or bool(preparing)
         if stands and busy and action.note and STOP_ASKED.search(action.note):
             fallback = f"{HOW_TO_STOP} {stands}"
         said_before = await self.told(where, turns, context.small_tokens())
@@ -1129,14 +1161,21 @@ class Handler:
         is taken out, a running one is ended. With a new note the task is started again (or,
         while it waits, just given the note). Other words after a stop word start nothing.
 
+        A soft word and a new note are about what was asked for in this place only.
+
         The bot's owner, with no task of their own, stops other people's: "stop" or "cancel" as
-        the whole message stops every task that was asked for in this place, "stop all" every
-        task there is; each requester is told. A soft word never touches someone else's task.
+        the whole message stops every task that was asked for in this place. The owner's "stop all"
+        stops every task there is, also beside one of their own. Both reach requests that are
+        still being prepared; each requester is told. A soft word never touches someone else's task.
 
         Nothing is said to be stopped that was not, and a paper is named only in the place its
         task was asked in."""
         kind, new = word
-        prep, mine = self.preparing.get(uid), self.queue.standing(uid)
+        here_only = kind in ("mine", "restart")
+        preps = [p for p in self.being_prepared(uid) if not here_only or same_place(p.place, place)]
+        mine = self.queue.standing(uid)
+        if mine is not None and here_only and not same_place(mine.place, place):
+            mine = None
 
         def text(fixed: str, task: str, label: str, asked_in: str | None, theirs: bool = False, **more) -> str:
             what = _what(task, label, same_place(asked_in, place), theirs)
@@ -1147,31 +1186,50 @@ class Handler:
 
         if kind == "restart":
             task = None if core.tasks.names_none(new) else core.tasks.choose(new)
-            if prep is not None and not prep.stopped:
-                prep.action.note, prep.action.task = new, task or prep.action.task
-                return text(RENOTED, prep.action.task, prep.label, prep.place, note=new)
-            standing = self.queue.refocus(uid, new, task)
+            # The queue first: a request beside a job of the same requester will be refused.
+            standing = self.queue.refocus(uid, new, task) if mine is not None else None
             if standing is not None:
                 return text(RESTARTED if standing.running else RENOTED, standing.task, standing.label,
                             standing.place, note=new)
-        elif prep is not None and not prep.stopped:
-            prep.stopped = True
-            remember("stopped", prep.action.task, prep.label, prep.place)
-            return text(STOPPED_FETCHING, prep.action.task, prep.label, prep.place)
-        elif mine is not None:
-            for stopped in await self.queue.stop(uid):
-                remember("stopped", stopped.task, stopped.label, stopped.place)
-                fixed = STOPPED_WAITING if not stopped.was_running else STOPPED_RUNNING if stopped.ended else STOPPING
-                hint = HOW_TO_RESTART if kind == "mine" and _MAYBE_A_NOTE.match(new) else ""
-                return text(fixed, stopped.task, stopped.label, stopped.place) + hint
-        elif kind in ("stop", "all") and self.queue.has_jobs():
-            if uid not in self.owners:
-                return NOT_YOURS
-            done = await self.queue.stop(None, everything=kind == "all", by_other=True, place=place)
-            if done:
-                return " ".join(text(STOPPED_OTHERS, s.task, s.label, s.place, theirs=True) for s in done)
-            if kind == "stop" and place is not None and self.queue.has_jobs():
-                return NOT_HERE
+            if preps:
+                prep = preps[-1]
+                prep.renote(new, task)
+                return text(RENOTED, prep.action.task, prep.label, prep.place, note=new)
+        else:
+            said = []
+            for prep in preps:                        # all of them before anything is awaited
+                prep.stop()
+                remember("stopped", prep.action.task, prep.label, prep.place)
+                said.append(text(STOPPED_FETCHING if prep.fetching else NOT_STARTED, prep.action.task, prep.label,
+                                 prep.place))
+            owner = uid in self.owners
+            others = [p for who in self.preparing if who != uid for p in self.being_prepared(who)]
+            busy = bool(others) or self.queue.has_jobs()      # before anything is stopped
+            theirs = []
+            if owner and (kind == "all" or (kind == "stop" and not said and mine is None)):
+                theirs = [p for p in others if kind == "all" or place is None or p.place == place]
+                for prep in theirs:
+                    prep.stop()
+            if mine is not None:
+                for stopped in await self.queue.stop(uid):
+                    remember("stopped", stopped.task, stopped.label, stopped.place)
+                    fixed = (STOPPED_WAITING if not stopped.was_running else
+                             STOPPED_RUNNING if stopped.ended else STOPPING)
+                    said.append(text(fixed, stopped.task, stopped.label, stopped.place))
+            if said and kind == "mine" and _MAYBE_A_NOTE.match(new):
+                said[-1] += HOW_TO_RESTART
+            if kind == "all" and owner or (kind in ("stop", "all") and not said and mine is None and busy):
+                if not owner:
+                    return NOT_YOURS
+                for prep in theirs:
+                    await self._tell_stopped(prep)
+                    said.append(text(STOPPED_OTHERS, prep.action.task, prep.label, prep.place, theirs=True))
+                done = await self.queue.stop(None, everything=kind == "all", by_other=True, place=place)
+                said += [text(STOPPED_OTHERS, s.task, s.label, s.place, theirs=True) for s in done]
+                if not said and kind == "stop" and place is not None:
+                    return NOT_HERE
+            if said:
+                return " ".join(said)
         # Nothing was stopped: say what is true instead.
         what, task, label, when, asked_in = self.recent.get(uid, ("", "", "", 0.0, None))
         if what and time.monotonic() - when <= RECENT_SECONDS:
@@ -1180,22 +1238,27 @@ class Handler:
             return NOTHING_TO_STOP + text(STOPPED_BEFORE, task, label, asked_in)
         return NOTHING_TO_STOP
 
-    async def _job(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
+    @staticmethod
+    async def _tell_stopped(prep: Preparing) -> None:
+        """Tell the requester of a request that was being prepared that the owner stopped it."""
+        try:
+            if prep.tell is not None:
+                await prep.tell(core.STOPPED_BY_OWNER.format(noun=core.tasks.get(prep.action.task).noun))
+        except Exception as e:
+            core.log(f"could not tell a requester that their request was stopped: {type(e).__name__}: {e}")
+
+    async def _job(self, uid: str, prep: Preparing, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                    said: str | None, previous, on_state: core.StateFn | None,
                    on_progress: core.ProgressFn | None, on_link, before_fetch, on_access_needed,
                    place: str | None = None, choice: Awaitable | None = None):
         """Get the paper of a task and give the job to the review queue. Returns (label, jobs
         ahead, the review to compare with), or None when the requester was told why there is no
-        job. choice: the task choice that is being made meanwhile (`_choose`), which sets the
+        job. prep: the request; once it is stopped nothing more is said or done for it.
+        choice: the task choice that is being made meanwhile (`_choose`), which sets the
         action's task; it is awaited once the paper is here, before the job is queued."""
+        action = prep.action
         note, link, task = action.note, action.link, action.task
         inbox = core.new_inbox()
-
-        def stopped() -> bool:
-            """"stop" came while the paper was fetched: nothing more is said or done for this request."""
-            prep = self.preparing.get(uid)
-            return prep is not None and prep.action is action and prep.stopped
-
         if action.kind == "review":
             paper = files[action.file]
             path, label = inbox / safe_name(paper.filename), paper.filename
@@ -1206,7 +1269,7 @@ class Handler:
                     path.write_bytes(paper.content)
             except Exception:                         # e.g. the message was deleted: keep no partial copy
                 core.discard(inbox)
-                if stopped():
+                if prep.stopped:
                     return None
                 raise
         else:
@@ -1216,7 +1279,7 @@ class Handler:
                 path = await asyncio.to_thread(self.fetch, link, inbox, requester_is_owner=uid in self.owners)
             except core.SourceError as e:
                 core.discard(inbox)
-                if stopped():
+                if prep.stopped:
                     return None
                 needs_access = isinstance(e, core.AccessNeeded)
                 if needs_access and on_access_needed is not None:
@@ -1242,7 +1305,7 @@ class Handler:
                 self.recent[uid] = ("finished", result.task, label, time.monotonic(), place)
             await deliver(label, result)
 
-        if stopped():
+        if prep.stopped:
             core.discard(inbox)
             return None
         note, task = action.note, action.task         # a new note may have come meanwhile

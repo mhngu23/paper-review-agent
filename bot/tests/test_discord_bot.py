@@ -2372,6 +2372,55 @@ def test_stop_in_the_thread_of_a_running_task_ends_it_and_takes_the_reaction_off
     play(scene)
 
 
+class SlowAttachment(Attachment):
+    """An attachment whose download ends when `gate` is set, with an error when `fails`."""
+
+    def __init__(self, filename, fails=False):
+        super().__init__(filename)
+        self.gate, self.fails = asyncio.Event(), fails
+
+    async def save(self, path):
+        await self.gate.wait()
+        if self.fails:
+            raise RuntimeError("message deleted")
+        await super().save(path)
+
+
+@pytest.mark.parametrize("later_fails, stopped_first, stopped_last", [
+    (True, True, False),        # stopped, then a second request fails: the first stays stopped
+    (False, True, True),        # stopped, then a second request: that one can be stopped too
+    (True, False, True)])       # a second request fails: the first can still be stopped
+def test_stop_holds_for_each_request_whose_paper_is_being_downloaded(env, later_fails, stopped_first, stopped_last):
+    async def scene(world, ch):
+        async def begin(text, paper):
+            asking = asyncio.ensure_future(world.handler.handle(ch.post(ALICE, text, attachments=[paper])))
+            await settle()
+            return asking
+
+        async def finish(paper, asking):
+            paper.gate.set()
+            await asyncio.gather(asking, return_exceptions=True)
+
+        async def stop():
+            said = (await world.send(ch.post(ALICE, "stop"))).said
+            assert len(said) == 1 and "will not start" in said[0]
+
+        a, b = SlowAttachment("a.pdf"), SlowAttachment("b.pdf", fails=later_fails)
+        first = await begin("review this", a)
+        if stopped_first:
+            await stop()
+        second = await begin("summarize this", b)
+        if later_fails:
+            await finish(b, second)
+        if stopped_last:
+            await stop()
+        await finish(a, first)
+        await finish(b, second)
+        await world.finish()
+        assert world.reviews == []
+    play(scene)
+
+
 # ---------- round 3, item 1: a new version sent in the review's thread with "re-review" ----------
 
 def test_a_new_version_sent_in_the_reviews_thread_with_re_review_is_compared_with_the_review_there(env):

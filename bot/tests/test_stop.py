@@ -584,3 +584,132 @@ def test_cancel_drops_the_waiting_link_and_a_later_done_starts_nothing(platform,
         await handler.handle("alice", "done", [], [], say, deliver, place="c1")
         assert len(fetched) == 1 and said[-1] == platform.nothing_waiting
     asyncio.run(go())
+
+
+# ---------- several requests being prepared (review of the zalo branch, findings 1 and 13, "stop all") ----------
+
+class SlowPaper(Paper):
+    """A paper whose download ends when `gate` is set, with an error when `fails`."""
+
+    def __init__(self, filename, fails=False):
+        super().__init__(filename)
+        self.gate, self.fails = asyncio.Event(), fails
+
+    async def save(self, path):
+        await self.gate.wait()
+        if self.fails:
+            raise RuntimeError("gone")
+        path.write_bytes(self.content)
+
+
+async def begin(world, uid, text, paper, place=None):
+    """Send a request and let it get to its download."""
+    asking = asyncio.ensure_future(world.send(uid, text, [paper], place=place))
+    await asyncio.sleep(0.01)
+    return asking
+
+
+async def ended(*asking):
+    for paper, request in asking:
+        paper.gate.set()
+        await asyncio.gather(request, return_exceptions=True)
+
+
+@PLATFORMS
+def test_a_stopped_request_stays_stopped_when_a_later_one_fails(platform, play):
+    async def scene(world):
+        a, b = SlowPaper("a.pdf"), SlowPaper("b.pdf", fails=True)
+        first = await begin(world, "alice", "review this", a)
+        assert (await world.send("alice", "stop"))[0].startswith("Stopped. The review of `a.pdf` will not start")
+        second = await begin(world, "alice", "summarize this", b)
+        await ended((b, second), (a, first))
+        assert world.notes == [] and not world.handler.queue.has_jobs()
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_a_new_request_after_a_stopped_one_can_be_stopped_too(platform, play):
+    async def scene(world):
+        a, b = SlowPaper("a.pdf"), SlowPaper("b.pdf")
+        first = await begin(world, "alice", "review this", a)
+        await world.send("alice", "stop")
+        second = await begin(world, "alice", "summarize this", b)
+        said = await world.send("alice", "stop")
+        assert len(said) == 1 and said[0].startswith("Stopped. The summary of `b.pdf` will not start")
+        await ended((a, first), (b, second))
+        assert world.notes == [] and not world.handler.queue.has_jobs()
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_a_request_can_still_be_stopped_after_another_one_failed(platform, play):
+    async def scene(world):
+        a, b = SlowPaper("a.pdf"), SlowPaper("b.pdf", fails=True)
+        first = await begin(world, "alice", "review this", a)
+        second = await begin(world, "alice", "summarize this", b)
+        await ended((b, second))
+        assert (await world.send("alice", "stop"))[0].startswith("Stopped. The review of `a.pdf` will not start")
+        await ended((a, first))
+        assert world.notes == [] and not world.handler.queue.has_jobs()
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_stop_ends_every_request_and_the_running_task_and_names_each(platform, play):
+    async def scene(world):
+        await world.send("alice", "", [Paper("run.pdf")])
+        await world.running.wait()
+        a, b = SlowPaper("a.pdf"), SlowPaper("b.pdf")
+        first, second = await begin(world, "alice", "review it", a), await begin(world, "alice", "summarize it", b)
+        said, = await world.send("alice", "stop")
+        assert all(name in said for name in ("`run.pdf`", "`a.pdf`", "`b.pdf`"))
+        await ended((a, first), (b, second))
+        assert world.ended_runs == 1 and world.notes == [None] and world.delivered == []
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_the_softer_words_stop_only_what_was_asked_for_in_that_place(platform, play):
+    async def scene(world):
+        await world.send("alice", "", [Paper("run.pdf")], place="dm")
+        await world.running.wait()
+        a = SlowPaper("a.pdf")
+        first = await begin(world, "alice", "review it", a, place="channel")
+        said, = await world.send("alice", "never mind", place="channel")
+        assert "`a.pdf`" in said and "your review" not in said
+        await ended((a, first))
+        assert world.ended_runs == 0 and world.handler.queue.standing("alice").running
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_the_owners_stop_reaches_requests_that_are_still_being_fetched(platform, play):
+    async def scene(world):
+        a, b, c = SlowPaper("a.pdf"), SlowPaper("b.pdf"), SlowPaper("c.pdf")
+        first = await begin(world, "alice", "review it", a, place="dm-alice")
+        second = await begin(world, "bob", "summarize it", b, place="channel")
+        assert await world.send("olga", "stop", place="elsewhere") == [chat_logic.NOT_HERE]
+        assert await world.send("mallory", "stop all", place="channel") == [chat_logic.NOT_YOURS]
+        said = await world.send("olga", "stop", place="channel")
+        assert said == ["The bot's owner stopped this summary before it finished, so there is no result.",
+                        "Stopped the summary of `b.pdf`, which someone else had asked for. I've told them."]
+        mine = await begin(world, "olga", "review it", c, place="channel")
+        told, answer = await world.send("olga", "stop all", place="channel")
+        assert "The bot's owner stopped this review" in told
+        assert "The review of `c.pdf` will not start" in answer and "Stopped a review, which someone else" in answer
+        assert "a.pdf" not in answer and "b.pdf" not in answer
+        await ended((a, first), (b, second), (c, mine))
+        assert world.notes == [] and not world.handler.queue.has_jobs()
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_a_task_that_never_ran_is_not_said_to_have_finished(platform, play):
+    async def scene(world):
+        async def say(text):
+            world.said.append(text)
+        # the task was there when the message was decided on, and its fetch has failed since
+        action = chat_logic.Action("converse", "is it done?", own_task=True)
+        await world.handler.carry_out("alice", action, [], say, None, said="is it done?")
+        assert world.said == [platform.how]
+    play(platform, scene)
