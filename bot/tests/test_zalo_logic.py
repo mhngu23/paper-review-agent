@@ -202,7 +202,8 @@ def test_a_question_that_asks_for_no_task_is_answered_and_is_not_the_note(env):
         await world.text("how long does it take?")
         await world.settle()
         assert only(world)["note"] is None
-        assert world.said().count(zalo_logic.HOW) == 2
+        assert world.said()[0] == zalo_logic.HOW
+        assert "The review of `p.pdf` hasn't started yet. I'm waiting a moment for your note." in world.said()
     play(scene)
 
 
@@ -238,7 +239,7 @@ def test_stop_before_the_task_starts_really_keeps_it_from_starting(patient):
         await world.file()
         await world.text("stop")
         await world.settle()
-        assert world.runs == [] and world.said()[-1] == zalo_logic.NOT_STARTED.format(what="`p.pdf`")
+        assert world.runs == [] and world.said()[-1].startswith("Stopped. The review of `p.pdf` will not start")
     play(scene)
 
 
@@ -489,7 +490,7 @@ def test_any_stop_word_drops_a_file_that_waits_for_its_note(patient, words):
         await world.file()
         await world.text(words)
         await world.settle()
-        assert world.runs == [] and "won't start" in world.said()[-1]
+        assert world.runs == [] and "will not start" in world.said()[-1]
         await world.text("summarize it")                     # the dropped file is not the paper sent last
         await world.settle()
         assert world.runs == [] and world.said()[-1] == zalo_logic.NEEDS_PAPER
@@ -512,7 +513,7 @@ def test_stop_in_another_chat_drops_the_waiting_file_and_does_not_name_it_there(
         assert world.front.held
         await world.text("@Bot Research stop", chat="g", group=True)
         await world.settle()
-        assert world.runs == [] and "won't start" in world.said("g")[-1]
+        assert world.runs == [] and "will not start" in world.said("g")[-1]
         assert "secret" not in " ".join(world.said("g"))
     play(scene)
 
@@ -525,7 +526,8 @@ def test_stop_ends_a_running_task_and_the_file_that_waits_beside_it(patient):
         await world.text("stop")
         await world.settle()
         assert len(world.runs) == 1 and not any("ready for" in text for text in world.said("g"))
-        assert "`p.pdf`" in world.said()[-2] and world.said()[-1].startswith("Stopped your review.")
+        assert "The review of `p.pdf` will not start" in world.said()[-1]
+        assert "Stopped your review." in world.said()[-1]
     play(scene)
 
 
@@ -710,7 +712,7 @@ def test_stop_does_not_wait_for_the_model_that_reads_earlier_words(patient):
         await world.file()
         await world.text("bạn tóm tắt bài này được không?")
         await world.text("stop")
-        assert world.said()[-1] == zalo_logic.NOT_STARTED.format(what="`p.pdf`")
+        assert world.said()[-1].startswith("Stopped. The review of `p.pdf` will not start")
         await asyncio.wait_for(world.tasks[0], 1)
         assert not world.runs
         world.tasks[1].cancel()
@@ -742,7 +744,7 @@ def test_a_reply_while_a_file_waits_knows_of_the_file_and_who_is_asking(patient)
         assert kind == "talk" and "bot: Got `p.pdf`." in prompt and '<requester_message from="Alice">' in prompt
         await world.text("stop")
         await world.text("so what happens now?")
-        assert "bot: OK, I won't start on `p.pdf`." in seen[-1][1]
+        assert "bot: Stopped. The review of `p.pdf` will not start" in seen[-1][1]
     play(scene)
 
 
@@ -752,6 +754,209 @@ def test_the_fact_sheet_is_true_of_zalo():
                  "20 seconds", "\"stop\" in that time means the task does not start"):
         assert true in facts
     assert "Reading along" not in facts                      # nothing to switch on: Zalo gives the bot no other messages
+
+
+# ---------- words before a paper, a paper that replaces another, and stop (review of 2026-12-25) ----------
+
+WAITS = "I'll start a reference check of `a.pdf`, the paper you sent last"
+
+
+async def reviewed(world, name="a.pdf"):
+    """A paper that was reviewed before the scene begins."""
+    await world.file(name)
+    await world.text("review it")
+    await world.settle()
+    world.runs.clear()
+    world.zalo.sent.clear()
+
+
+def test_a_request_before_a_new_file_is_for_that_file_also_when_an_earlier_paper_is_known(patient):
+    async def scene(world):
+        await reviewed(world)
+        await world.text("check the references")
+        assert world.runs == [] and world.said()[-1].startswith(WAITS)
+        await world.file("b.pdf")
+        await world.settle()
+        assert (only(world)["paper"], only(world)["task"], only(world)["note"]) == (
+            "b.pdf", "references", "check the references")
+        assert not any("a.pdf" in text for text in world.said()[1:])
+    play(scene)
+
+
+@pytest.mark.parametrize("words", ["", "here it is: "])
+def test_a_request_before_a_new_link_is_for_that_link(patient, words):
+    async def scene(world):
+        await reviewed(world)
+        await world.text("check the references")
+        await world.text(f"{words}{LINK}")
+        await world.settle()
+        assert (only(world)["paper"], only(world)["task"]) == ("repo.zip", "references")
+    play(scene)
+
+
+def test_a_request_with_no_new_paper_starts_on_the_paper_sent_last_after_the_wait(env):
+    async def scene(world):
+        await reviewed(world)
+        await world.text("check the references")
+        assert not world.runs
+        await world.settle()
+        assert (only(world)["paper"], only(world)["task"]) == ("a.pdf", "references")
+    play(scene)
+
+
+@pytest.mark.parametrize("words", ["stop", "never mind"])
+def test_stop_takes_back_a_request_that_waits_for_a_new_paper(patient, words):
+    async def scene(world):
+        await reviewed(world)
+        await world.text("check the references")
+        await world.text("are you still there?")
+        assert "hasn't started yet" in world.said()[-1] and "new paper" in world.said()[-1]
+        await world.text(words)
+        await world.settle()
+        assert world.runs == [] and world.said()[-1] == "Stopped. The reference check of `a.pdf` will not start."
+        await world.file("b.pdf")
+        await world.text("review it")
+        await world.settle()
+        assert only(world)["task"] == "review"
+    play(scene)
+
+
+def test_another_request_in_that_wait_replaces_the_first(env):
+    async def scene(world):
+        await reviewed(world)
+        await world.text("check the references")
+        await world.text("summarize it instead")
+        assert "It will run with your new note" in world.said()[-1]
+        await world.settle()
+        assert only(world)["task"] == "summarize"
+    play(scene)
+
+
+def test_a_file_that_is_refused_keeps_the_request_for_the_next_one(patient):
+    async def scene(world):
+        await reviewed(world)
+        await world.text("check the references")
+        await world.file("b.pptx")
+        await world.settle()
+        assert world.runs == []
+        await world.file("b.pdf")
+        await world.settle()
+        assert (only(world)["paper"], only(world)["task"]) == ("b.pdf", "references")
+    play(scene)
+
+
+@pytest.mark.parametrize("text, note", [(f"wrong file, use {LINK}", "wrong file, use"), (LINK, None),
+                                        (f"stop, wrong file. {LINK} summarize it", None)])
+def test_a_link_sent_while_a_file_waits_replaces_the_file(patient, text, note):
+    async def scene(world):
+        await world.file("wrong.pdf")
+        await world.text(text)
+        await world.settle()
+        assert only(world)["paper"] == "repo.zip"
+        assert "`wrong.pdf`" in world.said()[1] and "`alice/paper`" in world.said()[1]
+        assert "summarize" in text or only(world)["note"] == note
+    play(scene)
+
+
+def test_a_request_while_the_file_is_downloaded_is_its_new_task(env):
+    async def scene(world):
+        gate = slow_download(world)
+        await world.file("a.pdf")
+        await world.text("review it")
+        await world.text("check the references")
+        assert world.said()[-1].startswith("The reference check of `a.pdf` hasn't started yet. It will run with")
+        gate.set()
+        await world.settle()
+        assert only(world)["task"] == "references" and len(world.zalo.downloads) == 1
+    play(scene)
+
+
+def test_a_file_sent_again_is_used_for_what_was_asked_of_the_one_that_could_not_be_had(env):
+    async def scene(world):
+        await reviewed(world)
+        world.zalo.stored.clear()
+        await world.text("check the references")
+        await world.settle()
+        assert world.said()[-1] == zalo_logic.CANT_DOWNLOAD.format(name="a.pdf")
+        await world.file("a.pdf")
+        await world.settle()
+        assert only(world)["task"] == "references"
+    play(scene)
+
+
+def test_stop_ends_everything_also_when_zalo_refuses_the_answer(patient):
+    async def scene(world):
+        gate = slow_download(world)
+        await world.file("a.pdf")
+        await world.text("review it")
+        await world.file("b.pdf")
+        await world.file("c.pdf", chat="other")
+        world.zalo.refuse_message = 500
+        await world.text("stop")
+        world.zalo.refuse_message = None
+        gate.set()
+        await world.settle()
+        assert world.runs == [] and not world.front.held
+    play(scene)
+
+
+def test_stop_reaches_a_link_while_the_model_reads_the_words_before_it(patient):
+    async def slow(prompt):
+        await asyncio.sleep(0.1)
+        return "review"
+    small_model(patient, {"task": slow})
+
+    async def scene(world):
+        await world.text("could you focus on the method section?")
+        await world.give(update("link", link_url=LINK, caption=""))
+        await world.text("stop")
+        assert world.said()[-1] == "Stopped. The review of `alice/paper` will not start."
+        await world.settle()
+        assert world.runs == []
+    play(scene)
+
+
+@pytest.mark.parametrize("on_the_list", [True, False])
+def test_the_owners_stop_all_reaches_files_and_requests_that_wait(patient, on_the_list):
+    patient.setenv("ZALO_ALLOWED_USER_IDS", "alice,bob" + ",owner" * on_the_list)
+
+    async def scene(world):
+        await reviewed(world)
+        await world.text("check the references")
+        await world.file("b.pdf", uid="bob")
+        await world.text("stop all", uid="owner")
+        await world.settle()
+        assert world.runs == []
+        assert world.said("owner") == [
+            "Stopped a reference check, which someone else had asked for. I've told them. "
+            "Stopped a review, which someone else had asked for. I've told them."]
+        assert "The bot's owner stopped this reference check" in world.said()[-1]
+        assert "The bot's owner stopped this review" in world.said("bob")[-1]
+    play(scene)
+
+
+@pytest.mark.parametrize("name, content, taken", [
+    ("p.pdf", b'{"error": "expired"}', False), ("p.docx", b"<Error>AccessDenied</Error>", False),
+    ("p.zip", b"%PDF-1.4", False), ("p.pdf", b"\n%PDF-1.7 x", True), ("p.zip", b"PK\x03\x04", True),
+    ("p.docx", b"PK\x03\x04", True), ("p.tex", b"\\documentclass{article}", True)])
+def test_what_is_no_paper_by_its_first_bytes_could_not_be_downloaded(env, name, content, taken):
+    async def scene(world):
+        await world.file(name, content=content)
+        await world.settle()
+        assert len(world.runs) == taken
+        assert taken or world.said()[-1] == zalo_logic.CANT_DOWNLOAD.format(name=name)
+    play(scene)
+
+
+def test_a_result_zalo_refused_is_kept_as_refused(env):
+    async def scene(world):
+        world.zalo.allow = zalo_logic.RESULT_REFUSED.format(noun="review", label="alice/paper", code=423)
+        world.zalo.refuse_message = 423
+        await world.text(LINK)
+        await world.settle()
+        kept = " ".join(turn.text for turn in world.front.handler.memory.turns("alice"))
+        assert "posted 20" not in kept and world.zalo.allow in kept
+    play(scene)
 
 
 # ---------- posting a result ----------
