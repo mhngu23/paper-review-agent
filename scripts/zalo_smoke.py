@@ -26,7 +26,6 @@ import time
 import urllib.parse
 from pathlib import Path
 
-import aiohttp
 from dotenv import load_dotenv
 
 REPO = Path(__file__).resolve().parent.parent
@@ -75,7 +74,7 @@ async def fetched(zalo: zalo_bot.Zalo, file: zalo_logic.Shared, after: int = 0) 
 
 
 async def run(token: str, args: argparse.Namespace) -> int:
-    async with aiohttp.ClientSession() as session:
+    async with zalo_bot.open_session() as session:
         zalo = zalo_bot.Zalo(session, token)
         if not await zalo_bot.ready_to_poll(zalo, delete_webhook=False):
             return 1

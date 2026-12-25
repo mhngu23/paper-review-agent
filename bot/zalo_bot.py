@@ -21,6 +21,7 @@ Written from Zalo's documentation; unit tests only, not run against Zalo.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
 import sys
@@ -28,6 +29,7 @@ import urllib.parse
 from pathlib import Path
 
 import aiohttp
+from aiohttp.abc import AbstractResolver
 from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -40,6 +42,49 @@ API = "https://bot-api.zaloplatforms.com"
 POLL_SECONDS = 30          # how long Zalo holds a poll open when there is no update
 CALL_SECONDS = 30
 FILE_SECONDS = 120         # an upload or a download
+MOST_REDIRECTS = 5         # of one download
+
+
+def is_public(address: str) -> bool:
+    """False for an IP address of this PC or its own network (loopback, private, link-local)."""
+    ip = ipaddress.ip_address(address)
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_global and not ip.is_multicast
+
+
+class PublicNames(AbstractResolver):
+    """Looks host names up for the session, and refuses a name that stands for an address of the
+    own network. The check is made on the very addresses that are connected to. Zalo's API is left
+    out: its address is fixed here, and a local proxy may answer for it."""
+
+    def __init__(self, names: AbstractResolver | None = None) -> None:
+        self._names = names or aiohttp.DefaultResolver()
+
+    async def resolve(self, host: str, port: int = 0, family=0) -> list:
+        found = await self._names.resolve(host, port, family)
+        if host != urllib.parse.urlsplit(API).hostname and not all(is_public(one["host"]) for one in found):
+            raise OSError("the host has an address that is not public")
+        return found
+
+    async def close(self) -> None:
+        await self._names.close()
+
+
+def open_session() -> aiohttp.ClientSession:
+    """The HTTP session for `Zalo`. Call it in a running event loop."""
+    return aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=PublicNames()))
+
+
+def _refused_address(url: str) -> str | None:
+    """Why a file is not fetched from this address, or None. A host given as a name is checked by
+    `PublicNames` when it is looked up; one given as an IP address is never looked up."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        return "its address is not https"
+    try:
+        return None if is_public(parts.hostname) else "its address is not a public one"
+    except ValueError:                       # a name
+        return None
 
 
 class Zalo:
@@ -99,21 +144,31 @@ class Zalo:
 
     async def download(self, url: str) -> bytes | None:
         """The file at an address Zalo gave, or None. Sent without the token. Stops after
-        core.MAX_FILE_BYTES + 1 bytes, which is enough for the file to be refused as too big."""
-        if urllib.parse.urlsplit(url).scheme != "https":
-            core.log("Zalo: a file was not downloaded: its address is not https")
-            return None
+        core.MAX_FILE_BYTES + 1 bytes, which is enough for the file to be refused as too big. The
+        address and each one it redirects to must be https and public."""
         try:
-            async with self._session.get(url, timeout=aiohttp.ClientTimeout(total=FILE_SECONDS)) as response:
-                if response.status != 200 or "text/html" in response.headers.get("Content-Type", ""):
-                    core.log(f"Zalo: a file could not be downloaded (HTTP {response.status})")
+            for _ in range(MOST_REDIRECTS + 1):
+                refused = _refused_address(url)
+                if refused:
+                    core.log(f"Zalo: a file was not downloaded: {refused}")
                     return None
-                data = bytearray()
-                async for chunk in response.content.iter_chunked(64 * 1024):
-                    data += chunk
-                    if len(data) > core.MAX_FILE_BYTES:
-                        break
-                return bytes(data[:core.MAX_FILE_BYTES + 1])
+                async with self._session.get(url, allow_redirects=False,
+                                             timeout=aiohttp.ClientTimeout(total=FILE_SECONDS)) as response:
+                    to = response.headers.get("Location")
+                    if response.status in (301, 302, 303, 307, 308) and to:
+                        url = urllib.parse.urljoin(url, to)
+                        continue
+                    if response.status != 200 or "text/html" in response.headers.get("Content-Type", ""):
+                        core.log(f"Zalo: a file could not be downloaded (HTTP {response.status})")
+                        return None
+                    data = bytearray()
+                    async for chunk in response.content.iter_chunked(64 * 1024):
+                        data += chunk
+                        if len(data) > core.MAX_FILE_BYTES:
+                            break
+                    return bytes(data[:core.MAX_FILE_BYTES + 1])
+            core.log("Zalo: a file was not downloaded: too many redirects")
+            return None
         except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as e:
             core.log(f"Zalo: a file could not be downloaded: {type(e).__name__}")
             return None
@@ -127,7 +182,8 @@ async def ready_to_poll(zalo: Zalo, delete_webhook: bool) -> bool:
         print(f"Zalo did not accept the bot: {e}. Check ZALO_BOT_TOKEN in .env.", file=sys.stderr)
         return False
     me = me if isinstance(me, dict) else {}
-    print(f"Zalo bot {me.get('account_name') or me.get('id')}; it can join groups: {bool(me.get('can_join_groups'))}")
+    # Not print: a console may have no letter for the name, which must not end the start.
+    core.log(f"Zalo bot {me.get('account_name') or me.get('id')}; it can join groups: {bool(me.get('can_join_groups'))}")
     try:
         webhook = await zalo.call("getWebhookInfo")
     except ZaloError:                # what Zalo answers for a bot that never had one is not documented
@@ -148,7 +204,7 @@ async def ready_to_poll(zalo: Zalo, delete_webhook: bool) -> bool:
 
 async def run(token: str, delete_webhook: bool = False) -> int:
     """Poll Zalo and serve until interrupted."""
-    async with aiohttp.ClientSession() as session:
+    async with open_session() as session:
         zalo = Zalo(session, token)
         if not await ready_to_poll(zalo, delete_webhook):
             return 2

@@ -119,6 +119,82 @@ def test_a_file_that_cannot_be_had_is_none(url, answer):
     assert asyncio.run(zalo(answer)[0].download(url)) is None
 
 
+class Hops(Session):
+    """Answers each address with what `answers` has for it."""
+
+    def _do(self, url, **given):
+        self.calls.append((url, given))
+        assert given["allow_redirects"] is False
+        return self.answer[url]
+
+    post = get = _do
+
+
+def moved(to, status=302):
+    response = Response(b"", status)
+    response.headers["Location"] = to
+    return response
+
+
+def test_a_download_follows_a_redirect_to_another_public_https_address():
+    session = Hops({"https://a.example/p": moved("/q"), "https://a.example/q": moved("https://b.example/p.pdf", 307),
+                    "https://b.example/p.pdf": Response(b"%PDF", kind="application/pdf")})
+    assert asyncio.run(zalo_bot.Zalo(session, TOKEN).download("https://a.example/p")) == b"%PDF"
+
+
+@pytest.mark.parametrize("to", [
+    "http://b.example/p.pdf", "file:///etc/passwd", "https://127.0.0.1/p", "https://[::1]/p", "https://10.0.0.5/p",
+    "https://192.168.1.1/p", "https://169.254.169.254/latest", "https://[fe80::1]/p", "https://[::ffff:127.0.0.1]/p"])
+def test_a_download_goes_to_no_plain_http_and_no_address_of_the_own_network(to, capsys):
+    session = Hops({"https://a.example/p": moved(to)})
+    api = zalo_bot.Zalo(session, TOKEN)
+    assert asyncio.run(api.download("https://a.example/p")) is None and len(session.calls) == 1
+    assert asyncio.run(api.download(to)) is None and len(session.calls) == 1        # nor as the first address
+    assert to not in "".join(capsys.readouterr())
+
+
+def test_a_download_that_is_only_redirected_ends():
+    session = Hops({"https://a.example/p": moved("https://a.example/p")})
+    assert asyncio.run(zalo_bot.Zalo(session, TOKEN).download("https://a.example/p")) is None
+    assert len(session.calls) == zalo_bot.MOST_REDIRECTS + 1
+
+
+@pytest.mark.parametrize("found, allowed", [(["93.184.216.34"], True), (["127.0.0.1"], False), (["10.1.2.3"], False),
+                                            (["93.184.216.34", "192.168.0.9"], False), (["fe80::1%eth0"], False)])
+def test_a_host_name_that_stands_for_an_address_of_the_own_network_is_not_connected_to(found, allowed):
+    class Names:
+        async def resolve(self, host, port=0, family=0):
+            return [{"host": address} for address in found]
+
+        async def close(self):
+            pass
+
+    async def scene():
+        names = zalo_bot.PublicNames(Names())
+        if allowed:
+            assert [one["host"] for one in await names.resolve("files.example", 443)] == found
+        else:
+            with pytest.raises(OSError):
+                await names.resolve("files.example", 443)
+        assert await names.resolve("bot-api.zaloplatforms.com", 443)     # Zalo's API may be behind a local proxy
+    asyncio.run(scene())
+
+
+def test_the_session_of_the_bot_looks_names_up_that_way():
+    async def scene():
+        async with zalo_bot.open_session() as session:
+            assert isinstance(session.connector._resolver, zalo_bot.PublicNames)
+    asyncio.run(scene())
+
+
+def test_a_bot_name_the_console_cannot_show_does_not_keep_the_bot_from_starting(monkeypatch):
+    import io
+    api, _ = zalo(Response({"ok": True, "result": {"account_name": "bot.Đánh giá bài báo", "can_join_groups": False}}))
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+    assert asyncio.run(zalo_bot.ready_to_poll(api, delete_webhook=False)) is True
+
+
 def test_without_a_token_it_says_what_to_set_and_connects_nowhere(monkeypatch, capsys):
     monkeypatch.setattr(zalo_bot, "load_dotenv", lambda *_: None)
     monkeypatch.setenv("ZALO_BOT_TOKEN", "...")
