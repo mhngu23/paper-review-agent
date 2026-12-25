@@ -57,14 +57,12 @@ READS_ALL = ("The owner has switched on reading along: when I write a reply I al
 READS_ALL_SETTING = "DISCORD_READ_UNADDRESSED"
 RESULT_GOES = "Its result is posted in the thread on the message that asked for it; in a DM it is a reply there."
 NOT_ALLOWED = "You're not on my allowlist, so I can't take requests from you. To be added, send the bot's owner your Discord user ID: `{id}`"
-NOTHING_WAITING = ("I don't have a repository link from you that's waiting on an invitation here. "
-                   "Send the link again and I'll start the review.")
+NOTHING_WAITING = "No repository link of yours is waiting on an invitation here. Send the link again."
 NO_PAPER_IN_REPLY = ("I couldn't find a paper in the message you replied to. Reply to the "
                      "message with the file or link, or send the paper again.")
-UNREADABLE_REPLY = ("Discord doesn't show me what's in the message you replied to, because it doesn't mention me. "
-                    "If it has the paper, send the file or link again with an @mention of me. If you mean an earlier "
-                    "paper, ask again without replying to that message. The bot's owner can also let me read "
-                    "messages that don't mention me.")
+UNREADABLE_REPLY = ("I can't see the message you replied to: Discord only shows me messages that mention me. "
+                    "Send the file or link again with an @mention, or, if you mean an earlier paper, ask again without "
+                    "replying to that message.")
 NO_PAPER_HERE = (f"I couldn't find a paper from you in the last {HISTORY_LIMIT} messages "
                  "here. Send it again, or reply to the message that has it.")
 

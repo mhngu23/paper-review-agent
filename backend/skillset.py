@@ -55,8 +55,12 @@ def tree_hash(folder: Path) -> str:
     """sha256 over (relative path, content) of every file, with CRLF normalized to LF
     so the same skill hashes the same on Windows and Unix."""
     h = hashlib.sha256()
-    files = sorted(p for p in folder.rglob("*")
-                   if p.is_file() and not (_IGNORED_PARTS & set(p.parts)) and p.suffix != ".pyc")
+    # Ordered by the lower-cased parts of the relative path, which is how Windows orders paths: the
+    # lock was written on Windows, and sorting paths the platform's own way put "SKILL.md" before
+    # "assets/" on Unix and after it on Windows, so the same skill hashed differently there.
+    files = sorted((p for p in folder.rglob("*")
+                    if p.is_file() and not (_IGNORED_PARTS & set(p.parts)) and p.suffix != ".pyc"),
+                   key=lambda p: [part.lower() for part in p.relative_to(folder).parts])
     for p in files:
         data = p.read_bytes().replace(b"\r\n", b"\n")
         h.update(p.relative_to(folder).as_posix().encode() + b"\0")

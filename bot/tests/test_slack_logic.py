@@ -1547,7 +1547,7 @@ def test_a_bare_mention_in_the_thread_of_a_review_is_no_discussion_and_gets_no_h
         reviewed_thread(world)
         assert await world.get(mention(text=f"<@{BOT}>", ts="300.9", thread_ts="300.1")) == [slack_logic.HOW]
         assert world.discussed == []
-        assert await world.get(mention(text=f"<@{BOT}>", ts="900.1")) == [slack_logic.HELP]   # nothing before it
+        assert await world.get(mention(text=f"<@{BOT}>", ts="900.1")) == [slack_logic.HOW]    # nothing before it
     play(scene)
 
 
@@ -1681,6 +1681,20 @@ def test_only_the_latest_results_of_a_long_thread_are_read(env):
         talk = world.discussed[0]["conversation"]
         assert [f"# Review {n}" in talk for n in (4, 5, 6, 7)] == [False, True, True, True]
         assert "[result file review-v4.md, posted 1970-01-01]" in talk       # named, with its day
+    play(scene)
+
+
+def test_past_the_share_of_a_discussion_reply_only_the_newest_result_is_read_and_older_ones_are_named(env):
+    env.setenv("DISCUSSION_CONTEXT_TOKENS", "1500")                  # 6000 characters
+
+    async def scene(world):
+        thread = reviewed_thread(world)
+        thread += [world.review_in_thread(f"# Review {n}\n" + "r" * 3000, ts=f"300.{n}", name=f"review-v{n}.md")
+                   for n in (5, 6, 7)]
+        await world.get(ask())
+        talk = world.discussed[0]["conversation"]
+        assert "# Review 7\n" + "r" * 3000 in talk and "# Review 6" not in talk and "# Review 5" not in talk
+        assert "[result file review-v6.md, posted 1970-01-01]" in talk and len(talk) <= 6200
     play(scene)
 
 
@@ -2248,10 +2262,23 @@ def test_stop_in_the_thread_of_a_running_task_ends_it_and_takes_the_reaction_off
         await world.front.on_event(mention(text=f"<@{BOT}> cancel that", ts="200.5", thread_ts="200.1"), BOT)
         await settle()
         assert [text for _, _, text in world.posts[before:]] == [
-            "Stopped the review of `OPERA.pdf`. No result will be posted, and my copy of the paper is deleted."]
+            "Stopped the review of `OPERA.pdf`. No result will be posted, and I'm deleting my copy of the paper."]
         assert world.reactions.get(("C1", "200.1"), []) == [] and world.handler.queue.standing("U1") is None
         world.held.set()
         await world.handler.queue._queue.join()
         worker.cancel()
         assert len(world.uploads) == uploads and world.discussed == []
+    play(scene)
+
+
+def test_a_new_version_sent_in_the_reviews_thread_with_re_review_is_compared_with_the_review_there(env):
+    """Round 3, item 1, on Slack: the new file comes with the message; the earlier review is the thread's."""
+    async def scene(world):
+        world.threads[("C1", "300.1")] = [
+            said_in_thread(text=f"<@{BOT}> review", files=[pdf("tiny.pdf")]),
+            world.review_in_thread("# Earlier review"),
+            said_in_thread(text=f"<@{BOT}> re-review", ts="300.9"),
+        ]
+        await world.get(mention(text=f"<@{BOT}> re-review", ts="300.9", thread_ts="300.1", files=[pdf("tiny-v2.pdf")]))
+        assert [(r["paper"], r["previous"]) for r in world.reviews] == [("tiny-v2.pdf", "# Earlier review")]
     play(scene)

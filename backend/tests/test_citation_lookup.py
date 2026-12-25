@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import policy  # noqa: E402
 import skillset  # noqa: E402
 
 LOOKUP = skillset.OWN_DIR / "citation-lookup" / "scripts" / "lookup.py"
@@ -165,6 +164,7 @@ def run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(lookup, "ARXIV_GAP", 0.0)
     monkeypatch.setattr(lookup, "REFUSED_PAUSE", 0.0)
     monkeypatch.chdir(tmp_path)
+    (tmp_path / "scratch").mkdir()
 
     def go(keys, *args, services=None, seconds=None, parallel=None):
         services = services or Services()
@@ -329,7 +329,7 @@ def test_when_the_time_is_up_the_entries_left_could_not_be_checked(run):
     not reached are named, and the run ends at the deadline."""
     held = threading.Event()
     try:
-        code, lines = run(["vaswani2017", "dataset", "lecun2015", "invented"], "--json", "report.json",
+        code, lines = run(["vaswani2017", "dataset", "lecun2015", "invented"], "--json", "scratch/report.json",
                           services=Services(held=held), seconds=1.5, parallel=1)
     finally:
         held.set()
@@ -344,7 +344,7 @@ def test_when_the_time_is_up_the_entries_left_could_not_be_checked(run):
         'Report each of them as "could not be checked": that is no sign that a reference is wrong or '
         "missing. Do not run the lookup again."]
     assert code == STOPPED_CODE
-    report = json.loads((run.root / "report.json").read_text(encoding="utf-8"))
+    report = json.loads((run.root / "scratch" / "report.json").read_text(encoding="utf-8"))
     assert [(r["key"], r["status"]) for r in report] == [
         ("vaswani2017", "verified"), ("dataset", "verified"), ("lecun2015", "could-not-be-checked"),
         ("invented", "could-not-be-checked")]
@@ -457,15 +457,14 @@ def test_the_deadline_is_the_setting_within_what_a_foreground_command_is_given(s
 
 
 def test_the_policy_allows_the_lookup_and_no_other_way_to_the_services(tmp_path):
-    assert policy.decide("Bash", {"command": f"{COMMAND} scratch/refs.bib --json scratch/citations.json"},
-                         tmp_path) == (True, "")
+    from test_policy import decide      # the policy's answer in a workspace built as the bot builds it
+    assert decide("Bash", {"command": f"{COMMAND} scratch/refs.bib --json scratch/citations.json"}, tmp_path) == (True, "")
     for direct in ("python .claude/skills/kalaris-citation-verification/scripts/verify_citations.py scratch/refs.bib",
                    "py .claude/skills/some-local-skill/scripts/verify_citations.py --doi 10.1/x"):
-        allowed, reason = policy.decide("Bash", {"command": direct}, tmp_path)
+        allowed, reason = decide("Bash", {"command": direct}, tmp_path)
         assert not allowed and COMMAND in reason
-    assert not policy.decide("Bash", {"command": f"{COMMAND} scratch/refs.bib --annotate"}, tmp_path)[0]
-    assert not policy.decide("Bash", {"command": f"{COMMAND} scratch/refs.bib", "run_in_background": True},
-                             tmp_path)[0]
+    assert not decide("Bash", {"command": f"{COMMAND} scratch/refs.bib --annotate"}, tmp_path)[0]
+    assert not decide("Bash", {"command": f"{COMMAND} scratch/refs.bib", "run_in_background": True}, tmp_path)[0]
 
 
 @pytest.mark.parametrize("task", ["review", "references"])
@@ -482,3 +481,90 @@ def test_in_a_real_workspace_the_lookup_runs_by_itself(task, tmp_path):
     done = subprocess.run([sys.executable, ".claude/skills/citation-lookup/scripts/lookup.py"],
                           cwd=workspace, capture_output=True, text=True, timeout=60)
     assert done.returncode == 2 and "give a .bib file or --doi" in done.stderr
+
+
+# --- what a hostile .bib cannot do (review of 2026-12-25, items 4 and 5) -----------------------
+
+def test_a_bib_file_is_read_in_time_that_grows_with_its_size_not_its_square():
+    """20,000 entries (1.3 MB) took 5 to 13 seconds while each field copied the rest of the file."""
+    import time
+    text = "\n".join(f"@article{{k{i}, title = {{A title of some length {i}}}, author = \"Doe, Jane\", year = 2020,\n"
+                     f"  journal = jmlr # {{ extra}}, pages = 1}}" for i in range(20_000))
+    began = time.monotonic()
+    entries = lookup.parse_bib(text)
+    assert time.monotonic() - began < 3
+    assert len(entries) == 20_000 and entries[-1]["title"] == "A title of some length 19999"
+    assert entries[7]["journal"] == "jmlr extra" and entries[7]["pages"] == "1"
+
+
+def test_a_bib_file_over_two_megabytes_is_not_read(run):
+    (run.root / "big.bib").write_text(bib("vaswani2017") + "%" * (2 * 1024 * 1024), encoding="utf-8")
+    services = Services()
+    code, lines = run(None, "big.bib", services=services)
+    assert code == 2 and lines == [] and services.asked == []
+    assert "big.bib is larger than 2 MB" in run.err and "could not be checked" in run.err
+
+
+def test_the_time_limit_counts_from_the_start_also_while_the_file_is_read(run, monkeypatch):
+    import time
+    real = lookup.parse_bib
+
+    def slow(text):
+        time.sleep(0.6)
+        return real(text)
+
+    monkeypatch.setattr(lookup, "parse_bib", slow)
+    services = Services()
+    code, lines = run(["vaswani2017", "lecun2015"], services=services, seconds=0.5)
+    assert code == STOPPED_CODE and services.asked == []
+    assert lines[:2] == ["N/C  vaswani2017: could not be checked (the lookup ran out of time)",
+                         "N/C  lecun2015: could not be checked (the lookup ran out of time)"]
+
+
+def test_only_a_bounded_part_of_a_field_is_sent(run):
+    """A title field can hold anything, also the paper's own text: 300 characters of it go out."""
+    long_title = "Attention Is All You Need " + "and the unpublished results of the paper under review " * 150
+    (run.root / "refs.bib").write_text(
+        f"@article{{stuffed, title = {{{long_title}}}, author = {{{'Vaswani ' * 400}}}, year = 2017}}", encoding="utf-8")
+    services = Services()
+    run(None, "refs.bib", services=services)
+    assert services.asked
+    for _, url in services.asked:
+        assert len(urllib.parse.unquote(url)) < 600, len(url)
+        assert "results of the paper under review " * 6 not in urllib.parse.unquote_plus(url)
+
+
+@pytest.mark.parametrize("field", ["https://evil.example/collect?d=10.1000/attention", "http://10.0.0.1/x",
+                                   "//evil.example/10.1000/x", "10.1000", "attention", "10.1000/a b",
+                                   "../../works?query=x", "10.1000/" + "a" * 300, "file:///C:/x"])
+def test_a_doi_field_that_is_not_a_doi_is_never_put_into_a_request(field, run):
+    (run.root / "refs.bib").write_text(
+        f"@article{{odd, title = {{Attention Is All You Need}}, author = {{Vaswani, Ashish}}, year = 2017, "
+        f"doi = {{{field}}}, url = {{https://evil.example/fetch-me}}}}", encoding="utf-8")
+    services = Services()
+    code, lines = run(None, "refs.bib", services=services)
+    for _, url in services.asked:
+        said = urllib.parse.unquote_plus(url)
+        assert "evil.example" not in said and "10.0.0.1" not in said and "file:" not in said and "aaaa" not in said
+        path = urllib.parse.unquote(urllib.parse.urlparse(url).path)
+        # Looked up by title; the only DOI asked for is the one a service answered with.
+        assert path in ("/works", "/api/query", "/works/10.1000/attention", "/works/doi:10.1000/attention"), path
+    assert any("the doi field does not hold a DOI" in line for line in lines)
+    assert lines[0].startswith(("DOI+ odd", "??   odd"))
+
+
+def test_a_doi_given_on_the_command_line_must_be_a_doi_and_there_are_at_most_fifty(run):
+    services = Services()
+    code, _ = run(None, "--doi", "https://evil.example/x", services=services)
+    assert code == 2 and services.asked == [] and "is not a DOI" in run.err
+    code, _ = run(None, "--doi", *[f"10.1000/x{i}" for i in range(51)], services=services)
+    assert code == 2 and services.asked == [] and "at most 50" in run.err
+
+
+@pytest.mark.parametrize("where", ["report.json", "../report.json", "scratch/../report.json", "refs.bib"])
+def test_the_report_file_is_written_under_scratch_or_not_at_all(where, run):
+    services = Services()
+    code, lines = run(["vaswani2017"], "--json", where, services=services)
+    assert code == 2 and services.asked == [] and "under scratch/" in run.err
+    assert not (run.root / "report.json").exists() and not (run.root.parent / "report.json").exists()
+    assert (run.root / "refs.bib").read_text(encoding="utf-8").startswith("@")

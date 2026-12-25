@@ -110,7 +110,8 @@ import progress  # noqa: E402
 import reactions  # noqa: E402
 import replies  # noqa: E402
 import watching  # noqa: E402
-from chat_logic import ACCESS_REQUEST, EARLIER_RESULT, MESSAGE, REVIEW, UNREADABLE, WAITING_LINK  # noqa: E402
+from chat_logic import (ACCESS_REQUEST, EARLIER_RESULT, EARLIER_REVIEW, MESSAGE, REVIEW, UNREADABLE,  # noqa: E402
+                        WAITING_LINK)
 from discord_logic import HISTORY_LIMIT, PLATFORM, Action  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -358,6 +359,8 @@ class Handler:
         async for h in msg.channel.history(before=msg, limit=HISTORY_LIMIT):
             if self._is_result_for(h, msg.author):
                 return None
+            if self._mine(h) and (getattr(h, "content", None) or "") == chat_logic.LINK_FORGOTTEN:
+                return None                        # "cancel" was said for it: it waits no longer
             if h.author.id == msg.author.id:
                 if await self._result_in_thread_of(h, msg.author):
                     return None                    # it has its result, in the thread on h
@@ -440,6 +443,7 @@ class Handler:
             if not mine and not self._may_speak(m):
                 continue
             said = [(m.content or "").strip() if mine else self._note(m) or ""]
+            named = list(said)                     # the same turn with its result files named, not read
             for a in m.attachments:
                 if not mine:
                     said.append(discussion.attached(a.filename))
@@ -451,13 +455,17 @@ class Handler:
                         except Exception:          # the file is gone: the conversation goes on without it
                             data = None
                     posted = getattr(m, "created_at", None)
-                    said.append(discussion.result_text(a.filename, data, f"{posted:%Y-%m-%d}" if posted else ""))
+                    day = f"{posted:%Y-%m-%d}" if posted else ""
+                    said.append(discussion.result_text(a.filename, data, day))
+                    named.append(discussion.result_text(a.filename, None, day))
             body = "\n".join(part for part in said if part)
+            short = "\n".join(part for part in named if part)
             if body:
                 speaker = discussion.BOT if mine else getattr(m.author, "display_name", None) or str(m.author.id)
                 posted = getattr(m, "created_at", None)
                 turns.append(discussion.Turn(speaker, body, result=self._is_result(m), at=float(m.id),
-                                             when=posted.timestamp() if posted else None))
+                                             when=posted.timestamp() if posted else None,
+                                             short=short if short != body else None))
         return turns
 
     async def _conversation(self, msg, read: list) -> list[discussion.Turn]:
@@ -709,7 +717,14 @@ class Handler:
         replies.start_timing("discord")
         me, uid = str(self.me.id), str(msg.author.id)
         if not self.shared.permits(uid):
-            # The owner may always say "deadline <date>" and "stop watching", and nothing else.
+            # The owner may always stop tasks ("stop", "stop all") and say "deadline <date>" and
+            # "stop watching", and nothing else.
+            stopped = await self.shared.owner_only(uid, msg.content, attached=bool(msg.attachments), bot_name=me,
+                                                   place=self._audience(msg))
+            if stopped:
+                await msg.reply(stopped)                   # fixed text, from what the queue did
+                replies.reply_sent()
+                return
             word = None
             if self.watching is not None and uid in self.owners:
                 word = chat_logic.owner_word(PLATFORM, msg.content, attached=bool(msg.attachments), bot_name=me)
@@ -727,7 +742,8 @@ class Handler:
         # What the message itself shows and what is in memory. History is read only when asked for.
         files = [(a.filename, a.size) for a in msg.attachments]
         known = {"bot_name": me, "pending": waiting is not None, "watching": self.watching is not None,
-                 "own_task": self.shared.queue.standing(uid) is not None}     # a task of theirs runs or waits
+                 "own_task": self.shared.queue.standing(uid) is not None,     # a task of theirs runs or waits
+                 "task_here": self.shared.task_here(uid, self._audience(msg))}  # and was asked for in this place
         looked_up: set[str] = set()
 
         on_state, begun, handed_over = self._state_reaction(msg), False, False
@@ -761,6 +777,11 @@ class Handler:
                     if action.needs == WAITING_LINK:       # "done", but the access request was before a restart
                         link_msg = await self._unreviewed_link_msg(msg)
                         known["pending"] = link_msg is not None
+                    elif action.needs == EARLIER_REVIEW:   # a new version with "re-review": the latest review here
+                        await begin()                      # it brings its own paper: the eyes go on first
+                        review_msg = await self._latest_review_for(msg)
+                        previous = await self._review_text(review_msg) if review_msg is not None else None
+                        known["remembered"] = previous is not None
                     elif action.needs == EARLIER_RESULT:
                         talk = await self._earlier_conversation(msg, referenced, read)
                         known["earlier_result"] = talk is not None
@@ -780,8 +801,10 @@ class Handler:
                     source_msg = link_msg or waiting[1]
                     (_, link), note = self._paper_and_note(source_msg)
                     action = chat_logic.retried(link, note)
-                elif own and action.rereview:              # a new version, sent as a reply to its review
+                elif own and action.rereview and previous is None:     # a new version, sent as a reply to its review
                     previous = await self._review_text(referenced)
+                if action.kind == "forget":                # "cancel" for the link that waited here
+                    self.pending.pop(key, None)
                 if action.kind in ("review", "fetch"):
                     await begin()
                     self.pending.pop(key, None)            # this paper replaces a link that was waiting here
@@ -861,8 +884,14 @@ class Handler:
                                     on_link=on_link,
                                     before_fetch=before_fetch, on_access_needed=on_access_needed,
                                     conversation=conversation, where=str(msg.channel.id),
-                                    channel_at=self._posted_in_channel(msg),
+                                    place=self._audience(msg), channel_at=self._posted_in_channel(msg),
                                     speaker=getattr(msg.author, "display_name", None))
+
+    @staticmethod
+    def _audience(msg) -> str:
+        """The place a message is in, as the shared handler means it: the channel, also for a
+        message in one of its threads (whoever reads the thread can read the channel), or the DM."""
+        return str(getattr(msg.channel, "parent_id", None) or msg.channel.id)
 
     @staticmethod
     def _posted_in_channel(msg) -> float | None:

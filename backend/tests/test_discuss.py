@@ -11,6 +11,7 @@ from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import discuss  # noqa: E402
+import policy  # noqa: E402
 
 CONVERSATION = "bot: # Review: P\n## Major issues\n1. No ablation.\nalice: I disagree, section 4 has one."
 TEX = "\\documentclass{article}\\begin{document}Section 4: the ablation.\\end{document}"
@@ -109,7 +110,10 @@ def test_no_skills_no_web_and_no_tool_that_writes(agent, folder):
     assert sorted(options.tools) == ["Glob", "Grep", "Read"]
     assert options.skills == [] and options.setting_sources == []
     assert not any(f.startswith(".claude") for f in files)
-    assert options.permission_mode == "dontAsk"
+    # Asked for by name and nothing approved ahead of the hook: see policy.PERMISSION_MODE.
+    assert options.permission_mode == policy.PERMISSION_MODE == "default"
+    assert options.allowed_tools == policy.PRE_APPROVED == [] and options.can_use_tool is None
+    assert options.env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
 
 
 def test_the_tool_policy_holds_whatever_the_agent_asks_for(agent, folder):
@@ -165,10 +169,20 @@ def test_a_reply_that_hits_a_cap_says_so_in_plain_words(agent, folder):
     agent.run = [result(subtype="error_max_turns", is_error=True, result=None)]
     reply = asyncio.run(discuss.run_discussion(CONVERSATION, folder))
     assert reply.is_error and reply.subtype == "error_max_turns"
-    assert "did not finish" in reply.text and "limit" in reply.text
+    assert reply.text == discuss.TOO_MUCH and "did not finish" in reply.text
     assert ".env" not in reply.text and "DISCUSSION_MAX" not in reply.text and "error_" not in reply.text
     assert "DISCUSSION_MAX_TURNS" in reply.detail
     assert not Path(agent.calls[0][1].cwd).exists()
+
+
+def test_a_reply_that_stops_at_its_usage_cap_asks_for_a_narrower_question(agent, folder):
+    agent.run = [result(subtype="error_max_budget_usd", is_error=True, result=None,
+                        errors=["Reached maximum budget ($2)"])]
+    reply = asyncio.run(discuss.run_discussion(CONVERSATION, folder))
+    assert reply.is_error and reply.text == discuss.TOO_MUCH
+    assert "more reading than one reply allows" in reply.text and "one section or one finding" in reply.text
+    assert "$" not in reply.text and "budget" not in reply.text and ".env" not in reply.text
+    assert "DISCUSSION_MAX_BUDGET_USD" in reply.detail and "error_max_budget_usd" in reply.detail
 
 
 def test_a_reply_the_model_did_not_answer_for_says_so_and_keeps_the_cause_for_the_log(agent, folder):

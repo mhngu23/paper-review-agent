@@ -51,8 +51,9 @@ BOT = context.BOT               # the speaker of the bot's own turns
 
 
 def conversation_chars() -> int:
-    """How much of a conversation a discussion reply is given, in characters: the cap
-    (CONTEXT_MAX_TOKENS) within what the main model takes, and never more than the backend keeps."""
+    """How much of a conversation a discussion reply is given, in characters, the text of result
+    files included: its share (DISCUSSION_CONTEXT_TOKENS) within the cap and what the main model
+    takes, and never more than the backend keeps."""
     return min(context.main_tokens() * context.CHARS_PER_TOKEN, MAX_CONVERSATION_CHARS)
 
 
@@ -77,7 +78,8 @@ def _entry(turn: Turn, room: int) -> str:
 def _kept(turns: Sequence[Turn], limit: int) -> dict[int, str]:
     """Which turns a transcript of at most limit characters holds, as their entries: all of them
     when they fit; else the message to answer, the latest result and as many of the most recent
-    other messages as fit, each cut when it is very long."""
+    other messages as fit, each cut when it is very long. An older result is then given with its
+    file named, not read (`Turn.short`)."""
     if not turns:
         return {}
     if sum(len(_entry(t, limit)) + 2 for t in turns) - 2 <= limit:
@@ -91,7 +93,10 @@ def _kept(turns: Sequence[Turn], limit: int) -> dict[int, str]:
     for i in range(last - 1, -1, -1):
         if i == latest:
             continue
-        entry = _entry(turns[i], limit // 8)
+        older = turns[i]
+        if older.result and older.short is not None:
+            older = Turn(older.speaker, older.short, True)
+        entry = _entry(older, limit // 8)
         if len(entry) + 2 > room:
             break
         kept[i], room = entry, room - len(entry) - 2
@@ -109,7 +114,7 @@ def transcript(turns: Sequence[Turn], limit: int | None = None, summary: str = "
     """The conversation as the backend takes it: who said what, oldest first, the message to
     answer last. One longer than limit (`conversation_chars` when none is given) keeps the message
     to answer, the latest result and as many of the most recent other messages as fit, each cut
-    when it is very long. What was left out is then replaced by summary, marked as a summary of
+    when it is very long; an older result only names its file. What was left out is then replaced by summary, marked as a summary of
     the earlier conversation, or, without one, by a line that says messages are left out."""
     limit = conversation_chars() if limit is None else limit
     kept = _kept(turns, limit)
@@ -217,7 +222,4 @@ class Discussions:
             return SORRY
         finally:
             if inbox is not None:
-                try:
-                    core._rmtree(inbox)          # the paper is never kept
-                except Exception as e:
-                    print(f"could not delete {inbox}: {e!r}", file=sys.stderr)
+                core.discard(inbox)              # the paper is never kept; never raises

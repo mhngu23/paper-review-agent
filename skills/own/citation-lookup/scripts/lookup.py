@@ -26,7 +26,11 @@ What is never done:
   year agree with the entry, or (with no DOI) a record with the same title, first author and
   year was found. A mismatch names the field that differs.
 - Nothing is rewritten. The .bib file is only read.
-- Only bibliographic details of the cited works are sent (title, first author's surname, DOI).
+- Only bibliographic details of the cited works are sent: the title (its first 300 characters), the first
+  author's surname and the DOI, and only to the four services. A doi field goes out only when it holds a DOI
+  (10.<registrant>/<suffix>), as part of a service's address; a url field, or a URL in the doi field, is never
+  fetched and never sent. A .bib over 2 MB is not read, at most 50 DOIs are taken with --doi, and the report
+  file (--json) is written under scratch/ only.
 
 The report is one list in the order of the file, each entry printed as soon as every entry
 before it is known:
@@ -264,6 +268,14 @@ class Net:
 _ENTRY = re.compile(r"@(\w+)\s*[{(]\s*([^,\s{}()]+)\s*,")
 _FIELD = re.compile(r"\s*([A-Za-z][\w:-]*)\s*=\s*")
 _NOT_ENTRIES = ("comment", "preamble", "string")
+# Compiled, and matched at a position: `re.match(pattern, text[i:])` copies the rest of the file for
+# every field, which makes a large file take the square of its size.
+_BARE = re.compile(r"[^,}\s#]+")
+_COMMA = re.compile(r"\s*,")
+MAX_BIB_BYTES = 2 * 1024 * 1024     # a reference list is a few hundred KB at most; a larger file is not read
+# What goes out of a field at most. A field can hold anything, also text of the paper under review.
+TITLE_CHARS, AUTHOR_CHARS, DOI_CHARS, MAX_DOIS = 300, 80, 200, 50
+_DOI = re.compile(r"10\.\d{4,9}/[^\s\"<>\\^`{|}]+")
 
 
 def _value(text: str, i: int) -> tuple[str, int]:
@@ -289,9 +301,9 @@ def _value(text: str, i: int) -> tuple[str, int]:
             parts.append(text[i + 1:j])
             i = j + 1
         else:
-            m = re.match(r"[^,}\s#]+", text[i:])
+            m = _BARE.match(text, i)
             parts.append(m.group(0) if m else "")
-            i += m.end() if m else 1
+            i = m.end() if m else i + 1
         while i < len(text) and text[i].isspace():
             i += 1
         if i < len(text) and text[i] == "#":
@@ -314,10 +326,10 @@ def parse_bib(text: str) -> list[dict]:
                 break
             value, i = _value(text, fm.end())
             entry[fm.group(1).lower()] = re.sub(r"\s+", " ", value).strip()
-            cm = re.match(r"\s*,", text[i:])
+            cm = _COMMA.match(text, i)
             if not cm:
                 break
-            i += cm.end()
+            i = cm.end()
         end = i
         found.append(entry)
     return found
@@ -566,12 +578,16 @@ def _by_title(net: Net, title: str, year: str, author: str) -> tuple[dict | None
 
 def check_entry(net: Net, e: dict) -> dict:
     """One entry against the services. Raises Unavailable when no service answered for it."""
-    title = e.get("title", "")
-    doi = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:\s*)", "", e.get("doi", "").strip(), flags=re.I)
+    title = e.get("title", "")[:TITLE_CHARS]
+    given = e.get("doi", "").strip()
+    doi = as_doi(given)
     year = re.sub(r"\D", "", e.get("year", ""))[:4]
-    author = first_surname(e.get("author", ""))
+    author = first_surname(e.get("author", "")[:4 * AUTHOR_CHARS])[:AUTHOR_CHARS]
     res = {"key": e.get("_key", doi), "doi": doi, "title": title, "status": "", "problems": [], "suggestion": None,
            "matched": "", "hints": []}
+    if given and not doi:
+        res["problems"].append("the doi field does not hold a DOI (10.<registrant>/<suffix>), so it was not looked up")
+        return _not_by_doi(net, e, res, title, year, author, odd_doi=True)
     if doi:
         record, answered, out = _by_doi(net, doi)
         if record is None:
@@ -615,6 +631,25 @@ def check_entry(net: Net, e: dict) -> dict:
         if not mismatch and (hint := _venue_hint(e, record)):
             res["hints"].append(hint)
         return res
+    return _not_by_doi(net, e, res, title, year, author)
+
+
+def as_doi(field: str) -> str:
+    """The DOI in a doi field, "" when the field holds none. Only this goes into a request, as
+    part of the path of a fixed service: a field that holds a URL of another site, a path or
+    anything else is never fetched and never sent."""
+    doi = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:\s*)", "", field.strip(), flags=re.I)
+    return doi if len(doi) <= DOI_CHARS and _DOI.fullmatch(doi) and ".." not in doi else ""
+
+
+def _not_by_doi(net: Net, e: dict, res: dict, title: str, year: str, author: str, odd_doi: bool = False) -> dict:
+    """The entry looked up by its title, first author and year. odd_doi: its doi field held
+    something that is no DOI, which is already among the problems; a match then needs a look."""
+    if odd_doi:
+        done = _not_by_doi(net, e, res, title, year, author)
+        if done["status"] in GOOD:
+            done["status"] = "uncertain"
+        return done
     if not title:
         res["status"] = "unverifiable"
         res["problems"].append("no DOI and no title")
@@ -696,10 +731,13 @@ def _lines(entry: Entry) -> list[str]:
     return lines
 
 
-def look_up(entries: list[Entry], *, seconds: float, places: int, report: str | None = None, fetch=_fetch) -> int:
-    """Look the entries up, `places` at a time, for `seconds` at most; print the report as
-    described at the top; write the report file when one is asked for. Returns the exit code."""
-    began = time.monotonic()
+def look_up(entries: list[Entry], *, seconds: float, places: int, report: str | None = None, fetch=_fetch,
+            began: float | None = None) -> int:
+    """Look the entries up, `places` at a time, for `seconds` at most, counted from `began` (the
+    start of the script, so that reading the file is inside the limit; now when not given); print
+    the report as described at the top; write the report file when one is asked for. Returns the
+    exit code."""
+    began = time.monotonic() if began is None else began
     net = Net(fetch, until=began + seconds)
     todo: queue.Queue = queue.Queue()
     for entry in entries:
@@ -779,7 +817,15 @@ class _Plain(argparse.ArgumentParser):
         raise ValueError(message)
 
 
+def _under_scratch(path: str) -> bool:
+    """True if path is a file below ./scratch/ once links and ".." are resolved."""
+    scratch = os.path.realpath("scratch")
+    real = os.path.realpath(path)
+    return os.path.normcase(real).startswith(os.path.normcase(scratch) + os.sep)
+
+
 def main(args: list[str], fetch=_fetch) -> int:
+    began = time.monotonic()            # the time limit covers everything from here on
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -796,6 +842,13 @@ def main(args: list[str], fetch=_fetch) -> int:
             raise ValueError("--annotate is not available: nothing is rewritten by this lookup")
         if not (given.bib or given.doi):
             raise ValueError("give a .bib file or --doi")
+        if len(given.doi) > MAX_DOIS:
+            raise ValueError(f"--doi takes at most {MAX_DOIS} DOIs")
+        for doi in given.doi:
+            if not as_doi(doi):
+                raise ValueError(f"{doi[:60]!r} is not a DOI")
+        if given.json and not _under_scratch(given.json):
+            raise ValueError("the report file (--json) must be under scratch/")
     except ValueError as exc:
         print(f"error: {exc}\nusage: lookup.py <refs.bib> [--keys a,b] [--json scratch/report.json] | "
               "lookup.py --doi <doi> [<doi> ...]", file=sys.stderr)
@@ -803,6 +856,11 @@ def main(args: list[str], fetch=_fetch) -> int:
     entries = [Entry(doi, {"_key": doi, "doi": doi}) for doi in given.doi]
     if given.bib:
         try:
+            if os.path.getsize(given.bib) > MAX_BIB_BYTES:
+                print(f"error: {given.bib} is larger than {MAX_BIB_BYTES // (1024 * 1024)} MB, which no reference "
+                      "list is; it was not read. Report the references as \"could not be checked\" for that reason.",
+                      file=sys.stderr)
+                return 2
             with open(given.bib, encoding="utf-8", errors="replace") as fh:
                 entries += [Entry(e["_key"], e) for e in parse_bib(fh.read())]
         except OSError as exc:
@@ -811,7 +869,7 @@ def main(args: list[str], fetch=_fetch) -> int:
     if given.keys:
         wanted = set(given.keys.split(","))
         entries = [e for e in entries if e.name in wanted]
-    return look_up(entries, seconds=deadline(), places=parallel(), report=given.json, fetch=fetch)
+    return look_up(entries, seconds=deadline(), places=parallel(), report=given.json, fetch=fetch, began=began)
 
 
 if __name__ == "__main__":

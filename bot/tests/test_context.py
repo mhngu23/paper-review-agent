@@ -37,10 +37,18 @@ def test_the_small_models_slice_is_8000_tokens_unless_set_and_never_above_the_ca
     assert context.small_tokens() == 500
 
 
-def test_the_main_model_gets_up_to_the_cap_within_what_it_takes(no_settings):
+def test_a_discussion_reply_gets_its_own_modest_share_within_the_cap_and_what_the_model_takes(no_settings):
+    no_settings.delenv("DISCUSSION_CONTEXT_TOKENS", raising=False)
+    assert context.main_tokens() == context.DEFAULT_DISCUSSION_TOKENS == 24_000
+    no_settings.setenv("DISCUSSION_CONTEXT_TOKENS", "60000")
+    assert context.main_tokens() == 60_000
+    no_settings.setenv("DISCUSSION_CONTEXT_TOKENS", "900000")
     assert context.main_tokens() == context.MAIN_MODEL_TOKENS == 100_000
     no_settings.setenv("CONTEXT_MAX_TOKENS", "20000")
     assert context.main_tokens() == 20_000
+    no_settings.setenv("DISCUSSION_CONTEXT_TOKENS", "nonsense")
+    no_settings.setenv("CONTEXT_MAX_TOKENS", "500000")
+    assert context.main_tokens() == 24_000
 
 
 def test_a_conversation_within_the_budget_is_given_whole_oldest_first_with_who_said_it():

@@ -122,3 +122,25 @@ def test_a_workspace_holds_only_the_skills_of_its_task(repo, tmp_path):
     where = review.prepare_workspace(paper, ws, "summarize")
     assert [p.name for p in (ws / ".claude" / "skills").iterdir()] == ["paper-summary"]
     assert where == "PDF at ./paper/p.pdf" and (ws / "scratch").is_dir()
+
+
+def test_a_skill_hashes_the_same_whatever_way_the_system_orders_file_names(tmp_path):
+    """Windows orders "assets" before "SKILL.md", Unix the other way round. The pin of a skill was
+    made on one system and is checked on the other, so the hash follows one fixed order."""
+    import hashlib
+    skill = tmp_path / "skill"
+    (skill / "assets").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# a skill\n", encoding="utf-8")
+    (skill / "assets" / "a.txt").write_text("a\n", encoding="utf-8")
+    (skill / "Zeta.md").write_text("z\n", encoding="utf-8")
+    expected = hashlib.sha256()
+    for name, data in (("assets/a.txt", b"a\n"), ("SKILL.md", b"# a skill\n"), ("Zeta.md", b"z\n")):
+        expected.update(name.encode() + b"\0")
+        expected.update(hashlib.sha256(data).digest())
+    assert ss.tree_hash(skill) == expected.hexdigest()
+
+
+def test_the_bundled_default_skills_match_their_pins():
+    """The real lock against the real bundled copies: this is what every task checks before it starts."""
+    lock = ss.load_lock()
+    assert {name: ss.tree_hash(ss.DEFAULT_DIR / name) for name in lock} == lock

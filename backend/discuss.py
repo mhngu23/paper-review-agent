@@ -34,8 +34,9 @@ import tasks  # noqa: E402
 from review import REPO, WORK_ROOT, _rmtree, prepare_paper  # noqa: E402
 
 TOOLS = ["Read", "Glob", "Grep"]      # reading only: no web, no skills, nothing that writes
-# The latest part of a longer conversation is kept. 100000 tokens at four characters each: what the
-# front ends hand over at most (bot/context.py), under their cap CONTEXT_MAX_TOKENS.
+# The latest part of a longer conversation is kept. 100000 tokens at four characters each: the
+# most the front ends can be set to hand over (bot/context.py); they hand over 24000 tokens
+# unless DISCUSSION_CONTEXT_TOKENS says otherwise.
 MAX_CONVERSATION_CHARS = 400_000
 
 
@@ -84,6 +85,8 @@ research partner bot: plain-spoken, and a bot, which you say if someone sincerel
   location or a caveat the requester needs in order to be short. Cut repetition and side remarks instead.
 - Answer what was asked and stop: no advice that was not asked for, no list of next steps, no recap.
 - A message that only thanks you or acknowledges what you said gets one short line and nothing about the paper.
+- Reply in the language of the message you are answering. Quotes from the paper, file names and locations stay
+  as they are.
 """
 
 
@@ -135,7 +138,9 @@ async def run_discussion(conversation: str, paper: Path | None = None) -> Discus
             setting_sources=[],
             skills=[],
             tools=TOOLS,
-            permission_mode="dontAsk",
+            permission_mode=policy.PERMISSION_MODE,
+            allowed_tools=list(policy.PRE_APPROVED),
+            env=policy.agent_env(os.environ),       # without the chat and GitHub tokens
             # After max_turns - 3 tool calls the agent is told to write the reply now.
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[
                 policy.make_hook(workspace, max(3, max_turns - 3), tools=TOOLS)])]},
@@ -185,9 +190,12 @@ async def run_discussion(conversation: str, paper: Path | None = None) -> Discus
 
 
 CAPS = "DISCUSSION_MAX_BUDGET_USD / DISCUSSION_MAX_TURNS"      # the settings that cap one reply
+# What the requester reads when a reply stopped at one of them: asking again would stop there too.
+TOO_MUCH = ("The reply did not finish: this question needed more reading than one reply allows. "
+            "Ask about one section or one finding and I can answer that.")
 
 
 def _stopped_early(failure: failures.Failure, cost: float | None = None, turns: int = 0) -> DiscussionReply:
     """A reply that failed: what the requester is told, and why for the owner's log only."""
-    return DiscussionReply(failures.told(failure.kind, "reply"), cost, turns, True, failure.subtype,
-                           failure.detail)
+    text = TOO_MUCH if failure.kind == failures.CAP else failures.told(failure.kind, "reply")
+    return DiscussionReply(text, cost, turns, True, failure.subtype, failure.detail)

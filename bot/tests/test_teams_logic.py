@@ -419,7 +419,7 @@ def test_help_is_sent_as_it_is_when_it_is_asked_for_or_for_a_bare_mention(model)
 
     async def scene(world):
         assert await world.send("alice", "<at>Bot</at> hi, what can you do?") == [teams_logic.HELP]
-        assert await world.send("alice", "<at>Bot</at>") == [teams_logic.HELP]
+        assert await world.send("alice", "<at>Bot</at>") == [teams_logic.HOW]       # one line; "help" gets the rest
         assert model.calls == []
     play(scene)
 
@@ -664,10 +664,10 @@ def test_the_turns_addressed_to_the_bot_and_its_replies_are_kept_per_conversatio
 
 def test_a_bare_mention_gets_the_help_text_only_in_a_conversation_where_nothing_was_said(model):
     async def scene(world):
-        assert await world.send("alice", "<at>Bot</at>", conversation_id="chat-1") == [teams_logic.HELP]
+        assert await world.send("alice", "<at>Bot</at>", conversation_id="chat-1") == [teams_logic.HOW]
         model.answer = "What would you like me to do?"
         assert await world.send("alice", "<at>Bot</at>", conversation_id="chat-1") == [model.answer]
-        assert "bot: Send me a paper and I'll review it." in conversation_block(model.calls[0])
+        assert "bot: Send me a paper as a file" in conversation_block(model.calls[0])
     play(scene)
 
 

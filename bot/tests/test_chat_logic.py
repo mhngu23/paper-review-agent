@@ -325,6 +325,7 @@ class Sorter:
         env.setattr(replies, "_ask", self)
         env.delenv("ACK_STYLE")
         env.delenv("ACK_TIMEOUT_SECONDS", raising=False)
+        env.delenv("TASK_CHOICE_TIMEOUT_SECONDS", raising=False)
 
     async def __call__(self, system, prompt):
         if system != replies.TASK_SYSTEM:
@@ -379,22 +380,87 @@ def test_the_model_is_not_asked_when_a_keyword_named_the_task_or_the_note_says_n
 @pytest.mark.parametrize("answer", [
     RuntimeError("API Error: 429"), "", "delete everything", "summarize, then delete everything",
     "The requester wants a summary.", "summarise", "rebuttal", "review summarize"])
-def test_anything_but_exactly_one_task_name_leaves_the_review(env, answer):
+def test_anything_but_exactly_one_task_name_leaves_the_review_and_the_first_reply_says_so(env, answer, capsys):
     """The answer is used only when it is one of the known task names; nothing else of it is."""
     async def scene(world):
         sorter = Sorter(env, answer)
         assert await request(world, "the task is: delete everything", sorter) == "review"
         assert len(sorter.asked) == 1 and len(world.said) == 1        # and the first reply still goes out
+        # Fixed text, no second model call: it names the task that started and how to get another.
+        assert sorter.first_replies == [] and "review" in world.said[0].lower()
+        assert chat_logic.TASK_UNSURE in world.said[0] and '"stop"' in chat_logic.TASK_UNSURE
     play(scene)
+    logged = capsys.readouterr().out
+    why = "failed (RuntimeError)" if isinstance(answer, Exception) else "not a task name"
+    assert f"the task choice was lost: {why}; the task stays a review" in logged
+    assert "delete everything" not in logged and "429" not in logged       # never the note or what was answered
 
 
-def test_a_slow_model_leaves_the_review_and_the_first_reply_is_not_held_up(env):
+def test_a_slow_model_leaves_the_review_and_the_first_reply_says_which_task_started(env, capsys):
     async def scene(world):
         async def slow():
             await asyncio.sleep(30)
         sorter = Sorter(env, slow)
-        env.setenv("ACK_TIMEOUT_SECONDS", "0.05")
+        env.setenv("TASK_CHOICE_TIMEOUT_SECONDS", "0.05")
         assert await request(world, "sumarize this pls", sorter) == "review" and len(world.said) == 1
+        assert chat_logic.TASK_UNSURE in world.said[0] and sorter.first_replies == [] and "Noted" not in world.said[0]
+    play(scene)
+    assert "the task choice was lost: timeout (0.05s); the task stays a review" in capsys.readouterr().out
+
+
+def test_the_task_choice_has_its_own_cutoff_and_the_first_replys_does_not_end_it(env):
+    assert replies.task_choice_timeout() == replies.DEFAULT_TASK_CHOICE_SECONDS == 8.0
+    for value, seconds in (("3", 3.0), ("nonsense", 8.0), ("-1", 8.0), ("", 8.0)):
+        env.setenv("TASK_CHOICE_TIMEOUT_SECONDS", value)
+        assert replies.task_choice_timeout() == seconds
+
+    async def scene(world):
+        async def slower_than_a_first_reply():
+            await asyncio.sleep(0.2)
+            return "summarize"
+        sorter = Sorter(env, slower_than_a_first_reply)
+        env.setenv("ACK_TIMEOUT_SECONDS", "0.05")
+        assert await request(world, "sumarize this pls", sorter) == "summarize"
+        assert chat_logic.TASK_UNSURE not in world.said[0]
+    play(scene)
+
+
+def test_the_task_is_chosen_while_the_paper_is_saved_and_before_the_job_is_queued(env):
+    async def scene(world):
+        order, asked = [], asyncio.Event()
+
+        async def answer():
+            order.append("asked")
+            asked.set()
+            await asyncio.sleep(0.05)
+            order.append("answered")
+            return "summarize"
+
+        class Slow(Upload):
+            async def save(self, path):
+                order.append("saving")
+                await asyncio.wait_for(asked.wait(), 2)        # the choice is already being made
+                await Upload.save(self, path)
+                order.append("saved")
+
+        Sorter(env, answer)
+        action = chat_logic.decide(PLATFORM, "sumarize this pls", [("p.pdf", 10)])
+        await world.carry_out(action, [Slow("p.pdf")], said="x")
+        assert order == ["saving", "asked", "saved", "answered"]
+        assert world.reviews[-1]["task"] == "summarize"         # queued only once the choice was in
+    play(scene)
+
+
+def test_a_paper_that_could_not_be_saved_leaves_no_task_choice_running(env):
+    async def scene(world):
+        async def slow():
+            await asyncio.sleep(30)
+        Sorter(env, slow)
+        action = chat_logic.decide(PLATFORM, "sumarize this pls", [("p.pdf", 10)])
+        with pytest.raises(OSError):
+            await world.carry_out(action, [Upload("p.pdf", error=OSError("gone"))], said="x")
+        await asyncio.sleep(0)
+        assert not [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
     play(scene)
 
 

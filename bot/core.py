@@ -135,6 +135,30 @@ def _rmtree(path: Path) -> None:
         shutil.rmtree(path, onexc=onexc)
 
 
+_leftover: list[Path] = []      # folders whose delete failed; tried again at each later delete
+
+
+def discard(folder: Path) -> bool:
+    """Delete a folder that holds a paper's copy, and never raise: on Windows a file that is still
+    open cannot be deleted, and that must not cost a requester the reply or stop the review queue.
+    A folder that could not be deleted is logged and tried again at every later call; one that is
+    still there when the bot stops is removed by the sweep at a later start
+    (review.sweep_work_root). True if the folder is gone."""
+    gone = True
+    for path in [*_leftover, folder]:
+        try:
+            _rmtree(path)
+        except Exception as e:
+            if path not in _leftover:
+                _leftover.append(path)
+                log(f"could not delete {path.name} now; it is tried again later: {type(e).__name__}: {e}")
+            gone = gone and path != folder
+        else:
+            if path in _leftover:
+                _leftover.remove(path)
+    return gone
+
+
 class QueueFull(Exception):
     pass
 
@@ -154,6 +178,7 @@ class Job:
     on_state: StateFn | None = None     # set by ReviewQueue.submit
     on_progress: ProgressFn | None = None   # set by ReviewQueue.submit
     label: str | None = None            # the paper as the requester knows it: a file name, "owner/repo"
+    place: str | None = None            # where it was asked for: the channel or direct message, as the front end names it
     stopped: bool = False               # set by ReviewQueue.stop: it is not run, or its run is ended
     by_other: bool = False              # stopped by someone else (an owner): its requester is told
     again: tuple[str | None, str | None] | None = None    # set by ReviewQueue.refocus: (note, task) to run again with
@@ -168,10 +193,11 @@ class Stopped:
     label: str                   # the paper as the requester knows it
     was_running: bool            # its task was running; False for one that was taken out while it waited
     ended: bool                  # the run has ended and the paper's copy is deleted; False: still shutting down
+    place: str | None = None     # where the job was asked for
 
 
 # What the requester of a job is told when someone else (an owner) stopped it.
-STOPPED_BY_OWNER = "The bot's owner stopped this {noun} before it finished. Nothing was written."
+STOPPED_BY_OWNER = "The bot's owner stopped this {noun} before it finished, so there is no result."
 STOP_WAIT_SECONDS = 20.0     # the longest `stop` waits for a run to end and its copy to be deleted
 
 
@@ -184,6 +210,7 @@ class Standing:
     ahead: int = 0               # waiting: the jobs before it, the running one included
     seconds: float = 0.0         # running: since its task started
     stage: Stage | None = None   # running: the last stage reached, where the job has progress updates
+    place: str | None = None     # where the job was asked for
 
 
 @dataclass
@@ -209,16 +236,16 @@ class ReviewQueue:
         return [job for job in self._jobs if job is not self._running]
 
     def submit(self, job: Job, on_state: StateFn | None = None, on_progress: ProgressFn | None = None) -> int:
-        """Queue a job; return how many reviews are ahead of it. on_state, if given, is called
+        """Queue a job; return how many jobs are ahead of it, the running one included. on_state, if given, is called
         with each state the job reaches (QUEUED if another job is ahead, STARTED, ...); a job that
         is refused here reports nothing. on_progress, if given, is called with the text of each
         progress update while the job's task runs: one per stage the task reaches, within the
         limits of bot/progress.py, and none once the task has ended."""
         if job.requester in self._pending:
-            _rmtree(job.paper.parent)
+            discard(job.paper.parent)
             raise AlreadyQueued
         if len(self._waiting()) >= self.maxsize:
-            _rmtree(job.paper.parent)
+            discard(job.paper.parent)
             raise QueueFull
         self._queue.put_nowait(job)
         behind_another = bool(self._pending)    # a job is running or waiting
@@ -227,16 +254,17 @@ class ReviewQueue:
         job.on_state, job.on_progress = on_state, on_progress
         if behind_another:
             report(on_state, QUEUED)
-        return len(self._waiting()) - 1         # as before: the running job is not counted
+        return len(self._jobs) - 1              # every job before it, the running one too
 
     def has_jobs(self) -> bool:
         """True while any job runs or waits, whoever asked for it."""
         return bool(self._jobs)
 
     async def stop(self, requester: str | None, *, everything: bool = False, by_other: bool = False,
-                   wait: float = STOP_WAIT_SECONDS) -> list[Stopped]:
+                   place: str | None = None, wait: float = STOP_WAIT_SECONDS) -> list[Stopped]:
         """Stop jobs for real and say which. requester: whose job (a requester has one at most);
-        None, for an owner, means the job that is running, or with everything every job. A job
+        None, for an owner, means every job that was asked for in `place`, or with everything
+        every job (with neither: the job that is running). A job
         that waits is taken out: it never runs, and its paper's copy is deleted here. A running
         job's task is ended (its asyncio task is cancelled, which ends the agent run), nothing of
         it is posted, and the worker deletes the copy; this call waits up to `wait` seconds for
@@ -248,6 +276,8 @@ class ReviewQueue:
             chosen = [job for job in self._jobs if job.requester == requester]
         elif everything:
             chosen = list(self._jobs)
+        elif place is not None:
+            chosen = [job for job in self._jobs if job.place == place]
         else:
             chosen = [job for job in self._jobs if job is self._running]
         stopped, running = [], None
@@ -261,17 +291,18 @@ class ReviewQueue:
                 job.stopped, job.by_other, job.again = True, by_other, None
                 self._run.cancel()
                 running = job
-                stopped.append(Stopped(job.requester, job.task, label, True, False))
+                stopped.append(Stopped(job.requester, job.task, label, True, False, job.place))
                 continue
+            # The bookkeeping first: whatever fails after it, the requester is free to ask again.
             job.stopped, job.by_other = True, by_other
-            _rmtree(job.paper.parent)                         # the paper is never kept
             self._pending.discard(job.requester)
             self._jobs.remove(job)
+            job.ended.set()
+            discard(job.paper.parent)                         # the paper is never kept
             if by_other:
                 await self._tell_stopped(job)
             report(job.on_state, FAILED if by_other else STOPPED)
-            job.ended.set()
-            stopped.append(Stopped(job.requester, job.task, label, False, True))
+            stopped.append(Stopped(job.requester, job.task, label, False, True, job.place))
         if running is not None:
             try:
                 await asyncio.wait_for(running.ended.wait(), wait)
@@ -299,12 +330,12 @@ class ReviewQueue:
             label = job.label or job.paper.name
             if job is not self._running:
                 job.note, job.task = note, task or job.task
-                return Standing(job.task, label, running=False, ahead=ahead)
+                return Standing(job.task, label, running=False, ahead=ahead, place=job.place)
             if self._run is None or self._run.done():
                 return None
             job.again = (note, task)
             self._run.cancel()
-            return Standing(task or job.task, label, running=True)
+            return Standing(task or job.task, label, running=True, place=job.place)
         return None
 
     def standing(self, requester: str) -> Standing | None:
@@ -316,8 +347,8 @@ class ReviewQueue:
             label = job.label or job.paper.name
             if job is self._running:
                 return Standing(job.task, label, running=True, seconds=self.clock() - self._started,
-                                stage=self._stage)
-            return Standing(job.task, label, running=False, ahead=ahead)
+                                stage=self._stage, place=job.place)
+            return Standing(job.task, label, running=False, ahead=ahead, place=job.place)
         return None
 
     def _reached(self, stage: Stage, limiter: progress.Limiter) -> None:
@@ -325,7 +356,9 @@ class ReviewQueue:
         limiter(stage)
 
     async def _run_once(self, job: Job) -> ReviewResult | None:
-        """Run the job's task once. None when the run was ended from outside (`stop`, `refocus`)."""
+        """Run the job's task once. None when the run was ended from outside (`stop`, `refocus`).
+        The worker goes by the job's own flags, not by this: a run that was told to end may still
+        come back with a result."""
         self._started, self._stage = self.clock(), None
         staged, limiter = {}, None
         if job.on_progress is not None:     # only then is the review function asked for stages
@@ -353,6 +386,9 @@ class ReviewQueue:
                 self._run.cancel()
 
     async def worker(self) -> None:
+        """Run the jobs one at a time, for as long as the bot runs. Nothing a job, a callback or a
+        delete does may end this loop: it is the only one, and a requester whose job was never
+        taken off the books could not ask again."""
         while True:
             job: Job = await self._queue.get()
             if job.stopped:             # taken out while it waited: `stop` has dealt with it
@@ -363,11 +399,13 @@ class ReviewQueue:
             report(job.on_state, STARTED)
             try:
                 result = await self._run_once(job)
-                while result is None and job.again and not job.stopped:     # a new note: run it again
+                # What was asked of the job decides, not what the ended run returned: a run that
+                # was told to end may come back with a result of its own instead of ending.
+                while job.again and not job.stopped:    # a new note: run it again
                     (job.note, task), job.again = job.again, None
                     job.task = task or job.task
                     result = await self._run_once(job)
-                if result is None:      # stopped: nothing of it is posted
+                if job.stopped or result is None:       # stopped: nothing of it is posted
                     if job.by_other:
                         await self._tell_stopped(job)
                 else:
@@ -380,11 +418,13 @@ class ReviewQueue:
             except Exception as e:
                 print(f"reply failed: {e!r}", file=sys.stderr)
             finally:
-                _rmtree(job.paper.parent)   # the paper is never kept
+                # The bookkeeping first, the delete after it, and the delete never raises.
                 self._pending.discard(job.requester)
-                self._jobs.remove(job)
+                if job in self._jobs:
+                    self._jobs.remove(job)
                 self._running = self._run = None
-                stopped_by_self = job.stopped and not job.by_other
-                report(job.on_state, STOPPED if stopped_by_self else FINISHED if posted_ok else FAILED)
                 job.ended.set()
                 self._queue.task_done()
+                discard(job.paper.parent)   # the paper is never kept
+                stopped_by_self = job.stopped and not job.by_other
+                report(job.on_state, STOPPED if stopped_by_self else FINISHED if posted_ok else FAILED)

@@ -454,7 +454,7 @@ def test_stop_ends_a_running_task(env):
         await world.text(LINK)
         await world.text("stop")
         await world.settle()
-        assert world.said()[-1] == chat_logic.STOPPED_RUNNING.format(noun="review", label="alice/paper")
+        assert world.said()[-1] == chat_logic.STOPPED_RUNNING.format(what="the review of `alice/paper`")
     play(scene)
 
 
@@ -463,7 +463,7 @@ def test_a_second_paper_while_a_task_runs_is_refused_without_a_wait(patient):
         world.gate = asyncio.Event()
         await world.text(LINK)
         await world.file("p.pdf")
-        assert world.said()[-1] == chat_logic.STILL_BUSY.format(noun="review", label="alice/paper")
+        assert world.said()[-1] == chat_logic.STILL_BUSY.format(what="the review of `alice/paper`")
         world.gate.set()
         await world.settle()
     play(scene)

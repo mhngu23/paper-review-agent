@@ -101,8 +101,16 @@ def test_another_task_on_a_new_paper_sent_as_a_reply_to_a_review_is_not_compared
 
 def test_re_review_with_a_new_paper_and_no_review_pointed_at_is_a_plain_review_and_says_nothing_about_it():
     for known in ({}, {"reply_to": MESSAGE}):
-        action = decide("re-review", [PDF], **known)
+        # The latest review of the place is looked up first (round 3, item 1); there is none.
+        assert needs(decide("re-review", [PDF], **known)) == chat_logic.EARLIER_REVIEW
+        assert needs(decide(f"re-review {LINK}", [], **known)) == chat_logic.EARLIER_REVIEW
+        action = decide("re-review", [PDF], looked_up=[chat_logic.EARLIER_REVIEW], **known)
         assert (action.kind, action.task, action.rereview, action.no_previous) == ("review", "review", False, False)
+        found = decide("re-review", [PDF], looked_up=[chat_logic.EARLIER_REVIEW], remembered=True, **known)
+        assert (found.kind, found.rereview) == ("review", True)
+    # Words that do not say "again", or another task, look nothing up.
+    assert decide("review this", [PDF]).kind == "review" and decide("re-check the references", [PDF]).kind == "review"
+    assert decide("summarize", [PDF]).kind == "review"
 
 
 @OTHERS
@@ -304,8 +312,8 @@ def test_a_reply_with_no_paper_to_be_found_says_so_in_discords_words():
 def test_a_reply_to_a_message_discord_hides_is_told_why_and_no_other_paper_is_looked_for(text):
     action = decide(text, [], reply_to=UNREADABLE, looked_up=[EARLIER_RESULT])
     assert action.kind == "say"
-    assert action.text.startswith("Discord doesn't show me what's in the message you replied to")
-    assert "with an @mention" in action.text and "bot's owner" in action.text
+    assert action.text.startswith("I can't see the message you replied to: Discord only shows me messages that mention me")
+    assert "with an @mention" in action.text and len(action.text) < 220      # two sentences, no menu
 
 
 def test_a_reply_to_a_hidden_message_is_still_a_request_or_a_discussion_when_it_can_be():
