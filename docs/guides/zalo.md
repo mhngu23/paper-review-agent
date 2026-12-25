@@ -36,7 +36,7 @@ For an owner who wants the shortest path and will read the details later.
    the repository.
 4. **Check the token:** `python scripts/zalo_smoke.py`. It should end with `The token works.`
 5. **Start the bot:** `python bot/zalo_bot.py`. No tunnel or public address is needed. Read
-   [the warning about a second connector](#4-run-it) first if another one runs on this PC.
+   [the note on a second connector](#4-run-it) first if another one runs on this PC.
 6. **Allow yourself.** Write anything to the bot in Zalo. It answers that you are not on the
    allowlist and gives your Zalo ID. Put that ID in `ZALO_ALLOWED_USER_IDS` and
    `ZALO_OWNER_USER_IDS`, then stop the bot (Ctrl+C) and start it again.
@@ -81,7 +81,9 @@ Zalo's documentation names no review or approval step.
   Empty means nobody. A person who is not on it is told so and shown their ID, once an hour at
   most, which they send to you.
 - **Owner.** Put your own ID in `ZALO_OWNER_USER_IDS`. Only an owner gets reviews of private
-  repositories that the bot account itself owns, and an owner can stop anyone's task.
+  repositories that the bot account itself owns. An owner can stop other people's tasks: "stop"
+  stops those asked for in the same chat, "stop all" every task. That works also for an owner who is
+  not on the allowlist, and nothing else does.
 
 Tell the people you allow that they are talking to an AI system and what happens to a paper.
 [Zalo's terms](https://bot.zaloplatforms.com/docs/terms/) make that the bot owner's duty. The help
@@ -112,9 +114,10 @@ It asks Zalo for new messages all the time (long polling), so it needs no public
 documentation recommends polling for development and a webhook for production, "to avoid missing
 events". Zalo's own OpenClaw plugin polls too. The PC has to stay on.
 
-> **Another connector on the same PC.** At its start every connector deletes the paper copies it
-> finds in the shared temporary folder. Do not start one while another is working on a paper, or
-> that task loses its files.
+> **Another connector on the same PC.** All connectors share one temporary folder. At its start each
+> deletes only what nothing was written to for two hours, so it leaves the copies of a task that
+> another connector is running. Copies left by a crash go at the first start after those two hours.
+> Each connector has a queue of its own, so two of them can run two tasks at the same time.
 
 A bot can have polling or a webhook, not both. If a webhook is set the bot says so and does not
 start; `python bot/zalo_bot.py --delete-webhook` takes it off, once. Two programs must not poll
@@ -143,8 +146,10 @@ One paper at a time, 20 MB at most. Whether Zalo passes on all four file types i
 - Your words, then the file: "check the references" is kept for ten minutes and used for the
   paper you send next. A remark that names no task ("the method is new") is kept for two.
 
-"stop" in those 20 seconds means the task does not start. A question ("how long does it take?")
-is answered and is not taken for the note.
+"stop", "never mind" or "stop, wrong file" in those 20 seconds means the task does not start, and
+"stop, just summarize it" starts it with that request. A question ("how long does it take?")
+is answered and is not taken for the note, unless the small model that tells the two apart does
+not answer in time.
 
 Only send a paper you wrote or whose author agreed.
 
@@ -159,7 +164,9 @@ Only send a paper you wrote or whose author agreed.
 
 Anything else you write is the focus: "focus on the method section". You can write in Vietnamese:
 when none of the English words above is in the note, a small model works out which task you mean,
-and takes a review when it is unsure. With `ACK_STYLE=template` only the English words count.
+and takes a review when it is unsure. When the model does not answer within 8 seconds
+(`TASK_CHOICE_TIMEOUT_SECONDS`), a review starts and the first reply says so in one English line and
+how to get another task. With `ACK_STYLE=template` only the English words count.
 
 **Another task on the same paper.** Write "check the references" after a review, without the
 file. The bot remembers for a day where Zalo keeps the file you sent last, not the file itself, and
@@ -173,9 +180,15 @@ it restarts.
 
 ### Stop a task
 
-"stop" or "cancel" as the whole message ends your task: nothing is posted and the bot's copy is
-deleted. "stop, review only the introduction instead" starts it again with the new note. These
-words have to be in English.
+"stop" or "cancel" as the whole message ends your task, in whichever chat with the bot you say it:
+nothing is posted and the bot's copy is deleted. It works while the file waits for your note, while
+it is downloaded, while the task waits behind another, and while it runs. "never mind", "forget it"
+and a stop with a reason ("stop, I sent the wrong file") work in the chat where you asked for the
+task.
+
+"stop, review only the introduction instead" or "actually focus on the experiments" starts the task
+again on the same paper with the new note. Other words after "stop" only stop it. These words have
+to be in English.
 
 ### Private repositories
 
@@ -185,7 +198,8 @@ The bot asks you to invite its GitHub account, and tries again when you say "don
 ### Talk to the bot
 
 A message that starts no task gets a short answer from what the bot knows: where your task
-stands, what it can do, what happens to a paper, what was said earlier in the chat. It has not
+stands, what it can do, what happens to a paper, what was said earlier in the chat. A question about
+what it can do ("can you summarize papers?") is answered and starts nothing. It has not
 read your paper at that point and says nothing about its content. "help" gives the help text.
 
 Zalo gives a bot no earlier messages, so the bot keeps what was said to it and what it answered
@@ -235,7 +249,9 @@ or the token.
 | `check the references`, without a file | A reference check of the same paper |
 | A `.pdf` and nothing else | "Got `...`", a review starting after about 20 seconds, progress updates, and the review as a `.txt` file |
 | `are you still there?` while it runs | Where the task stands |
+| A `.pdf`, then `stop` within 20 seconds | "OK, I won't start on ...", and no task |
 | `stop` while a task runs | "Stopped the ...", and no result |
+| `stop, just summarize it` while a review runs | "Stopped the ... and started it again ...", then one summary and no review |
 | `re-review`, then the new version | A review that starts with what changed |
 | `tóm tắt bài này giúp mình`, then a file | A summary |
 | Anything, from a second Zalo account that is not allowed | The refusal with that account's ID. Needs a second account |
@@ -254,4 +270,4 @@ Write what happened, with the date, in [what has been tested](../tested.md).
 | "There's nothing I can read in that message ..." | A picture or voice message, or a file Zalo did not pass on. | Send the file as a `.zip`, or a GitHub link. |
 | "I couldn't download ..." | Zalo no longer serves the file. | Send it again. |
 | "The review of ... has ended, but Zalo refused to post all of the result here" | Zalo refused the text or the quota ran out. The number is Zalo's [error code](https://bot.zaloplatforms.com/docs/error-code/). | The owner reads the console. |
-| A review started, but you wanted something else | Your words came after the 20 seconds. | Say "stop", then the task, for example "check the writing". |
+| A review started, but you wanted something else | Your words came after the 20 seconds. | Say "stop, check the writing instead". |

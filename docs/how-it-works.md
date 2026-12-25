@@ -19,7 +19,7 @@ flowchart LR
 The reviewer is the Claude Agent SDK, which runs your local Claude Code, with a locked set of
 skills. Each run gets a fresh temporary folder that is deleted afterwards.
 
-Discord, Slack and Teams reach it the same way. Fixed rules, shared by all three, decide what a
+Discord, Slack, Teams and Zalo reach it the same way. Fixed rules, shared by all four, decide what a
 message asks for. A shared handler carries that out: it fetches the repository, puts the task in
 the queue and writes the first reply. Each adapter supplies what its platform lets it see of a
 message and how to post there. Discord can read earlier messages, and does so only when the
@@ -29,8 +29,10 @@ rules ask for it ([how the code is split](../bot/README.md#how-the-code-is-split
 
 Most of these parts were run live on Discord and Slack on 2026-12-24 and in three rounds on
 2026-12-25; [what was run](tested.md) lists each, and what was changed after the last round and
-has unit tests only since. Unit tests only: reminders, the digest and the ⏳ and ⚠️ reactions. None of these
-parts exists on Teams or the command line. Unless the owner opts in, the bot reads only
+has unit tests only since. Unit tests only: reminders, the digest and the ⏳ and ⚠️ reactions.
+Reactions, discussion and watched papers do not exist on Teams, Zalo or the command line;
+progress updates exist also in a private chat on Zalo. Everything on Zalo has unit tests only
+and was not run against Zalo ([Zalo guide](guides/zalo.md)). Unless the owner opts in, the bot reads only
 messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-addressed-to-it.md)).
 
 - **First reply.** A small model writes the bot's immediate answer to a task request, from the
@@ -61,7 +63,9 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   direct message); anywhere else they are ordinary words. The shared handler carries a stop out
   through the review queue (`ReviewQueue.stop` in `bot/core.py`) and answers with fixed text
   written from what the queue reports, so a stop is never claimed that did not happen. A request
-  whose paper is still being fetched never starts. A waiting job is taken out and its copy
+  whose paper is still being fetched, or whose task is still being chosen, never starts; the softer
+  words and a new note count then too (unit tests only). On Zalo a file that waits for its note
+  is dropped the same way. A waiting job is taken out and its copy
   deleted. A running job's asyncio task is cancelled: the Agent SDK then closes the run (it
   closes the agent process's input, waits up to 5 seconds, then terminates it), nothing is
   posted, and the workspace and the inbox copy are deleted. The reply waits up to 20 seconds for
@@ -117,19 +121,19 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   ("can you check references in a PDF?") is a question, not a request: no paper is looked for.
   Thanks gets one fixed line. No paper is fetched for any of this, and a conversation reply says
   nothing about a paper's content. Where a discussion is possible, a question stays a
-  discussion. Works on Teams too, without the stage. Seen live from the real model on Discord
+  discussion. Works on Teams too, without the stage, and on Zalo. Seen live from the real model on Discord
   and Slack on 2026-12-25 (rounds 2 and 3): where a task stands, how to stop one, what the bot
   can and cannot do, who it is, a statement acknowledged, a false memory not confirmed, help
   only when asked, thanks. Unit tests only: the wider check on claims, the language rule, the
   one-line bare mention and the rule for a question about an ability, all changed after the
-  last round; and everything on Teams.
+  last round; and everything on Teams and Zalo.
 - **The conversation as context.** A conversation reply, a model-written first reply and a
   discussion reply are given the conversation the message is part of (`bot/context.py`): the
   messages addressed to the bot in that place and the bot's own, oldest first, with who said
   each. Discord reads the last 50 messages of the place with the history calls it already had,
   and only once a reply needs them; Slack reads the thread, or outside a thread the recent
-  messages of the channel or direct message, and goes without when Slack refuses; Teams cannot
-  read earlier messages and keeps the turns in memory per conversation, lost on restart. For a
+  messages of the channel or direct message, and goes without when Slack refuses; Teams and Zalo cannot
+  read earlier messages, so the bot keeps the turns in memory per conversation, lost on restart. For a
   message in a channel outside any thread (Discord, Slack) the conversation goes back one hour
   and 12 messages at most: a channel holds many exchanges that have nothing to do with each
   other. A thread and a direct message are given whole. What people said in the conversation is
@@ -153,7 +157,7 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   - No reply is ever given 500000 tokens. `CONTEXT_MAX_TOKENS` is a ceiling on the settings
     below it. In effect a small-model reply gets 8000 tokens and a discussion reply 24000.
   - In a channel outside a thread, what is older than one hour or beyond the last 12 messages is
-    dropped, not summarized. The summary covers only a thread, a direct message or a Teams
+    dropped, not summarized. The summary covers only a thread, a direct message or a Teams or Zalo
     conversation that outgrew the reply's budget.
   - A small-model reply gets an earlier result by name only; a discussion reply gets the text of
     the latest three.
@@ -167,7 +171,7 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   channel (a fact from twelve messages back, a correction replacing the earlier fact), a
   thread's facts not leaking into the channel, the one-hour rule, and on Discord reading along
   with the Message Content intent. Unit tests only: the summary past the budget and the cap (no
-  live conversation was long enough), `SLACK_READ_UNADDRESSED`, and Teams.
+  live conversation was long enough), `SLACK_READ_UNADDRESSED`, Teams and Zalo.
 - **Discussion.** A message to the bot with no paper, link or task word, in a conversation that
   holds an earlier result (a thread, a Discord DM, a reply to the result itself, or on Discord a
   reply in the channel to the paper's message once the paper has a result), gets a discussion
@@ -209,6 +213,9 @@ needs, plus any local extras:
 | Summarize | "summarize", "tl;dr", "give me a summary" | paper-summary (this repo's own, in `skills/own/`) | `summary-<name>.md` |
 | Writing check | "check the writing", "proofread", "does it sound AI-written" | unslop-academic-writing, abstract-and-title | `writing-<name>.md` |
 | Reference check | "check the references", "verify the citations", "reference check" | citation-lookup (own), bibtex-hygiene | `references-<name>.md` |
+
+On Zalo the file ends in `.txt`, since Zalo takes no `.md`, and a result of up to 2000 characters
+is a message.
 
 Mentioning a word is not asking for the task: "focus on the summary of results" stays a
 review. So does a message that also asks for a review, or that names two tasks. The first
@@ -330,7 +337,7 @@ a note after it was never seen.
     the PC.
   - **Secrets**: the agent's process is started with the bot's variables whose names look like
     a secret, or that belong to a chat app or GitHub, set to nothing (`DISCORD_*`, `SLACK_*`,
-    `TEAMS_*`, `GITHUB_*`, `GH_*`, and any name with `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`
+    `TEAMS_*`, `ZALO_*`, `GITHUB_*`, `GH_*`, and any name with `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`
     or ending in `_KEY`). Passed on as they are: `ANTHROPIC_*` and `CLAUDE_*` (what the agent
     signs in with, when the owner uses a key; with Claude Code's own login there is none), a
     cloud provider's when `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` is set, and
@@ -374,7 +381,7 @@ a note after it was never seen.
 | `bot/discussion.py` | Discussion replies: the conversation handed to the model, one reply at a time |
 | `bot/watching.py` | Watched papers: offers, deadlines, reminders, the digest, and the state file |
 | `skills/` | Default skill set (locked: list and pinned hashes, changes need code-owner approval), this repo's own skills in `skills/own/` (committed), and optional local extras; third-party skill files are synced, not committed ([details](../skills/README.md)) |
-| `scripts/` | `sync_skills.py`; `check_docs.py`; `discord_smoke.py` and `slack_smoke.py` send one message as the test bot and print the replies, the thread's messages and the reactions |
+| `scripts/` | `sync_skills.py`; `check_docs.py`; `discord_smoke.py` and `slack_smoke.py` send one message as the test bot and print the replies, the thread's messages and the reactions; `zalo_smoke.py` checks the token and shows the shape of what Zalo sends |
 | `infra/` | Pointers to the guides, and the Teams manifest template ([infra/teams/manifest.json](../infra/teams/manifest.json)) |
 
 Run the tests with `python -m pytest backend/tests bot/tests`.

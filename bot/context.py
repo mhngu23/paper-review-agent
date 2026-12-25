@@ -3,7 +3,7 @@
 A front end gathers the messages of the place a message is in (a thread, a DM, the recent
 messages of a channel): those addressed to the bot and the bot's own, oldest first, each as a
 `Turn` with who said it. It reads them when a reply is written and stores none of them. Teams
-cannot read earlier messages, so its turns are kept here in memory (`Memory`), lost on restart.
+and Zalo cannot read earlier messages, so their turns are kept here in memory (`Memory`), lost on restart.
 Nothing in this module writes to disk.
 
 The budget is counted in tokens by a plain estimate: four characters are one token. The cap for
@@ -145,7 +145,7 @@ def newest(turns: Sequence[Turn], budget: int) -> tuple[str, list[Turn]]:
 
 class Memory:
     """The turns of each place, kept in memory for a front end that cannot read earlier messages
-    (Teams): at most the cap per place, the oldest dropped first, and at most `PLACES` places.
+    (Teams, Zalo): at most the cap per place, the oldest dropped first, and at most `PLACES` places.
     Lost on restart; nothing is written to disk."""
 
     def __init__(self) -> None:

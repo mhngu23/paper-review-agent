@@ -1,15 +1,15 @@
 """What a chat front end does with a message, free of any chat SDK so it runs in tests.
 
-Discord, Slack and Teams share one shape. `decide` holds the rules: it turns plain values (the
+Discord, Slack, Teams and Zalo share one shape. `decide` holds the rules: it turns plain values (the
 text, the files, what is remembered, what the front end found) into an `Action`. `Handler`
 carries the `Action` out: it fetches repositories, queues tasks and writes the first reply. The
 adapter supplies the rest: what its platform lets it see of a message, and the callables that
 post there. A `Platform` holds what differs in the rules: the settings that name the allowlist
 and the owners, the wording that mentions the chat app, and how the bot's own mention is taken
-out of a note. bot/teams_logic.py, bot/slack_logic.py and bot/discord_logic.py each define one.
+out of a note. Each bot/*_logic.py of a chat app defines one.
 
 `Handler` has two ways in. `handle` decides and carries out in one call, with what it remembers
-per requester; Teams and Slack use it. `carry_out` is the second half alone and remembers nothing
+per requester; Teams, Slack and Zalo use it. `carry_out` is the second half alone and remembers nothing
 but who has seen the consent note; Discord uses it. Discord can read history, which costs calls,
 so its `Platform` says `looks_up`: `decide` is asked first with what the message itself shows
 and answers "look up" with what it needs (a link from before a restart that still waits, an
@@ -30,14 +30,14 @@ that asked for the invitation. The earlier review it reads from history.
 A message in a conversation that holds an earlier result of the bot, with no paper and no task
 word, is a discussion (GLOSSARY.md): `decide` says so when the front end reports the earlier
 result, which it does by giving `Handler.handle` the callable that writes and posts the
-discussion reply (Slack). Teams never gives one. Discord reports it to `decide` itself. A
+discussion reply (Slack). Teams and Zalo never give one. Discord reports it to `decide` itself. A
 discussion message that is only thanks (`THANKS_ONLY`: the whole message, no question mark) gets
 the fixed line `WELCOME` as its reply: no model run, and the paper is not fetched.
 
 "deadline <date>" and "stop watching" (watching.control_word) are fixed rules for a front end
 with watched papers, which says so by giving `Handler.handle` the callable that carries the word
 out and returns the fixed answer (Slack). They are checked after every way a message can start a
-task and before discussion; the answer is posted as it is, with no model call. Teams gives none.
+task and before discussion; the answer is posted as it is, with no model call. Teams and Zalo give none.
 
 "stop" and "cancel" as the whole message (`stop_word`) stop the requester's own task wherever they
 are said; "never mind", "forget it" and a stop word followed by other words ("stop the review, I
@@ -79,8 +79,8 @@ what it found there: an earlier paper to work on again and the earlier review to
 A message is handled once. One that is edited so that it now addresses the bot is handled as if it
 had just been sent: `Edits` holds that rule, and an adapter only reports the edit.
 
-`decide` also takes what only Discord can report, as a plain value whose default leaves Teams
-and Slack as they are: what the message replies to (the access request, one of the bot's reviews,
+`decide` also takes what only Discord can report, as a plain value whose default leaves the
+others as they are: what the message replies to (the access request, one of the bot's reviews,
 another message). That the earlier paper is a file Slack reports as well. `owner_word` is the one
 rule for an owner who is not on the allowlist.
 """
