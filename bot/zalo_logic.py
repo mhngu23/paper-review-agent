@@ -52,11 +52,11 @@ HELP = chat_logic.HELP.format(
 HOW = ("Send me a paper as a file or a GitHub link and I'll review it. Say \"help\" for the rest.")
 FACTS = f"""\
 - A requester reaches me in a private chat, or in a group by mentioning me or replying to me. A file has to come in a private chat; a GitHub link works in both.
-- A file and its note are two messages on Zalo. After a file I wait about {NOTE_SECONDS:.0f} seconds for the note, then start a review. A request sent just before the file counts too.
-- The result is posted in the chat where the task was asked for: as a message when it is short, else as a .txt file. Progress updates come in a private chat only.
+- A file and its note are two messages on Zalo. After a file I wait about {NOTE_SECONDS:.0f} seconds for the note, then start a review; "stop" in that time means the task does not start. A request sent just before the file counts too.
+- The result is posted in the chat where the task was asked for: as a message when it is short, else as a .txt file. In a private chat I also post progress updates while the task runs.
 - I can't read earlier messages on Zalo. For another task on the paper sent last I use the download address Zalo gave me, which I remember for a day at most and which may stop working before that. Then the file has to be sent again.
 - For a re-review: say "re-review", then send the new file. I compare it with my last review of yours, which I remember until I am restarted.
-- There is no discussion of a result on Zalo and no watching of papers. I can't read pictures or voice messages."""
+- There are no threads on Zalo, no reactions that show where a task stands, no discussion of a result and no watching of papers. I can't read pictures or voice messages, and I don't see it when a message is edited."""
 READS = ("To follow a conversation I keep what was said to me in it and what I answered in memory until I am "
          "restarted. Nothing of it is written to disk, and of a result only that it was posted.")
 NOT_ALLOWED = ("You're not on my allowlist, so I can't take requests from you. Ask the bot's owner to add your "
@@ -65,7 +65,7 @@ NEEDS_PAPER = "Send me the paper now, as a file or a GitHub link, and I'll do th
 CANT_DOWNLOAD = "I couldn't download `{name}` from Zalo. Please send the file again, or a GitHub link."
 HELD = ("Got `{name}`. I'll start a full review in about {seconds:.0f} seconds. Want a summary, a writing check or a "
         "reference check instead, or a focus on one part? Tell me now.")
-NOT_STARTED = "OK, I won't start on `{name}`. My copy is deleted."
+NOT_STARTED = "OK, I won't start on {what}. My copy is deleted."
 NOT_READ = ("There's nothing I can read in that message. I take text, a GitHub link, or a paper as a .pdf, .docx, "
             ".tex or .zip file. If you did send one of those, Zalo didn't pass it on: try it as a .zip or a GitHub "
             "link.")
@@ -220,6 +220,7 @@ class _Held:
     note: str | None = None
     dropped: bool = False                                    # its sender said "stop"
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    asking: asyncio.Lock = field(default_factory=asyncio.Lock)    # held while the model is asked about words that came
 
 
 Key = tuple[str, str]           # (chat, requester)
@@ -252,6 +253,12 @@ class Front:
         if message.id and not self.handler.edits.claim((message.chat, message.id)):
             return
         if not self.handler.permits(message.uid):
+            # An owner who is not on the allowlist may stop tasks, and nothing else.
+            stopped = await self.handler.owner_only(message.uid, message.text, bot_name=self.bot_name, place=message.chat,
+                                                    attached=bool(message.file) or not message.readable)
+            if stopped:
+                await self._send(message.chat, stopped)
+                return
             if self.refused.get(message.uid, 0.0) <= self.clock():
                 self.refused[message.uid] = self.clock() + REFUSAL_SECONDS
                 await self._send(message.chat, self.handler.refusal(message.uid))
@@ -269,20 +276,25 @@ class Front:
         """True if words sent next to a file say what to do with it: a request for a task, a
         focus, any remark. Thanks, a request for help, "done" for a link that waits on an
         invitation, and a question that asks for no task are messages of their own. The small
-        model is asked about a question whose words name no task ("bạn tóm tắt được không?")."""
+        model is asked about a question whose words name no task ("bạn tóm tắt được không?"). When
+        it does not answer, the question counts as the note, so that the first reply says that the
+        choice was lost (chat_logic.TASK_UNSURE) and no request is dropped in silence."""
         if self._names_task(note):
             return True
         if (chat_logic.THANKS_ONLY.match(note) or chat_logic.HELP_ASKED.search(note)
                 or (uid in self.handler.pending and chat_logic.DONE_WORDS.search(note))):
             return False
         if "?" in note:
-            return (await replies.task_asked_for(note) or core.tasks.DEFAULT) != core.tasks.DEFAULT
+            task, lost = await replies.choose_task(note)
+            return lost or (task or core.tasks.DEFAULT) != core.tasks.DEFAULT
         return True
 
     @staticmethod
     def _names_task(note: str) -> bool:
-        return bool(chat_logic.REREVIEW_WORDS.search(note)
-                    or core.tasks.choose(core.without_github_link(note)) != core.tasks.DEFAULT)
+        if chat_logic.REREVIEW_WORDS.search(note):
+            return True
+        return (core.tasks.choose(core.without_github_link(note)) != core.tasks.DEFAULT
+                and not chat_logic.asks_about_an_ability(note))
 
     async def _said_before(self, key: Key) -> str | None:
         """The note a requester wrote before the paper that has now come, if they did."""
@@ -314,13 +326,14 @@ class Front:
             if not held.note and not held.dropped and self.handler.queue.standing(message.uid) is None:
                 self._typing(message.chat)
                 try:
-                    await self._send(message.chat, HELD.format(name=shared.name, seconds=NOTE_SECONDS))
+                    await self._say(message.chat, HELD.format(name=shared.name, seconds=NOTE_SECONDS))
                 except ZaloError as e:                       # the task matters more than this message
                     core.log(f"Zalo: a file could not be acknowledged: {e}")
                 try:
                     await asyncio.wait_for(held.ready.wait(), NOTE_SECONDS)
-                except TimeoutError:
-                    pass
+                except TimeoutError:                         # words that came in time still count
+                    async with held.asking:
+                        pass
         finally:
             if self.held.get(key) is held:
                 del self.held[key]
@@ -333,7 +346,12 @@ class Front:
 
     async def _on_text(self, message: Message) -> None:
         key, note = (message.chat, message.uid), note_of(message.text, self.bot_name)
-        if note and key in self.held and await self._for_held(message, key, note):
+        word = chat_logic.stop_word(note)
+        if word and word[0] != "restart":
+            self.said.pop(key, None)                         # a request that was waiting for its paper is taken back
+            if await self._stop_held(message, word) and not self._stops_more(message.uid, word):
+                return
+        elif note and key in self.held and await self._for_held(message, key, note):
             return
         text, files, extra = message.text, [], {}
         if core.find_github_link(text):
@@ -342,34 +360,51 @@ class Front:
             text = f"{text} {before}" if before else text
         else:
             files, extra = self._earlier(key, note)
-            if note and not extra:
+            if note and not extra and not (word and self.handler.has_task(message.uid)):
                 self._remember_words(key, note)
         await self._handle(message, text, files, **extra)
 
     async def _for_held(self, message: Message, key: Key, note: str) -> bool:
         """Deal with words that came while a file of the same requester waits for its note. False
         if they are a message of their own; the file then goes on waiting."""
-        word = chat_logic.stop_word(note)
-        if word is None and not await self._is_note(message.uid, note):
-            return False
-        held = self.held.pop(key, None)                      # it may have started while the model was asked
-        if held is None:
-            return False
-        if word and word[0] != "restart":
-            held.dropped = True
-            self.papers.pop(key, None)
-        else:
+        word = chat_logic.stop_word(note)                    # only a new request: `_stop_held` has the others
+        held = self.held[key]
+        async with held.asking:
+            if word is None and not await self._is_note(message.uid, note):
+                return False
+            if held.dropped or self.held.get(key) is not held:    # stopped or started while the model was asked
+                return False
             held.note = word[1] if word else note
-        held.ready.set()
-        if held.dropped:
-            await self._send(message.chat, NOT_STARTED.format(name=held.papers[0].filename))
+            held.ready.set()
         return True
+
+    async def _stop_held(self, message: Message, word: tuple[str, str]) -> bool:
+        """Drop the files of this requester that wait for their note: "stop" and "cancel" do so
+        from any chat, the softer words only in the chat the file was sent in, as for a task that
+        has started (chat_logic.stop_word). False if none waits."""
+        found = False
+        for key, held in list(self.held.items()):
+            here = key[0] == message.chat
+            if key[1] != message.uid or held.dropped or not (here or word[0] in ("stop", "all")):
+                continue
+            held.dropped = found = True
+            self.papers.pop(key, None)
+            held.ready.set()
+            what = f"`{held.papers[0].filename}`" if here else "the file you sent me"
+            await self._say(message.chat, NOT_STARTED.format(what=what))
+        return found
+
+    def _stops_more(self, uid: str, word: tuple[str, str]) -> bool:
+        """True if a stop word that dropped a waiting file is also about a task: one of the same
+        requester, or, for an owner's "stop all", anybody's."""
+        return self.handler.has_task(uid) or (word[0] == "all" and uid in self.handler.owners
+                                              and self.handler.queue.has_jobs())
 
     def _remember_words(self, key: Key, note: str) -> None:
         """Keep words that start nothing: they may be the note of a paper that comes next."""
         if self._names_task(note):
             self.said[key] = (note, self.clock() + REQUEST_SECONDS)
-        elif self.handler.queue.standing(key[1]) is None and chat_logic.stop_word(note) is None:
+        elif not self.handler.has_task(key[1]) and chat_logic.stop_word(note) is None:
             self.said[key] = (note, self.clock() + REMARK_SECONDS)
 
     def _earlier(self, key: Key, note: str | None) -> tuple[list[_Paper], dict]:
@@ -444,6 +479,11 @@ class Front:
             await self._send(message.chat, RESULT_REFUSED.format(noun=core.tasks.get(result.task).noun, label=label,
                                                                  code=e.code or "unknown"))
             raise
+
+    async def _say(self, chat: str, text: str) -> None:
+        """Send what the bot says without the handler, and keep it as a turn of the conversation."""
+        self.handler.said(chat, text)
+        await self._send(chat, text)
 
     async def _send(self, chat: str, text: str) -> None:
         for part in discussion.chunks(text, TEXT_LIMIT):

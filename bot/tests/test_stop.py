@@ -1,7 +1,7 @@
 """Stopping a task: "stop", "cancel", "cancel that", "never mind" or "forget it" from the requester
 of a task (or the bot's owner) really stops it, and the reply is written from what the review queue
 did, never by a model. "stop, <new note>" starts it again on the same paper. Shared code, so the
-same on Discord, Slack and Teams. No model, platform or network: the reviewer is a stand-in that
+same on Discord, Slack, Teams and Zalo. No model, platform or network: the reviewer is a stand-in that
 runs until it is released or ended.
 """
 
@@ -18,9 +18,10 @@ import discord_logic  # noqa: E402
 import replies  # noqa: E402
 import slack_logic  # noqa: E402
 import teams_logic  # noqa: E402
+import zalo_logic  # noqa: E402
 
-PLATFORMS = pytest.mark.parametrize("platform", [discord_logic.PLATFORM, slack_logic.PLATFORM, teams_logic.PLATFORM],
-                                    ids=["discord", "slack", "teams"])
+PLATFORMS = pytest.mark.parametrize("platform", [discord_logic.PLATFORM, slack_logic.PLATFORM, teams_logic.PLATFORM,
+                                                 zalo_logic.PLATFORM], ids=["discord", "slack", "teams", "zalo"])
 
 
 # ---------- the rule: fixed words, like a control word ----------

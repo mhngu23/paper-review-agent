@@ -21,9 +21,10 @@ import discord_logic  # noqa: E402
 import replies  # noqa: E402
 import slack_logic  # noqa: E402
 import teams_logic  # noqa: E402
+import zalo_logic  # noqa: E402
 
-PLATFORMS = pytest.mark.parametrize("platform", [discord_logic.PLATFORM, slack_logic.PLATFORM, teams_logic.PLATFORM],
-                                    ids=["discord", "slack", "teams"])
+PLATFORMS = pytest.mark.parametrize("platform", [discord_logic.PLATFORM, slack_logic.PLATFORM, teams_logic.PLATFORM,
+                                                 zalo_logic.PLATFORM], ids=["discord", "slack", "teams", "zalo"])
 FACTS = chat_logic.fact_sheet(slack_logic.PLATFORM)
 STANDS = "Still working on the review of `OPERA.pdf`: checking 17 references now. It started about 2 minutes ago."
 HOW = slack_logic.HOW
