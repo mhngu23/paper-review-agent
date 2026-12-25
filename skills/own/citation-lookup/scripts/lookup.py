@@ -41,8 +41,8 @@ before it is known:
 
 with lines under an entry: "= matched in <service> ..." (which record), "- <what differs>",
 "+ add doi = {...}", "~ venue: ..." (the entry's venue against the record's: a hint to compare by
-hand, never a verdict). The last lines count the entries, name every one that could not be
-checked and every service that was left out.
+hand, never a verdict), "~ year: ..." (the entry gives no year to compare). The last lines count
+the entries, name every one that could not be checked and every service that was left out.
 
 Exit code: 0 all verified, 1 some need attention, 2 it could not start, 3 some entries could not
 be checked. With --json the report file holds every entry; one that could not be checked has the
@@ -339,7 +339,9 @@ def parse_bib(text: str) -> list[dict]:
 
 def norm(s: str) -> str:
     """Lower case, no accents, no LaTeX, letters and digits only."""
-    s = re.sub(r"\\[a-zA-Z]+\s*|[{}$\\]", "", s or "")
+    s = re.sub(r"\\(?:([ij])|(a)a|(A)A)(?![a-zA-Z])\s*", r"\1\2\3", s or "")   # dotless i and j, a with a ring
+    s = re.sub(r"\\[\"'`^~=.]\s*", "", s)                                     # an accent: \"u, \'{e}
+    s = re.sub(r"\\[a-zA-Z]+\s*|[{}$\\]", "", s)
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
@@ -355,6 +357,23 @@ def first_surname(authors: str) -> str:
     return norm(first.split()[-1]) if first.split() else ""
 
 
+def _same_surname(a: str, b: str) -> bool:
+    """Whether two surnames as `norm` gives them are one: some records and entries leave out what
+    comes before the last word ("van der Maaten" is also given as "Maaten")."""
+    return a == b or a.endswith(" " + b) or b.endswith(" " + a)
+
+
+def _entry_year(e: dict) -> str:
+    """The year an entry gives, in `year` or in the `date` of BibLaTeX; "" when it gives none."""
+    year = re.sub(r"\D", "", e.get("year", ""))[:4]
+    if not year and (m := re.search(r"\d{4}", e.get("date", ""))):
+        year = m.group(0)
+    return year
+
+
+NO_YEAR = "year: the entry gives none, so it was not compared"
+
+
 def _year(value) -> int | None:
     try:
         return int(value)
@@ -366,7 +385,7 @@ def _agrees(year: str, author: str, record: dict) -> tuple[bool, bool]:
     """Whether a record agrees with the entry on the year (within one) and on the first author."""
     theirs = _year(record.get("year"))
     year_ok = not year or theirs is None or abs(int(year) - theirs) <= 1
-    author_ok = not author or not record.get("first_author") or author == record["first_author"]
+    author_ok = not author or not record.get("first_author") or _same_surname(author, record["first_author"])
     return year_ok, author_ok
 
 
@@ -581,7 +600,7 @@ def check_entry(net: Net, e: dict) -> dict:
     title = e.get("title", "")[:TITLE_CHARS]
     given = e.get("doi", "").strip()
     doi = as_doi(given)
-    year = re.sub(r"\D", "", e.get("year", ""))[:4]
+    year = _entry_year(e)
     author = first_surname(e.get("author", "")[:4 * AUTHOR_CHARS])[:AUTHOR_CHARS]
     res = {"key": e.get("_key", doi), "doi": doi, "title": title, "status": "", "problems": [], "suggestion": None,
            "matched": "", "hints": []}
@@ -620,7 +639,7 @@ def check_entry(net: Net, e: dict) -> dict:
         theirs = _year(record.get("year"))
         if year and theirs is not None and abs(int(year) - theirs) > 1:
             res["problems"].append(f"year {year} but the record says {theirs}")
-        if author and record.get("first_author") and author != record["first_author"]:
+        if author and record.get("first_author") and not _same_surname(author, record["first_author"]):
             res["problems"].append(f"first author '{author}' but the record says '{record['first_author']}'")
         mismatch = bool(res["problems"])
         if mismatch:
@@ -630,6 +649,8 @@ def check_entry(net: Net, e: dict) -> dict:
         res["status"] = "retracted" if retracted else "mismatch" if mismatch else "uncertain" if notices else "verified"
         if not mismatch and (hint := _venue_hint(e, record)):
             res["hints"].append(hint)
+        if not mismatch and title and not year:
+            res["hints"].append(NO_YEAR)
         return res
     return _not_by_doi(net, e, res, title, year, author)
 
@@ -676,6 +697,8 @@ def _not_by_doi(net: Net, e: dict, res: dict, title: str, year: str, author: str
                 "found-add-doi" if best.get("doi") else "verified")
             if hint := _venue_hint(e, best):
                 res["hints"].append(hint)
+            if not year:
+                res["hints"].append(NO_YEAR)
             return res
         res["status"] = "uncertain"
         rest = f" ({' and '.join(_names(out))} could not be asked for another record)" if out else ""

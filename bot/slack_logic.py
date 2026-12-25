@@ -676,7 +676,7 @@ class Front:
         stem = re.sub(r"[^\w.-]+", "_", Path(label).stem)[:80]
         head = f"{_head(uid, result.task, not result.is_error)} for `{quiet(label)}`."
         if len(result.text) <= 1800 and result.is_error:
-            await self.post(channel, thread, f"{head}\n{result.text}")
+            await self.post(channel, thread, f"{head}\n{quiet(result.text)}")
             return
         watch, closing = False, ""
         if self.watching is not None and not result.is_error and result.task == core.tasks.DEFAULT and not private:
@@ -684,14 +684,14 @@ class Front:
             closing = watching.WATCHED_LINE if watch else await self._exists_line(channel)
         end = f"\n{closing}" if closing else ""
         if result.is_error:                          # a long failed result: what happened, in the message
-            end = f"\n{chat_logic.said_on_failure(result)}"
+            end = f"\n{quiet(chat_logic.said_on_failure(result))}"
         try:
             await self.upload(channel, thread, core.tasks.filename(result.task, stem), result.text, head + end)
         except Exception as e:                       # e.g. no files:write scope: the review is not lost
             print(f"Slack file upload failed ({e!r}); posting the result as text")
             await self.post(channel, thread, f"{head} I couldn't upload it as a file, so here it is as text.{end}")
-            for start in range(0, len(result.text), TEXT_LIMIT):
-                await self.post(channel, thread, result.text[start:start + TEXT_LIMIT])
+            for part in discussion.chunks(quiet(result.text), TEXT_LIMIT):    # it may quote the paper
+                await self.post(channel, thread, part)
         if watch:
             await self._record(channel, thread, label, result, link, commit)
 

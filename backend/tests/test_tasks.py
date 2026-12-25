@@ -275,3 +275,14 @@ def test_the_reference_check_says_what_it_did_not_check_about_attributions():
     assert "## What could not be checked" in system
     assert "whether the paper describes each cited work correctly was not checked" in system
     assert "Verified" in system and "means the work exists and the entry matches, nothing more" in system
+
+
+@pytest.mark.parametrize("note, task", [
+    ("summarize this, it's a review paper", "summarize"),
+    ("check the references of a review article", "references"),
+    ("summarize this and write a review", "review"),
+    ("summarize it, then a review of the paper", "review"),
+    ("please review paper and check the references", "review"),
+])
+def test_a_review_paper_is_a_kind_of_paper_and_not_a_request_for_a_review(note, task):
+    assert tasks.choose(note) == task

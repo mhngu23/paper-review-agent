@@ -136,6 +136,16 @@ def _odd_character(text: str) -> bool:
     return False
 
 
+def plain_name(name: str) -> str:
+    """name (of one file or folder) as `real_path` accepts it: unchanged when it already does, else
+    with every character it refuses replaced by "_". For what the bot itself copies into a
+    workspace: a requester's file may have any name, and the agent must be able to open it."""
+    plain = "".join("_" if c in _NEVER_IN_A_PATH or c in ":/\\" or _odd_character(c) else c for c in name)
+    if plain.endswith((".", " ", "'")):
+        plain = plain.rstrip(". '") + "_"
+    return f"_{plain}" if _DEVICE.match(plain.split(".")[0].strip()) else plain
+
+
 def real_path(value: object, root: Path) -> tuple[Path | None, str]:
     """The real path a tool would open for this argument, or None and why it is refused. Nothing
     is expanded or repaired: what would need it is refused (see the module's first rule). The

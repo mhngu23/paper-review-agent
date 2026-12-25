@@ -568,3 +568,42 @@ def test_the_report_file_is_written_under_scratch_or_not_at_all(where, run):
     assert code == 2 and services.asked == [] and "under scratch/" in run.err
     assert not (run.root / "report.json").exists() and not (run.root.parent / "report.json").exists()
     assert (run.root / "refs.bib").read_text(encoding="utf-8").startswith("@")
+
+
+# ---------- names, accents and years as reference lists write them ----------
+
+@pytest.mark.parametrize("latex, name", [
+    (r'M{\"u}ller', "M\u00fcller"), (r"M\"{u}ller", "M\u00fcller"), (r"Garc{\'\i}a", "Garc\u00eda"),
+    (r"Garc{\'{\i}}a", "Garc\u00eda"), (r"Mu{\~n}oz", "Mu\u00f1oz"), (r"Cr{\`e}me", "Cr\u00e8me"),
+    (r"H{\^o}te", "H\u00f4te"), (r"{\=O}no", "\u014cno"), (r"{\.Z}ak", "\u017bak"), (r"Fran{\c c}ois", "Fran\u00e7ois"),
+    (r"{\AA}str{\"o}m", "\u00c5str\u00f6m"), (r"{\v S}imon", "\u0160imon")])
+def test_an_accent_in_latex_is_the_same_name_as_in_a_record(latex, name):
+    assert lookup.norm(latex) == lookup.norm(name)
+
+
+def checked(monkeypatch, record, **entry):
+    record = {"doi": "10.1000/x", "title": "Visualizing Data", "year": 2020, "venue": "", "notices": [],
+              "source": lookup.DATACITE, **record}
+    monkeypatch.setattr(lookup, "_by_doi", lambda net, doi: (record, [lookup.DATACITE], []))
+    return lookup.check_entry(None, {"_key": "k", "title": "Visualizing Data", "doi": "10.1000/x", **entry})
+
+
+@pytest.mark.parametrize("author", ["Laurens van der Maaten and Geoffrey Hinton", "van der Maaten, Laurens"])
+@pytest.mark.parametrize("family", ["van der maaten", "maaten"])
+def test_a_surname_with_a_prefix_agrees_with_the_same_name_without_it(monkeypatch, author, family):
+    assert checked(monkeypatch, {"first_author": family}, author=author, year="2020")["status"] == "verified"
+
+
+def test_a_surname_that_only_ends_in_the_same_letters_is_another_name(monkeypatch):
+    assert checked(monkeypatch, {"first_author": "erman"}, author="Kerman, A", year="2020")["status"] == "mismatch"
+
+
+@pytest.mark.parametrize("fields, status", [
+    ({"year": "2012"}, "mismatch"), ({"date": "2012-05-01"}, "mismatch"), ({"date": "2020-05-01"}, "verified")])
+def test_the_year_is_also_read_from_the_date_field(monkeypatch, fields, status):
+    assert checked(monkeypatch, {"first_author": "doe"}, author="Doe, J", **fields)["status"] == status
+
+
+def test_an_entry_without_a_year_says_that_no_year_was_compared(monkeypatch):
+    res = checked(monkeypatch, {"first_author": "doe"}, author="Doe, J")
+    assert res["status"] == "verified" and res["hints"] == [lookup.NO_YEAR]

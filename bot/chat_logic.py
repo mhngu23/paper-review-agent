@@ -215,6 +215,7 @@ NOT_HERE = "No task was asked for here, so I stopped nothing. To stop every task
 RESTARTED = ("Stopped {what} and started it again with your new note: \"{note}\". Nothing of the "
              "first run will be posted.")
 RENOTED = "{What} hasn't started yet. It will run with your new note: \"{note}\"."
+NOTE_SHOWN = 300                 # characters of a new note that are repeated in those two
 # Added to a stop whose other words may have been meant as a new note.
 HOW_TO_RESTART = (" I only stopped it. For another focus, send the paper again with a note such as \"review only "
                   "the introduction\".")
@@ -924,6 +925,8 @@ class Handler:
         replies.cutoff_without_setting(self.platform.first_reply_seconds)
         sizes = [(f.filename, getattr(f, "declared_size", None) or len(f.content)) for f in files]
         waiting = self.pending.get(uid)
+        if any(prep.action.retry for prep in self.being_prepared(uid)):
+            waiting = None                            # that link is being fetched again already
         action = decide(self.platform, text, sizes, attachments=attachments,
                         pending=waiting is not None and waiting[2] == place,
                         remembered=previous is not None or uid in self.last_review, bot_name=bot_name,
@@ -935,11 +938,19 @@ class Handler:
             action = retried(waiting[0], waiting[1])
         if action.kind == "forget":
             self.pending.pop(uid, None)
-        if action.kind in ("review", "fetch"):
+        # A link that is retried waits until the review queue has the job (`taken`): a retry that is
+        # refused or fails (another task runs, a network error) can then be asked for again.
+        if action.kind in ("review", "fetch") and not action.retry:
             # A paper sent now replaces a link that was waiting. A paper looked up from earlier
             # messages leaves it waiting, unless it is that very link.
             if not earlier or (uid in self.pending and self.pending[uid][0] == action.link):
                 self.pending.pop(uid, None)
+
+        def taken(link: object, commit: str | None) -> None:
+            if action.retry and self.pending.get(uid) is waiting:
+                self.pending.pop(uid, None)
+            if on_link is not None:
+                on_link(link, commit)
 
         def wait_for_invitation() -> None:
             self.pending[uid] = (action.link, action.note, place)
@@ -954,7 +965,7 @@ class Handler:
         await self.carry_out(uid, action, files, send, remember, said=said,
                              previous=lambda: previous or self.last_review.get(uid),
                              on_state=on_state, on_progress=on_progress, discuss=discuss, control=control,
-                             on_link=on_link, before_fetch=before_fetch, on_access_needed=wait_for_invitation,
+                             on_link=taken, before_fetch=before_fetch, on_access_needed=wait_for_invitation,
                              conversation=conversation, where=where, channel_at=channel_at, speaker=speaker,
                              place=here)
 
@@ -1198,6 +1209,7 @@ class Handler:
         Nothing is said to be stopped that was not, and a paper is named only in the place its
         task was asked in."""
         kind, new = word
+        shown = new if len(new) <= NOTE_SHOWN else new[:NOTE_SHOWN - 1].rstrip() + "\u2026"
         here_only = kind in ("mine", "restart")
         preps = [p for p in self.being_prepared(uid) if not here_only or same_place(p.place, place)]
         mine = self.queue.standing(uid)
@@ -1217,15 +1229,17 @@ class Handler:
             standing = self.queue.refocus(uid, new, task) if mine is not None else None
             if standing is not None:
                 return text(RESTARTED if standing.running else RENOTED, standing.task, standing.label,
-                            standing.place, note=new)
+                            standing.place, note=shown)
             if preps:
                 prep = preps[-1]
                 prep.renote(new, task)
-                return text(RENOTED, prep.action.task, prep.label, prep.place, note=new)
+                return text(RENOTED, prep.action.task, prep.label, prep.place, note=shown)
         else:
             said = []
             for prep in preps:                        # all of them before anything is awaited
                 prep.stop()
+                if prep.action.retry:                 # the link that waited on an invitation is given up too
+                    self.pending.pop(uid, None)
                 remember("stopped", prep.action.task, prep.label, prep.place)
                 said.append(text(STOPPED_FETCHING if prep.fetching else NOT_STARTED, prep.action.task, prep.label,
                                  prep.place))

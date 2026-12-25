@@ -38,6 +38,7 @@ Indented lines: `= matched in <service> ...` names the record's source; `- ...` 
 `+ add doi = {...}` is a DOI to suggest; `~ venue: ...` shows the entry's venue next to the
 record's when they look different. The lookup does not judge venues: compare them yourself. An
 abbreviation ("ICML") or a preprint server is not a mismatch; another journal or conference is.
+`~ year: ...` says that the entry gives no year, so only its title and first author were compared.
 
 The last lines count the entries and name what was left out:
 
