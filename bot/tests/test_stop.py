@@ -152,11 +152,13 @@ class World:
         def fetch(link, inbox, **given):            # in a thread, as the real one
             self.loop.call_soon_threadsafe(self.fetching.set)
             asyncio.run_coroutine_threadsafe(self.fetched.wait(), self.loop).result(10)
+            if self.fetch_fails:
+                raise core.SourceError("I couldn't download it.")
             (inbox / "paper").mkdir()
             (inbox / "paper" / "main.tex").write_text("\\documentclass{article}", encoding="utf-8")
             return inbox / "paper"
 
-        self.platform = platform
+        self.platform, self.fetch_fails = platform, False
         self.handler = chat_logic.Handler(platform, core.ReviewQueue(review_fn=review), fetch=fetch)
 
     async def send(self, uid, text, files=(), link=None, place=None):
@@ -172,7 +174,7 @@ class World:
         sizes = [(f.filename, len(f.content)) for f in files]
         while True:
             action = chat_logic.decide(self.platform, text, sizes, looked_up=looked,
-                                       own_task=self.handler.queue.standing(uid) is not None,
+                                       own_task=self.handler.has_task(uid),
                                        task_here=self.handler.task_here(uid, place))
             if action.kind != "look up":
                 break
@@ -260,6 +262,49 @@ def test_stop_during_the_fetch_means_the_task_never_starts(platform, play):
         assert len(world.said) == 1                                # no first reply for a request that was stopped
         assert world.handler.queue.standing("alice") is None and world.notes == []
         assert world.states[-1] == ("alice", core.DROPPED)
+    play(platform, scene)
+
+
+@PLATFORMS
+@pytest.mark.parametrize("said", ["never mind", "stop, I uploaded the wrong file"])
+def test_the_softer_stop_words_count_during_the_fetch_too(platform, said, play):
+    async def scene(world):
+        asking = asyncio.create_task(world.send("alice", "", link=Link()))
+        await world.fetching.wait()
+        assert (await world.send("alice", said))[0].startswith("Stopped. The review of `alice/paper` will not start")
+        world.fetched.set()
+        await asking
+        assert len(world.said) == 1 and world.notes == []
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_a_fetch_that_fails_after_a_stop_is_not_mentioned(platform, play):
+    async def scene(world):
+        world.fetch_fails = True
+        asking = asyncio.create_task(world.send("alice", "", link=Link()))
+        await world.fetching.wait()
+        await world.send("alice", "stop")
+        world.fetched.set()
+        await asking
+        assert len(world.said) == 1
+    play(platform, scene)
+
+
+@PLATFORMS
+def test_a_new_note_and_a_question_during_the_fetch_are_about_the_request_being_prepared(platform, play):
+    async def scene(world):
+        asking = asyncio.create_task(world.send("alice", "", link=Link()))
+        await world.fetching.wait()
+        assert await world.send("alice", "how is it going so far?") == [
+            "The review of `alice/paper` hasn't started yet. I'm still getting the paper ready for it."]
+        assert await world.send("alice", "actually focus on the proofs") == [
+            "The review of `alice/paper` hasn't started yet. It will run with your new note: \"focus on the proofs\"."]
+        world.fetched.set()
+        await asking
+        await world.running.wait()
+        assert world.notes == ["focus on the proofs"]
+        world.release.set()
     play(platform, scene)
 
 

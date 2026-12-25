@@ -118,6 +118,8 @@ STILL_BUSY = ("I haven't finished {what} yet, so I can't start another task for 
 QUEUE_FULL = "Too many papers are waiting right now, so I can't take another. Try again in a little while."
 # The requester asked where their task stands, and it ended while the message was looked at.
 JUST_ENDED = "That one has just finished. The result is where you asked for it."
+# The requester asked while their paper is still being fetched or saved. {What} as in STOPPED_FETCHING.
+STILL_PREPARING = "{What} hasn't started yet. I'm still getting the paper ready for it."
 
 # Stopping a task. The words are fixed, like a control word (GLOSSARY.md), and every reply below is
 # written from what the review queue did: a model never says that a task was stopped.
@@ -428,8 +430,9 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     names_task = wants_rereview or task != core.tasks.DEFAULT
     # A question about what the bot can do ("can you check references in a PDF?") names a task and
     # asks for none: with no paper of its own it is answered, and no earlier paper is looked for.
-    if (names_task and not wants_rereview and not files and not attachments and reply_to is None
-            and _asks_about_an_ability(note)
+    # A file the front end found in earlier messages is no paper of its own (earlier_file).
+    if (names_task and not wants_rereview and (not files or earlier_file) and not attachments and reply_to is None
+            and asks_about_an_ability(note)
             and not core.find_github_link(text or "")):
         wants_rereview, names_task, task = False, False, core.tasks.DEFAULT
     # Only a review is compared with an earlier review ("re-check the references" is a reference check).
@@ -687,7 +690,7 @@ _THIS_PAPER = re.compile(r"\b(?:it|this|that|these|those|my|our|his|her|their|ag
                          r"|version|above|one))\b", re.IGNORECASE)
 
 
-def _asks_about_an_ability(note: str | None) -> bool:
+def asks_about_an_ability(note: str | None) -> bool:
     """True for a question about what the bot can do in general ("can you summarize papers?",
     "do you check references in a PDF?"), as against a request put as a question ("can you
     summarize it?", "could you re-review my paper?"): it is a question, begins like one about the
@@ -796,6 +799,12 @@ class Handler:
     def refusal(self, uid: str) -> str:
         return self.platform.not_allowed.format(id=uid)
 
+    def has_task(self, uid: str) -> bool:
+        """True if uid has a task that is running, waiting or still being prepared (its paper is
+        fetched and nothing is queued yet), for `decide` (own_task)."""
+        prep = self.preparing.get(uid)
+        return self.queue.standing(uid) is not None or (prep is not None and not prep.stopped)
+
     def task_here(self, uid: str, place: str | None) -> bool:
         """True if uid's task (running, waiting or being fetched) was asked for in this place,
         for `decide`; also True when they have none, which `decide` learns from own_task."""
@@ -862,7 +871,7 @@ class Handler:
                         remembered=previous is not None or uid in self.last_review, bot_name=bot_name,
                         earlier_link=earlier_link, earlier_result=discuss is not None,
                         watching=control is not None, earlier_file=earlier and earlier_link is None,
-                        own_task=self.queue.standing(uid) is not None, task_here=self.task_here(uid, here))
+                        own_task=self.has_task(uid), task_here=self.task_here(uid, here))
         said = action.note
         if action.kind == "retry":
             action = retried(waiting[0], waiting[1])
@@ -1085,8 +1094,14 @@ class Handler:
         when the message asks about stopping it), or how to send a paper. The paper of the task
         is named only in the place it was asked in (place); elsewhere it is "your review"."""
         standing = self.queue.standing(uid)
-        named = standing is not None and same_place(standing.place, place)
-        stands = where_it_stands(standing, named) if standing else JUST_ENDED if action.own_task else None
+        prep = self.preparing.get(uid)
+        if standing:
+            stands = where_it_stands(standing, same_place(standing.place, place))
+        elif prep is not None and not prep.stopped:
+            what = _what(prep.action.task, prep.label, same_place(prep.place, place))
+            stands = STILL_PREPARING.format(What=what[0].upper() + what[1:])
+        else:
+            stands = JUST_ENDED if action.own_task else None
         if not action.note and stands:
             return stands
         turns = await self._talk(conversation, channel_at)
@@ -1096,10 +1111,11 @@ class Handler:
         if not action.note and (not turns or channel_at is not None):
             return self.platform.how
         fallback = stands or self.platform.how
-        if standing and action.note and STOP_ASKED.search(action.note):
+        busy = standing is not None or prep is not None
+        if stands and busy and action.note and STOP_ASKED.search(action.note):
             fallback = f"{HOW_TO_STOP} {stands}"
         said_before = await self.told(where, turns, context.small_tokens())
-        if standing and self.platform.result_goes:    # for the model only: the fixed line stays short
+        if stands and busy and self.platform.result_goes:    # for the model only: the fixed line stays short
             stands = f"{stands} {self.platform.result_goes}"
         return await replies.conversation(action.note, facts=fact_sheet(self.platform, watching),
                                           standing=stands, fallback=fallback, context=said_before,
@@ -1174,6 +1190,12 @@ class Handler:
         action's task; it is awaited once the paper is here, before the job is queued."""
         note, link, task = action.note, action.link, action.task
         inbox = core.new_inbox()
+
+        def stopped() -> bool:
+            """"stop" came while the paper was fetched: nothing more is said or done for this request."""
+            prep = self.preparing.get(uid)
+            return prep is not None and prep.action is action and prep.stopped
+
         if action.kind == "review":
             paper = files[action.file]
             path, label = inbox / safe_name(paper.filename), paper.filename
@@ -1184,6 +1206,8 @@ class Handler:
                     path.write_bytes(paper.content)
             except Exception:                         # e.g. the message was deleted: keep no partial copy
                 core.discard(inbox)
+                if stopped():
+                    return None
                 raise
         else:
             try:
@@ -1192,6 +1216,8 @@ class Handler:
                 path = await asyncio.to_thread(self.fetch, link, inbox, requester_is_owner=uid in self.owners)
             except core.SourceError as e:
                 core.discard(inbox)
+                if stopped():
+                    return None
                 needs_access = isinstance(e, core.AccessNeeded)
                 if needs_access and on_access_needed is not None:
                     on_access_needed()
@@ -1216,12 +1242,10 @@ class Handler:
                 self.recent[uid] = ("finished", result.task, label, time.monotonic(), place)
             await deliver(label, result)
 
-        prep = self.preparing.get(uid)
-        if prep is not None and prep.action is action:
-            if prep.stopped:                          # "stop" came while the paper was fetched
-                core.discard(inbox)
-                return None
-            note, task = action.note, action.task     # a new note may have come meanwhile
+        if stopped():
+            core.discard(inbox)
+            return None
+        note, task = action.note, action.task         # a new note may have come meanwhile
         busy_with = self.queue.standing(uid)          # the requester's earlier job, which makes this one refused
         try:
             ahead = self.queue.submit(core.Job(uid, path, reply, note=note, previous_review=previous, task=task,
@@ -1291,4 +1315,8 @@ class RememberingHandler(Handler):
             return before
 
         await super().handle(uid, text, files, attachments, say, post, conversation=conversation,
-                             where=conversation_id, **given)
+                             where=conversation_id, speaker=speaker, **given)
+
+    def said(self, conversation_id: str, text: str) -> None:
+        """Keep as a turn what the bot said in a conversation outside `handle`."""
+        self.memory.add(conversation_id, context.BOT, text)

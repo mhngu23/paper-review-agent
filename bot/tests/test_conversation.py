@@ -887,6 +887,8 @@ def test_a_question_about_an_ability_gets_a_conversation_reply_and_looks_for_no_
     first = chat_logic.decide(platform, said, [])
     assert first.kind == "converse" or first.needs == chat_logic.EARLIER_RESULT     # never the earlier paper
     assert chat_logic.decide(platform, said, [], looked_up=looked).kind == "converse"
+    # the paper a front end found in earlier messages is not the subject either
+    assert chat_logic.decide(platform, said, [("p.pdf", 9)], earlier_file=True, looked_up=looked).kind == "converse"
     # where an earlier result is, it is a question for the discussion, still no task
     assert chat_logic.decide(platform, said, [], looked_up=looked, earlier_result=True).kind == "discuss"
 

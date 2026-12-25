@@ -742,7 +742,7 @@ class Handler:
         # What the message itself shows and what is in memory. History is read only when asked for.
         files = [(a.filename, a.size) for a in msg.attachments]
         known = {"bot_name": me, "pending": waiting is not None, "watching": self.watching is not None,
-                 "own_task": self.shared.queue.standing(uid) is not None,     # a task of theirs runs or waits
+                 "own_task": self.shared.has_task(uid),     # a task of theirs runs, waits or is being prepared
                  "task_here": self.shared.task_here(uid, self._audience(msg))}  # and was asked for in this place
         looked_up: set[str] = set()
 
