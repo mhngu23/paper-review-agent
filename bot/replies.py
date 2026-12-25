@@ -318,18 +318,46 @@ async def _model_task(note: str) -> str | None:
     return name if name in tasks.NAMES else None
 
 
-async def task_asked_for(note: str | None) -> str | None:
-    """The task a note asks for when none of its words names one (tasks.names_none): one of
-    tasks.NAMES as the small model sorted it, or None when the keyword answer stands. That is
-    when a keyword named a task, when the note says nothing, when model-written replies are
-    switched off, and whenever the model call fails, takes longer than the first-reply cutoff
-    or answers with anything but exactly one task name. One model call at most."""
-    if _template_mode() or not tasks.names_none(note):
-        return None
+DEFAULT_TASK_CHOICE_SECONDS = 8.0
+
+
+def task_choice_timeout() -> float:
+    """The longest the model call that sorts a note into a task may take, in seconds: the
+    TASK_CHOICE_TIMEOUT_SECONDS setting, 8 when it is unset or not a number above zero. It is a
+    call of its own, beside the fetch of the paper, and the first reply's cutoff does not end it."""
     try:
-        return await _within_cutoff(_model_task(note))
-    except Exception:
-        return None
+        seconds = float(os.environ.get("TASK_CHOICE_TIMEOUT_SECONDS") or "")
+    except ValueError:
+        return DEFAULT_TASK_CHOICE_SECONDS
+    return seconds if math.isfinite(seconds) and seconds > 0 else DEFAULT_TASK_CHOICE_SECONDS
+
+
+async def choose_task(note: str | None) -> tuple[str | None, bool]:
+    """(the task a note asks for when none of its words names one (tasks.names_none): one of
+    tasks.NAMES as the small model sorted it, or None when the keyword answer stands; whether the
+    choice was lost). The keyword answer stands when a keyword named a task, when the note says
+    nothing and when model-written replies are switched off: nothing is lost then. It also stands
+    when the model call fails, takes longer than `task_choice_timeout` or answers with anything
+    but exactly one task name: the choice is lost, and why goes to the log, never the note or
+    what the model answered. One model call at most; never raises."""
+    if _template_mode() or not tasks.names_none(note):
+        return None, False
+    seconds = task_choice_timeout()
+    try:
+        name = await asyncio.wait_for(_model_task(note), seconds)
+        why = "" if name else "not a task name"
+    except TimeoutError:
+        name, why = None, f"timeout ({seconds:g}s)"
+    except Exception as e:
+        name, why = None, f"failed ({type(e).__name__})"
+    if why:
+        core.log(f"the task choice was lost: {why}; the task stays a {tasks.get(tasks.DEFAULT).noun}")
+    return name, bool(why)
+
+
+async def task_asked_for(note: str | None) -> str | None:
+    """The task of `choose_task` alone."""
+    return (await choose_task(note))[0]
 
 
 _MUST_KEEP = re.compile(r"`[^`\n]+`|https?://[^\s)>\]]+")

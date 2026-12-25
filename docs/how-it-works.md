@@ -194,8 +194,12 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
 A task is one kind of help with one paper. The requester's words select it
 (`backend/tasks.py`); with none named it is a review. When a note says something and no
 keyword matched (a typo, another language), the shared handler asks the small model once which
-of the known tasks was meant, inside the first-reply cutoff; the answer counts only if it is
-exactly one task name, so a note can change the task and nothing else. Each task loads only the skills it
+of the known tasks was meant. That call is made while the paper is saved or fetched and has its
+own cutoff (`TASK_CHOICE_TIMEOUT_SECONDS`, 8 seconds unless set), apart from the first reply's; the
+job is queued once the answer is in. The answer counts only if it is
+exactly one task name, so a note can change the task and nothing else. When the call is slow, fails or
+answers anything else, the task stays a review, the first reply is fixed text that says so and
+how to get another task, and the log says why the choice was lost (never the note). Each task loads only the skills it
 needs, plus any local extras:
 
 | Task | Selected by | Skills loaded | Output file |

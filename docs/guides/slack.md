@@ -524,7 +524,9 @@ review. The rest of your message still goes along as the note.
 
 When your note says something and none of its words names a task (a typo such as "sumarize
 this", a request in another language), the bot asks its small model once which of the four tasks
-you meant, and takes a review when that is unsure, slow or fails. A note that only sets a focus
+you meant, and takes a review when that is unsure, slow or fails. The first reply then says in
+one fixed English line that it could not tell which task you meant, that a review started, and
+to say "stop" and ask for the other task by name (unit tests only). A note that only sets a focus
 ("focus on the method") stays a review. The note can change the task and nothing else. With
 `ACK_STYLE=template` only the keywords count (unit tests only; the model's pick from a note in
 another language was seen live on 2026-12-25).

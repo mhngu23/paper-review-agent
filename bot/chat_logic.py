@@ -67,8 +67,10 @@ have one.
 The requester's note also selects the task (core.tasks.choose): a review unless it asks for a
 summary, a writing check or a reference check. `decide` goes by keywords and stays pure. When a
 note says something and none of its words names a task, `Handler.carry_out` asks the small model
-which of the known tasks was meant (replies.task_asked_for), after the request is marked as seen
-and before the paper is fetched. Only the task can change: a message that starts no task by the
+which of the known tasks was meant (replies.choose_task), after the request is marked as seen
+and while the paper is fetched; the job is queued once the answer is in or its own cutoff
+(TASK_CHOICE_TIMEOUT_SECONDS) has passed. When the answer is lost the task stays a review and the
+first reply is fixed text that says so (`TASK_UNSURE`). Only the task can change: a message that starts no task by the
 rules never starts one this way.
 
 A front end that is able to read earlier messages (Slack, inside a thread) may hand `Handler`
@@ -214,6 +216,11 @@ HOW_TO_RESTART = (" I only stopped it. For another focus, send the paper again w
 RECENT_SECONDS = 600        # how long the handler remembers that a requester's task ended or was stopped
 # What a requester who asks about stopping is told when the model's own reply cannot be used.
 HOW_TO_STOP = "Say \"stop\" on its own and I'll end it."
+# Added to the fixed first reply when the small model could not say which task a note asked for.
+_OTHER_TASKS = [f"a {core.tasks.get(name).noun}" for name in core.tasks.NAMES if name != core.tasks.DEFAULT]
+TASK_UNSURE = (f"I could not tell which task you meant, so this is a {core.tasks.get(core.tasks.DEFAULT).noun}. "
+               f"If you wanted {', '.join(_OTHER_TASKS[:-1])} or {_OTHER_TASKS[-1]}, "
+               "say \"stop\" and ask for that by name.")
 STOP_ASKED = re.compile(r"\b(?:cancel|abort|stop|halt|pause|never\s*mind|nevermind|forget\s+(?:it|that)|kill)\b",
                         re.IGNORECASE)
 # Only thanks, outside a discussion: one fixed line, no model call.
@@ -986,18 +993,21 @@ class Handler:
         talk = asyncio.ensure_future(self._talk(conversation if replies.model_written() else None, channel_at))
         label = action.link.label if action.kind == "fetch" else files[action.file].filename
         prep = self.preparing.setdefault(uid, _Preparing(action, label, place=place))
+        choice = None
         if action.task == core.tasks.DEFAULT:
             # The review may only be a guess: the note's words named no task ("sumarize this pls",
-            # another language). The small model is then asked once which task was meant.
-            meant = await replies.task_asked_for(action.note)
-            if meant and meant != action.task:
-                action.task, action.rereview = meant, False     # only a review is compared with an earlier one
+            # another language). The small model is then asked once which task was meant, while the
+            # paper is fetched; `_job` waits for the answer before it queues the job.
+            choice = asyncio.ensure_future(self._choose(action))
         job = None
         try:
             job = await self._job(uid, action, files, send, deliver, said=said, previous=previous,
                                   on_state=on_state, on_progress=on_progress, on_link=on_link,
-                                  before_fetch=before_fetch, on_access_needed=on_access_needed, place=place)
+                                  before_fetch=before_fetch, on_access_needed=on_access_needed, place=place,
+                                  choice=choice)
         finally:
+            if choice is not None and not choice.done():
+                choice.cancel()                       # no job came of it: nothing waits for the answer
             if self.preparing.get(uid) is prep:
                 del self.preparing[uid]
             if job is None:
@@ -1006,15 +1016,34 @@ class Handler:
         if job is None:
             return
         label, ahead, previous = job
-        said_before = await self.told(where, await talk, context.small_tokens())
-        first = await replies.ack(label, ahead, followup=previous is not None, note=action.note, task=action.task,
-                                  context=said_before)
+        if choice is not None and not choice.cancelled() and choice.result():
+            # The model that would write the first reply just failed to answer: fixed text, which
+            # names the task that started, and one line on how to get another.
+            talk.cancel()
+            first = replies.template_ack(label, ahead, followup=previous is not None, task=action.task)
+            first += f" {TASK_UNSURE}"
+        else:
+            said_before = await self.told(where, await talk, context.small_tokens())
+            first = await replies.ack(label, ahead, followup=previous is not None, note=action.note,
+                                      task=action.task, context=said_before)
         if action.no_previous:
             first += f" {NO_EARLIER_REVIEW}"
         if uid not in self.greeted:
             self.greeted.add(uid)
             first += self.platform.consent
         await send(first)
+
+    async def _choose(self, action: Action) -> bool:
+        """Ask the small model which task action's note means and set it on the action. Returns
+        whether the choice was lost (replies.choose_task), so that the task is a review only as
+        a guess. A note that changed meanwhile is not sorted by the answer for the old one."""
+        note = action.note
+        meant, lost = await replies.choose_task(note)
+        if action.note != note or action.task != core.tasks.DEFAULT:
+            return False
+        if meant and meant != action.task:
+            action.task, action.rereview = meant, False     # only a review is compared with an earlier one
+        return lost
 
     async def _talk(self, conversation: ConversationFn | None,
                     channel_at: float | None = None) -> list[context.Turn]:
@@ -1134,10 +1163,11 @@ class Handler:
     async def _job(self, uid: str, action: Action, files: Sequence, send: SendFn, deliver: DeliverFn, *,
                    said: str | None, previous, on_state: core.StateFn | None,
                    on_progress: core.ProgressFn | None, on_link, before_fetch, on_access_needed,
-                   place: str | None = None):
+                   place: str | None = None, choice: Awaitable | None = None):
         """Get the paper of a task and give the job to the review queue. Returns (label, jobs
         ahead, the review to compare with), or None when the requester was told why there is no
-        job."""
+        job. choice: the task choice that is being made meanwhile (`_choose`), which sets the
+        action's task; it is awaited once the paper is here, before the job is queued."""
         note, link, task = action.note, action.link, action.task
         inbox = core.new_inbox()
         if action.kind == "review":
@@ -1169,6 +1199,9 @@ class Handler:
                 core.discard(inbox)
                 raise
             label = link.label
+        if choice is not None:
+            await choice
+            note, task = action.note, action.task
         if callable(previous):
             previous = previous()
         previous = previous if action.rereview else None
