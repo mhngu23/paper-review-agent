@@ -44,6 +44,16 @@ from typing import Collection, Mapping
 
 # Tools the agent is given at all. Anything else is unavailable.
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Skill", "Bash", "WebSearch", "TodoWrite"]
+# The permission mode every run asks for. With CLAUDE_CODE_SUBPROCESS_ENV_SCRUB set (agent_env),
+# Claude Code starts in "default" whatever is asked and prints a warning when something else was
+# asked ("dontAsk" before). Declaring allowed tools does not change that (tried with the bundled
+# Claude Code 2.1.357). In this mode, with no can_use_tool callback, a call that needs permission
+# and has none is refused at once: nobody is asked and nothing waits.
+PERMISSION_MODE = "default"
+# Tools approved before the hook is asked: none. The hook's "allow" is what lets a call run and
+# its "deny" what stops one; with a tool listed here, a call the hook failed to answer would run.
+# (The SDK adds Skill(<name>) for the skills given by name; the hook still decides each call.)
+PRE_APPROVED: list[str] = []
 
 READ_TOOLS = {"Read": "file_path", "Glob": "path", "Grep": "path"}
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path"}

@@ -904,3 +904,17 @@ def test_a_request_phrased_as_a_question_is_still_a_request(platform, said):
     if platform.looks_up:                        # Discord goes and looks for the paper that is meant
         assert action.needs == chat_logic.EARLIER_PAPER, said
     assert chat_logic.decide(platform, "can you check references in a PDF?", [("p.pdf", 10)]).kind == "review"
+
+
+def test_a_small_model_call_has_no_tool_and_asks_for_no_permission_mode_but_the_default(monkeypatch):
+    seen = {}
+
+    async def fake_query(prompt, options):
+        seen["options"] = options
+        yield replies.AssistantMessage(content=[replies.TextBlock("ok")], model="m")
+
+    monkeypatch.setattr(replies, "query", fake_query)
+    assert asyncio.run(replies._ask("system", "prompt")) == "ok"
+    options = seen["options"]
+    assert options.tools == [] and options.allowed_tools == [] and options.permission_mode == "default"
+    assert options.setting_sources == [] and options.max_turns == 1 and options.can_use_tool is None

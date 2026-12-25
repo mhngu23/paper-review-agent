@@ -333,7 +333,10 @@ a note after it was never seen.
   - **Known limits.** None of this was run through a model: the rules are tested as functions.
     (1) The isolation flags are added by rewriting the allowed command in the hook, and Claude
     Code is asked to keep its sign-in out of the commands it starts
-    (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`); neither was seen to take effect in a live run. If the
+    (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`); neither was seen to take effect in a live run. With
+    that variable set, Claude Code runs in its `default` permission mode whatever is asked, so
+    the runs ask for `default` by name and approve no tool in advance: the policy hook allows or
+    refuses each call, and a call it did not answer is refused at once (nobody is asked). If the
     rewrite were ignored, `PYTHONPATH` is still empty and the user site folder off through the
     environment. (2) The SDK cannot leave a variable out, only blank it, and the agent's own
     sign-in cannot be kept from the agent: with `ANTHROPIC_API_KEY` set, a bundled script could

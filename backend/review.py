@@ -302,7 +302,8 @@ async def run_review(paper: Path, *, task: str = tasks.DEFAULT, note: str | None
             setting_sources=["project"],
             skills=skills,                  # by name, never "all": a skill found anywhere else is not loaded
             tools=policy.TOOLS,
-            permission_mode="dontAsk",
+            permission_mode=policy.PERMISSION_MODE,
+            allowed_tools=list(policy.PRE_APPROVED),
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[policy.make_hook(
                 workspace, max_tool_calls, scripts=policy.manifest(workspace), skills=skills)])]},
             env=policy.agent_env(os.environ),       # without the chat and GitHub tokens

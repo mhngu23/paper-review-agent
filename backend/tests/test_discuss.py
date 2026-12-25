@@ -11,6 +11,7 @@ from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import discuss  # noqa: E402
+import policy  # noqa: E402
 
 CONVERSATION = "bot: # Review: P\n## Major issues\n1. No ablation.\nalice: I disagree, section 4 has one."
 TEX = "\\documentclass{article}\\begin{document}Section 4: the ablation.\\end{document}"
@@ -109,7 +110,10 @@ def test_no_skills_no_web_and_no_tool_that_writes(agent, folder):
     assert sorted(options.tools) == ["Glob", "Grep", "Read"]
     assert options.skills == [] and options.setting_sources == []
     assert not any(f.startswith(".claude") for f in files)
-    assert options.permission_mode == "dontAsk"
+    # Asked for by name and nothing approved ahead of the hook: see policy.PERMISSION_MODE.
+    assert options.permission_mode == policy.PERMISSION_MODE == "default"
+    assert options.allowed_tools == policy.PRE_APPROVED == [] and options.can_use_tool is None
+    assert options.env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
 
 
 def test_the_tool_policy_holds_whatever_the_agent_asks_for(agent, folder):

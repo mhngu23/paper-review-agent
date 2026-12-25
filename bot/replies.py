@@ -349,7 +349,9 @@ async def _ask(system: str, prompt: str) -> str:
     options = ClaudeAgentOptions(
         model=os.environ.get("ACK_MODEL") or "haiku",
         system_prompt=system,
-        tools=[],
+        tools=[],                   # no tool exists in this call, so there is none to allow or to ask about
+        allowed_tools=[],
+        permission_mode="default",
         setting_sources=[],
         max_turns=1,
         extra_args={"no-session-persistence": None},

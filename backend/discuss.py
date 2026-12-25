@@ -137,7 +137,8 @@ async def run_discussion(conversation: str, paper: Path | None = None) -> Discus
             setting_sources=[],
             skills=[],
             tools=TOOLS,
-            permission_mode="dontAsk",
+            permission_mode=policy.PERMISSION_MODE,
+            allowed_tools=list(policy.PRE_APPROVED),
             env=policy.agent_env(os.environ),       # without the chat and GitHub tokens
             # After max_turns - 3 tool calls the agent is told to write the reply now.
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[

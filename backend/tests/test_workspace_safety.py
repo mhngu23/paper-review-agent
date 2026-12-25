@@ -12,6 +12,7 @@ from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import discuss  # noqa: E402
+import policy  # noqa: E402
 import review  # noqa: E402
 import tasks  # noqa: E402
 
@@ -120,6 +121,11 @@ def test_a_review_run_knows_its_scripts_its_skills_and_gets_no_secrets(monkeypat
     assert "secret" not in repr(options.env)
     assert sorted(options.skills) == sorted(tasks.get("review").skills)       # by name, never "all"
     assert options.setting_sources == ["project"] and "Skill" in options.tools
+    # The mode the scrub allows, asked for by name, and no tool approved ahead of the hook: a call
+    # the hook did not answer is refused, not run (policy.PERMISSION_MODE).
+    assert options.permission_mode == policy.PERMISSION_MODE == "default"
+    assert options.allowed_tools == policy.PRE_APPROVED == [] and options.can_use_tool is None
+    assert options.env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
 
 
 def test_a_discussion_run_gets_no_secrets_either(monkeypatch, tmp_path):
