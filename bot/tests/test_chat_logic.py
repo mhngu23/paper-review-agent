@@ -552,3 +552,13 @@ def test_the_fixed_line_for_thanks_is_sent_without_a_discussion_run(env):
         await world.carry_out(Action("discuss", "why?"), said="why?", discuss=discuss)
         assert world.said == [chat_logic.WELCOME] and ran == ["discussion"]
     play(scene)
+
+
+def test_the_meaning_of_words_is_one_rule_for_decide_and_for_a_front_end_that_pairs_words_with_a_paper():
+    meaning = chat_logic.meaning
+    assert meaning("check the references").asks_for_task and meaning("re-review").asks_for_task
+    assert not meaning("can you check references in a PDF?").asks_for_task           # about an ability
+    assert not meaning("focus on the method").asks_for_task and not meaning(None).asks_for_task
+    assert not meaning("https://github.com/alice/summarize-this").asks_for_task      # a link's own words
+    assert meaning("thanks, that\u2019s all").thanks and not meaning("thanks, but why?").thanks
+    assert meaning("help").help and meaning("I invited it").done

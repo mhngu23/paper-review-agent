@@ -374,6 +374,37 @@ class Action:
     own_task: bool = False       # converse: the requester had a task running or waiting when it was decided
 
 
+@dataclass(frozen=True)
+class Meaning:
+    """What the words of a message say by the fixed rules alone, whatever comes with them."""
+    task: str                    # the task the words name, tasks.DEFAULT when they name none
+    rereview: bool               # the re-review words
+    ability: bool                # names a task only to ask whether the bot can do it
+    thanks: bool                 # only thanks
+    help: bool                   # asks for help
+    done: bool                   # "done", "invited", ...: the invitation should be done
+
+    @property
+    def names_task(self) -> bool:
+        return self.rereview or self.task != core.tasks.DEFAULT
+
+    @property
+    def asks_for_task(self) -> bool:
+        return self.names_task and not self.ability
+
+
+def meaning(note: str | None) -> Meaning:
+    """What a note says: the one place that classifies words, for `decide` and for a front end that
+    has to pair words with a paper before it can ask `decide` (Zalo). A link's own words count for
+    nothing."""
+    words = note or ""
+    task, rereview = core.tasks.choose(core.without_github_link(note)), bool(REREVIEW_WORDS.search(words))
+    return Meaning(task, rereview,
+                   ability=not rereview and task != core.tasks.DEFAULT and _asks_about_an_ability(note),
+                   thanks="?" not in words and bool(THANKS_ONLY.match(words.replace("\u2019", "'"))),
+                   help=bool(HELP_ASKED.search(words)), done=bool(DONE_WORDS.search(words)))
+
+
 def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]], *,
            attachments: Sequence[str] = (), pending: bool = False, remembered: bool = False,
            bot_name: str | None = None, earlier_link: object = None, earlier_result: bool = False,
@@ -427,14 +458,12 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     of that paper; EARLIER_REVIEW as remembered; each named in looked_up. A message that brings
     its own paper needs only EARLIER_REVIEW, and only when it says the re-review words."""
     note = platform.note_of(text, bot_name)
-    wants_rereview = bool(note and REREVIEW_WORDS.search(note))
-    task = core.tasks.choose(core.without_github_link(note))    # a link's own words select nothing
-    names_task = wants_rereview or task != core.tasks.DEFAULT
+    words = meaning(note)
+    wants_rereview, task, names_task = words.rereview, words.task, words.names_task
     # A question about what the bot can do ("can you check references in a PDF?") names a task and
     # asks for none: with no paper of its own it is answered, and no earlier paper is looked for.
     # A file the front end found in earlier messages is no paper of its own (earlier_file).
-    if (names_task and not wants_rereview and (not files or earlier_file) and not attachments and reply_to is None
-            and asks_about_an_ability(note)
+    if (words.ability and (not files or earlier_file) and not attachments and reply_to is None
             and not core.find_github_link(text or "")):
         wants_rereview, names_task, task = False, False, core.tasks.DEFAULT
     # Only a review is compared with an earlier review ("re-check the references" is a reference check).
@@ -447,9 +476,7 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
         return {"rereview": rereview, "task": task,
                 "no_previous": compares and not rereview and platform.says_no_earlier_review}
 
-    says_done = bool(note and DONE_WORDS.search(note))    # "done", "invited", ...: the invitation should be done
-
-    only_thanks = bool(note and "?" not in note and THANKS_ONLY.match(note.replace("\u2019", "'")))
+    says_done, only_thanks = words.done, words.thanks
 
     def discussion() -> Action:
         """A discussion: its reply is written from the paper and the conversation, unless the
@@ -518,7 +545,7 @@ def decide(platform: Platform, text: str | None, files: Sequence[tuple[str, int]
     word = _control_word(note) if watching and not names_task else None
     if word:
         return Action("control", note, word=word)
-    if note and not names_task and HELP_ASKED.search(note):
+    if words.help and not names_task:
         return Action("help", note)                   # asked for: the only way to the whole help text
     # A discussion reply costs a model run, so the requester has to have said something.
     may_discuss = bool(note) and not names_task
@@ -692,7 +719,7 @@ _THIS_PAPER = re.compile(r"\b(?:it|this|that|these|those|my|our|his|her|their|ag
                          r"|version|above|one))\b", re.IGNORECASE)
 
 
-def asks_about_an_ability(note: str | None) -> bool:
+def _asks_about_an_ability(note: str | None) -> bool:
     """True for a question about what the bot can do in general ("can you summarize papers?",
     "do you check references in a PDF?"), as against a request put as a question ("can you
     summarize it?", "could you re-review my paper?"): it is a question, begins like one about the
@@ -1371,8 +1398,8 @@ class RememberingHandler(Handler):
             return await send(reply)
 
         async def post(label: str, result: core.ReviewResult) -> None:
+            await deliver(label, result)              # one that could not be posted is not kept as posted
             self.memory.add(conversation_id, context.BOT, result_line(label, result, self.clock()), result=True)
-            await deliver(label, result)
 
         async def conversation() -> list[context.Turn]:
             return before
@@ -1380,6 +1407,6 @@ class RememberingHandler(Handler):
         await super().handle(uid, text, files, attachments, say, post, conversation=conversation,
                              where=conversation_id, speaker=speaker, **given)
 
-    def said(self, conversation_id: str, text: str) -> None:
-        """Keep as a turn what the bot said in a conversation outside `handle`."""
-        self.memory.add(conversation_id, context.BOT, text)
+    def said(self, conversation_id: str, text: str, speaker: str = context.BOT) -> None:
+        """Keep as a turn what was said in a conversation outside `handle`."""
+        self.memory.add(conversation_id, speaker, text)

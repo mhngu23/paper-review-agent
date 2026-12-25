@@ -727,3 +727,23 @@ def test_the_turns_kept_in_memory_past_the_slice_are_summarized_like_any_other_c
         assert len(summaries) > 1 and "<summary>\nalice sent many short messages.\n</summary>" in summaries[-1]
         assert "message 00" in summaries[0] and "message 00" not in summaries[-1]
     play(scene)
+
+
+def test_a_result_that_could_not_be_posted_is_not_kept_as_posted(env):
+    async def scene():
+        async def review(paper, **given):
+            return core.ReviewResult("# Review", 0.1, 3, False, "success")
+
+        async def refuse(label, result):
+            raise RuntimeError("the chat app refused it")
+
+        async def send(text):
+            pass
+
+        handler = teams_logic.Handler(core.ReviewQueue(review_fn=review))
+        worker = asyncio.create_task(handler.queue.worker())
+        await handler.handle("alice", "review it", [File("p.pdf")], [], send, refuse, conversation_id="c")
+        await handler.queue._queue.join()
+        assert "posted" not in " ".join(turn.text for turn in handler.memory.turns("c"))
+        worker.cancel()
+    asyncio.run(scene())

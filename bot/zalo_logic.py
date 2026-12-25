@@ -279,29 +279,22 @@ class Front:
         model is asked about a question whose words name no task ("bạn tóm tắt được không?"). When
         it does not answer, the question counts as the note, so that the first reply says that the
         choice was lost (chat_logic.TASK_UNSURE) and no request is dropped in silence."""
-        if self._names_task(note):
+        words = chat_logic.meaning(note)
+        if words.asks_for_task:
             return True
-        if (chat_logic.THANKS_ONLY.match(note) or chat_logic.HELP_ASKED.search(note)
-                or (uid in self.handler.pending and chat_logic.DONE_WORDS.search(note))):
+        if words.thanks or words.help or (words.done and uid in self.handler.pending):
             return False
         if "?" in note:
             task, lost = await replies.choose_task(note)
             return lost or (task or core.tasks.DEFAULT) != core.tasks.DEFAULT
         return True
 
-    @staticmethod
-    def _names_task(note: str) -> bool:
-        if chat_logic.REREVIEW_WORDS.search(note):
-            return True
-        return (core.tasks.choose(core.without_github_link(note)) != core.tasks.DEFAULT
-                and not chat_logic.asks_about_an_ability(note))
-
     async def _said_before(self, key: Key) -> str | None:
         """The note a requester wrote before the paper that has now come, if they did."""
         words, until = self.said.pop(key, ("", 0.0))
         if not words or self.clock() > until:
             return None
-        if not self._names_task(words) and replies.focus_of(words) is None:
+        if not chat_logic.meaning(words).asks_for_task and replies.focus_of(words) is None:
             return None                                      # a greeting
         return words if await self._is_note(key[1], words) else None
 
@@ -402,7 +395,7 @@ class Front:
 
     def _remember_words(self, key: Key, note: str) -> None:
         """Keep words that start nothing: they may be the note of a paper that comes next."""
-        if self._names_task(note):
+        if chat_logic.meaning(note).asks_for_task:
             self.said[key] = (note, self.clock() + REQUEST_SECONDS)
         elif not self.handler.has_task(key[1]) and chat_logic.stop_word(note) is None:
             self.said[key] = (note, self.clock() + REMARK_SECONDS)
@@ -414,11 +407,12 @@ class Front:
         paper, until = self.papers.get(key, (None, 0.0))
         if not note or paper is None or self.clock() > until:
             return [], {}
-        task = core.tasks.choose(note)
-        if task == core.tasks.DEFAULT:
-            same = not isinstance(paper, Shared) and self.reviewed.get(key[1]) == paper.label
-            if not (same and chat_logic.REREVIEW_WORDS.search(note)):
-                return [], {}
+        words = chat_logic.meaning(note)
+        if not words.asks_for_task:
+            return [], {}
+        if words.task == core.tasks.DEFAULT and (isinstance(paper, Shared)
+                                                 or self.reviewed.get(key[1]) != paper.label):
+            return [], {}
         if isinstance(paper, Shared):
             return [_Paper(paper, self.api.download)], {"earlier": True}
         return [], {"earlier": True, "earlier_link": paper}
