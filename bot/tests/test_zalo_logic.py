@@ -139,11 +139,6 @@ def play(scene):
     asyncio.run(go())
 
 
-@pytest.fixture(autouse=True)
-def work_root(monkeypatch, tmp_path):
-    monkeypatch.setattr(core, "WORK_ROOT", tmp_path)
-
-
 def only(world):
     assert len(world.runs) == 1
     return world.runs[0]
