@@ -25,7 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
-MAX_UNPACKED_BYTES = 100 * 1024 * 1024   # same limit the reviewer applies to an uploaded zip
+MAX_UNPACKED_BYTES = 100 * 1024 * 1024   # same limits the reviewer applies to an uploaded zip
+MAX_UNPACKED_FILES = 2000
 
 _GITHUB = re.compile(
     r"https?://(?:www\.)?github\.com/(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+?)(?:\.git)?"
@@ -61,12 +62,19 @@ class GitHubLink:
         return s
 
 
+def _decoded(part: str) -> str:
+    """A part of a link's path as it is named in the repository ("my%20paper" is "my paper"). Left as
+    it is when it would hold a character that has no place in a message that names the link."""
+    plain = urllib.parse.unquote(part)
+    return plain if plain.isprintable() and not set(plain) & set("`<>") else part
+
+
 def find_github_link(text: str) -> GitHubLink | None:
     m = _GITHUB.search(text or "")
     if not m:
         return None
-    sub = (m["sub"] or "").strip("/") or None
-    return GitHubLink(m["owner"], m["repo"], m["ref"], sub)
+    sub = _decoded(m["sub"] or "").strip("/") or None
+    return GitHubLink(m["owner"], m["repo"], _decoded(m["ref"]) if m["ref"] else None, sub)
 
 
 def without_github_link(text: str | None) -> str | None:
@@ -167,21 +175,53 @@ def _download(url: str, raw: Path, token: str | None = None) -> None:
             out.write(chunk)
 
 
+MAX_BRANCH_PARTS = 5         # of a branch name with slashes: each one tried is a request
+
+
+def _readings(link: GitHubLink) -> list[GitHubLink]:
+    """The ways a link can be read. In .../tree/feature/x/paper the branch may be `feature`,
+    `feature/x` or `feature/x/paper`: the address does not say. The shortest branch comes first;
+    git allows no two of them side by side."""
+    parts = link.subdir.split("/") if link.ref and link.subdir else []
+    return [link] + [GitHubLink(link.owner, link.repo, "/".join([link.ref, *parts[:n]]), "/".join(parts[n:]) or None)
+                     for n in range(1, min(len(parts), MAX_BRANCH_PARTS - 1) + 1)]
+
+
+def _archive(link: GitHubLink, raw: Path, token: str | None) -> None:
+    """Download the archive of the link's branch to raw. When GitHub has no such branch, the next
+    reading of the link is tried (`_readings`), and the link is set to the one that was found, so
+    its branch is right for whoever holds it. Raises what `_download` raises; for a branch that
+    is not found in any reading, the 404 of the first."""
+    missing = None
+    for reading in _readings(link):
+        ref = urllib.parse.quote(reading.ref or "HEAD", safe="")
+        if token:
+            url = f"{API}/repos/{link.owner}/{link.repo}/zipball" + (f"/{ref}" if reading.ref else "")
+        else:
+            url = f"https://github.com/{link.owner}/{link.repo}/archive/{ref}.zip"
+        try:
+            _download(url, raw, token)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            missing = missing or e
+            continue
+        link.ref, link.subdir = reading.ref, reading.subdir
+        return
+    raise missing
+
+
 def download_github(link: GitHubLink, dest_dir: Path, token: str | None = None, *,
                     repo_exists: bool = False) -> Path:
     """Download a repo (optionally one folder of it) as a zip in dest_dir.
 
     Without a token this only works for public repos. With one, it goes through the
     GitHub API as the bot account. repo_exists: the caller already saw the repo, so a
-    404 can only mean the branch is wrong."""
-    ref = urllib.parse.quote(link.ref or "HEAD", safe="")
-    if token:
-        url = f"{API}/repos/{link.owner}/{link.repo}/zipball" + (f"/{ref}" if link.ref else "")
-    else:
-        url = f"https://github.com/{link.owner}/{link.repo}/archive/{ref}.zip"
+    404 can only mean the branch is wrong. A branch name with slashes is told apart from the
+    folder after it, and set on link (`_archive`)."""
     raw = dest_dir / "repo-download.zip"
     try:
-        _download(url, raw, token)
+        _archive(link, raw, token)
     except urllib.error.HTTPError as e:
         if e.code == 404:
             if repo_exists and link.ref:
@@ -294,11 +334,19 @@ def rate_limited(status: int, body: object) -> bool:
     return body.get("rate_limited") is True or "rate limit" in str(body.get("message") or "").lower()
 
 
+BUSY = "GitHub is limiting how often I can ask it right now, so I can't open repos. Try again in an hour."
+
+
 def bot_account(token: str) -> str:
     """The login name of the account the token belongs to."""
     if token not in _login_cache:
         status, body = _api("GET", "/user", token)
-        if status != 200 or not isinstance(body, dict) or not body.get("login"):
+        if rate_limited(status, body):
+            raise SourceError(BUSY)
+        if status != 401 and (status != 200 or not isinstance(body, dict) or not body.get("login")):
+            raise SourceError(f"GitHub returned an error ({status}), so I can't open repos right now. "
+                              "Try again in a few minutes.")
+        if status == 401:
             raise SourceError("GitHub rejected the bot's token, so I can't open repos right now. "
                               "The bot's owner needs to renew GITHUB_TOKEN (or run `gh auth login`).")
         _login_cache[token] = body["login"]
@@ -334,6 +382,8 @@ def fetch_github(link: GitHubLink, dest_dir: Path, *, requester_is_owner: bool =
     status, repo = _api("GET", path, token)
     if status == 404 and _accept_invitation(link, token):
         status, repo = _api("GET", path, token)
+    if rate_limited(status, repo):
+        raise SourceError(BUSY)
     if status in (403, 404, 451) or (status == 200 and not isinstance(repo, dict)):
         raise AccessNeeded(link, account)
     if status != 200:
@@ -346,10 +396,26 @@ def fetch_github(link: GitHubLink, dest_dir: Path, *, requester_is_owner: bool =
     return download_github(link, dest_dir, repo_exists=True)   # public: no credentials sent
 
 
+def _check_unpacked_size(docx_path: Path) -> None:
+    """Refuse a Word file (a zip) that unpacks too large or is encrypted, before any of it is read."""
+    try:
+        with zipfile.ZipFile(docx_path) as z:
+            infos = z.infolist()
+    except (OSError, zipfile.BadZipFile):
+        return                          # not a Word document: said when it is opened
+    if any(info.flag_bits & 0x1 for info in infos):
+        raise SourceError(f"`{docx_path.name}` is protected with a password. Send it without one.")
+    if sum(info.file_size for info in infos) > MAX_UNPACKED_BYTES or len(infos) > MAX_UNPACKED_FILES:
+        raise SourceError(f"`{docx_path.name}` is too large unpacked (the limit is "
+                          f"{MAX_UNPACKED_BYTES // (1 << 20)} MB and {MAX_UNPACKED_FILES} files inside it). "
+                          "Send it as a PDF instead.")
+
+
 def convert_docx(docx_path: Path, out_dir: Path) -> Path:
     """Write <name>.md (numbered paragraphs, tables) and media/ images; return the .md path."""
     import docx  # python-docx
 
+    _check_unpacked_size(docx_path)
     try:
         document = docx.Document(str(docx_path))
     except Exception as e:  # corrupt file, or not really a .docx

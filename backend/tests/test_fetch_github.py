@@ -3,6 +3,7 @@
 import io
 import sys
 import urllib.error
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -323,3 +324,66 @@ def test_an_archive_that_unpacks_too_large_is_refused_before_it_is_read(monkeypa
         sources._repack(raw, sources.GitHubLink("u", "r", None, None), tmp_path)
     assert list(tmp_path.iterdir()) == []
 
+
+
+# ---------- a branch name with slashes ----------
+
+def with_branches(monkeypatch, *branches):
+    """GitHub has these branches of alice/paper; returns the branches that were asked for."""
+    asked = []
+
+    def download(url, raw, token=None):
+        ref = urllib.parse.unquote(url.rsplit("/", 1)[1].removesuffix(".zip"))
+        asked.append(ref)
+        if ref not in branches:
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, io.BytesIO())
+        with zipfile.ZipFile(raw, "w") as z:
+            z.writestr("paper-abc123/draft/main.tex", "x")
+            z.writestr("paper-abc123/other.txt", "y")
+    monkeypatch.setattr(sources, "_download", download)
+    return asked
+
+
+@pytest.mark.parametrize("token", [None, TOKEN])
+@pytest.mark.parametrize("url, ref, subdir, files", [
+    ("feature/x/draft", "feature/x", "draft", ["main.tex"]),
+    ("feature/x", "feature/x", None, ["draft/main.tex", "other.txt"]),
+    ("dev/draft", "dev", "draft", ["main.tex"])])
+def test_a_link_to_a_branch_with_a_slash_finds_the_branch_and_the_folder(monkeypatch, tmp_path, token, url, ref,
+                                                                         subdir, files):
+    with_branches(monkeypatch, "feature/x", "dev")
+    link = sources.find_github_link(f"https://github.com/alice/paper/tree/{url}")
+    label = link.label
+    assert names(sources.download_github(link, tmp_path, token, repo_exists=True)) == files
+    assert (link.ref, link.subdir) == (ref, subdir), "whoever watches the paper needs the real branch"
+    assert link.label == label
+
+
+def test_a_link_whose_branch_is_not_found_in_any_reading_names_the_branch_and_asks_a_few_times_only(monkeypatch,
+                                                                                                    tmp_path):
+    asked = with_branches(monkeypatch)
+    link = sources.find_github_link("https://github.com/alice/paper/tree/nope/a/b/c/d/e/f/g")
+    with pytest.raises(sources.SourceError, match="no branch `nope`"):
+        sources.download_github(link, tmp_path, repo_exists=True)
+    assert len(asked) == sources.MAX_BRANCH_PARTS and list(tmp_path.iterdir()) == []
+
+
+# ---------- the rate limit is not an access problem ----------
+
+LIMITED = (403, {"message": "API rate limit exceeded for user ID 1."})
+
+
+@pytest.mark.parametrize("answers", [{"/user": LIMITED}, {"/repos/alice/paper": LIMITED}])
+def test_a_used_up_rate_limit_asks_to_try_later_and_not_for_an_invitation(monkeypatch, tmp_path, answers):
+    FakeGitHub(monkeypatch)
+    monkeypatch.setattr(sources, "_api", lambda method, path, token: answers.get(path, (200, {"login": "review-bot"})))
+    with pytest.raises(sources.SourceError, match="Try again") as e:
+        sources.fetch_github(LINK, tmp_path)
+    assert not isinstance(e.value, sources.AccessNeeded) and "rejected" not in str(e.value)
+
+
+def test_github_being_down_is_not_a_rejected_token(monkeypatch, tmp_path):
+    FakeGitHub(monkeypatch, user_status=502)
+    with pytest.raises(sources.SourceError, match="502") as e:
+        sources.fetch_github(LINK, tmp_path)
+    assert "rejected" not in str(e.value)

@@ -15,6 +15,7 @@ DISCUSSION_MAX_BUDGET_USD.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 import tempfile
@@ -31,7 +32,7 @@ import failures  # noqa: E402
 import policy  # noqa: E402
 import sources  # noqa: E402
 import tasks  # noqa: E402
-from review import REPO, WORK_ROOT, _rmtree, prepare_paper  # noqa: E402
+from review import REPO, WORK_ROOT, _rmtree, prepare_paper, remove_workspace  # noqa: E402
 
 TOOLS = ["Read", "Glob", "Grep"]      # reading only: no web, no skills, nothing that writes
 # The latest part of a longer conversation is kept. 100000 tokens at four characters each: the
@@ -132,7 +133,8 @@ async def run_discussion(conversation: str, paper: Path | None = None) -> Discus
                 where = prepare_paper(paper, workspace)
             except (sources.SourceError, ValueError, zipfile.BadZipFile, OSError):
                 if (workspace / "paper").exists():
-                    _rmtree(workspace / "paper")
+                    with contextlib.suppress(OSError):      # still in use: it goes with the workspace
+                        _rmtree(workspace / "paper")
         options = ClaudeAgentOptions(
             cwd=workspace,
             setting_sources=[],
@@ -186,7 +188,7 @@ async def run_discussion(conversation: str, paper: Path | None = None) -> Discus
         return DiscussionReply(result.result or last_text, result.total_cost_usd, result.num_turns, False,
                                result.subtype)
     finally:
-        _rmtree(workspace)
+        remove_workspace(workspace)     # never raises: the reply must not be lost to a folder in use
 
 
 CAPS = "DISCUSSION_MAX_BUDGET_USD / DISCUSSION_MAX_TURNS"      # the settings that cap one reply

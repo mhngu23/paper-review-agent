@@ -4,7 +4,8 @@
 
 Paste a link to a repository, or to one folder in it
 (`https://github.com/user/repo/tree/main/paper`). The link is the paper; any other text in the
-message is the note for the reviewer.
+message is the note for the reviewer. A branch name may hold slashes
+(`.../tree/feature/x/paper`): the bot finds out where the branch ends and the folder begins.
 
 > [!WARNING]
 > **Private repositories.** Any allowlisted requester can get a review of any private
@@ -23,7 +24,9 @@ message is the note for the reviewer.
   CLI login on the PC. Public repositories are downloaded without credentials.
 - **Access request.** If the bot account can't see the repository, the bot answers with an
   access request that names the account to invite. After inviting it, the requester says
-  "done" (or sends the link again) and the bot fetches the link as a normal review.
+  "done" (or sends the link again) and the bot fetches the link as a normal review. If that
+  can't start (another task of theirs runs, GitHub can't be reached), they say "done" again
+  later.
 - **Invitations.** The bot accepts an invitation only for the repository a requester linked.
   It never touches any other invitation. Accepting needs a token that is allowed to do so; a
   classic token with the `repo` scope is. Accepting a real invitation has not been tried.

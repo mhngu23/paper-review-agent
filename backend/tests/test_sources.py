@@ -87,3 +87,43 @@ def test_a_branch_link_does_not_take_the_punctuation_after_it(text, ref):
 
 def test_a_branch_link_in_angle_brackets_leaves_a_clean_note():
     assert sources.without_github_link("<https://github.com/u/r/tree/main> focus on methods") == "focus on methods"
+
+
+# ---------- what a Word file may unpack to ----------
+
+def word_file(path, media=b"png"):
+    import docx
+    import zipfile
+    docx.Document().save(path)
+    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/media/image1.png", media)
+    return path
+
+
+def test_a_word_file_that_unpacks_too_large_is_refused_before_it_is_read(monkeypatch, tmp_path):
+    src = word_file(tmp_path / "draft.docx", b"\0" * 3_000_000)
+    assert src.stat().st_size < 100_000
+    monkeypatch.setattr(sources, "MAX_UNPACKED_BYTES", 2_000_000)
+    with pytest.raises(sources.SourceError, match="too large unpacked"):
+        sources.convert_docx(src, tmp_path)
+    assert not (tmp_path / "media").exists()
+
+
+def test_a_word_file_with_too_many_files_inside_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setattr(sources, "MAX_UNPACKED_FILES", 3)
+    with pytest.raises(sources.SourceError, match="too large unpacked"):
+        sources.convert_docx(word_file(tmp_path / "draft.docx"), tmp_path)
+
+
+# ---------- names in a link that are percent-encoded ----------
+
+@pytest.mark.parametrize("path, ref, subdir", [
+    ("main/my%20paper", "main", "my paper"),
+    ("main/b%C3%A0i/", "main", "b\u00e0i"),
+    ("feature%2Fx/paper", "feature/x", "paper"),
+    ("main/a%60b%0Ac", "main", "a%60b%0Ac"),              # no place in a message: left as it is
+    ("main/%3C!channel%3E", "main", "%3C!channel%3E"),
+])
+def test_the_folder_and_branch_of_a_link_are_named_as_in_the_repository(path, ref, subdir):
+    link = sources.find_github_link(f"https://github.com/u/r/tree/{path}")
+    assert (link.ref, link.subdir) == (ref, subdir)

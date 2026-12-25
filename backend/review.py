@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -111,6 +112,7 @@ def remove_workspace(workspace: Path, wait: Callable[[float], None] = time.sleep
 
 
 def _safe_extract(zip_path: Path, dest: Path) -> None:
+    """Unpack an uploaded zip. Raises ValueError with a reason the requester can act on, or BadZipFile."""
     with zipfile.ZipFile(zip_path) as zf:
         infos = zf.infolist()
         if len(infos) > MAX_ZIP_FILES:
@@ -122,7 +124,14 @@ def _safe_extract(zip_path: Path, dest: Path) -> None:
             target = (dest / info.filename).resolve()
             if not target.is_relative_to(root):
                 raise ValueError(f"unsafe path in zip: {info.filename}")
-        zf.extractall(dest)
+        if any(info.flag_bits & 0x1 for info in infos):
+            raise ValueError("the zip is protected with a password. Send it without one")
+        try:
+            zf.extractall(dest)
+        except NotImplementedError:
+            raise ValueError("the zip uses a compression method I can't read. Send an ordinary .zip") from None
+        except (RuntimeError, zlib.error, EOFError):
+            raise ValueError("the zip is damaged") from None
 
 
 _INPUT_RE = re.compile(r"^[^%\n]*\\(?:input|include|subfile)\{([^}]+)\}", re.MULTILINE)
@@ -222,6 +231,26 @@ def neutralise(paper_dir: Path) -> list[str]:
     return renamed
 
 
+def _plain_names(paper_dir: Path) -> int:
+    """Rename every file and folder in the paper's copy whose name the agent's tools would refuse
+    (`policy.plain_name`); return how many were renamed. One that cannot be renamed is left."""
+    count = 0
+    for path in sorted(paper_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True):    # deepest first
+        name = policy.plain_name(path.name)
+        if name == path.name:
+            continue
+        target, n = path.with_name(name), 1
+        while target.exists():
+            n += 1
+            target = path.with_name(f"{Path(name).stem}-{n}{Path(name).suffix}")
+        try:
+            path.rename(target)
+            count += 1
+        except OSError as e:
+            print(f"could not rename a file of the paper: {type(e).__name__}", file=sys.stderr)
+    return count
+
+
 def prepare_paper(paper: Path, workspace: Path) -> str:
     """Copy the paper (a file run_review accepts, or a folder of files) to ./paper/ in the
     workspace; return a description of it for the prompt. Files the paper brings for an AI
@@ -246,6 +275,7 @@ def _copy_paper(paper: Path, workspace: Path) -> str:
     if paper.is_dir() or suffix == ".zip":
         if not paper.is_dir():
             _safe_extract(paper, paper_dir)
+        renamed = _plain_names(paper_dir)
         main, others = find_main_tex(paper_dir)
         if main:
             where = f"LaTeX source in ./paper/; the main file is most likely ./{main.relative_to(workspace).as_posix()}"
@@ -255,15 +285,22 @@ def _copy_paper(paper: Path, workspace: Path) -> str:
                           " Check that the file you review is the author's paper)")
         else:
             where = "files in ./paper/ (no main .tex found; look for the paper there)"
+        if renamed:
+            where += (f". {renamed} of its files or folders had a character in the name that your tools refuse; it "
+                      "is \"_\" in the copy, so the source may refer to them by another name. That is no problem "
+                      "of the paper")
     elif suffix == ".docx":
         md = sources.convert_docx(paper, paper_dir)
+        md = md.rename(md.with_name(policy.plain_name(md.name)))
+        _plain_names(paper_dir)                       # the names of its images
         where = (f"Word document converted to Markdown at ./paper/{md.name} (paragraphs numbered [P1], [P2], ...; "
                  "cite those numbers). Embedded images, if any, are in ./paper/media/. Word comments and "
                  "tracked changes are not included")
     else:
-        shutil.copy2(paper, paper_dir / paper.name)
+        name = policy.plain_name(paper.name)
+        shutil.copy2(paper, paper_dir / name)
         kind = "PDF" if suffix == ".pdf" else "LaTeX file"
-        where = f"{kind} at ./paper/{paper.name}"
+        where = f"{kind} at ./paper/{name}"
     return where
 
 

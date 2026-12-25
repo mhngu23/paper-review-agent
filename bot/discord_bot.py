@@ -831,8 +831,11 @@ class Handler:
 
         async def send(text: str) -> None:         # only ever a first reply
             await typing.aclose()
-            sent = await msg.reply(text)
+            first, *rest = discussion.chunks(text, TEXT_LIMIT)
+            sent = await msg.reply(first)
             replies.reply_sent()
+            for part in rest:
+                await msg.channel.send(part)
             if access_needed:                      # that was the access request for the link in source_msg
                 self.pending[key] = (sent.id, source_msg)
 
@@ -976,7 +979,13 @@ class ReviewBot(discord.Client):
         place = self.get_channel(place_id) or await self.fetch_channel(place_id)   # an archived thread is fetched
         if getattr(place, "guild", None) is None:
             raise RuntimeError(f"{place_id} is not a server channel (a DM is never watched)")
-        await place.send(text)
+        first, *rest = discussion.chunks(text, TEXT_LIMIT)       # a digest of many papers is longer
+        await place.send(first)
+        try:
+            for part in rest:
+                await place.send(part)
+        except Exception as e:      # not raised: the whole text would then be posted again at the next round
+            core.log(f"could not post all of a message in Discord channel {place_id}: {type(e).__name__}: {e}")
 
     async def on_ready(self) -> None:
         self.handler.me = self.user

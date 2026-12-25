@@ -174,7 +174,7 @@ connectors only.
 Limits:
 
 - There is no file size limit on a local file. A zip can hold at most 2000 entries and 100 MB
-  uncompressed.
+  uncompressed, and may not have a password. The same limits hold for what is inside a `.docx`.
 - Repositories: the downloaded archive can be at most 50 MB, and 100 MB unpacked. Link to the
   paper folder if the repository is larger.
 - Each review stops at `REVIEW_MAX_BUDGET_USD` or `REVIEW_MAX_TURNS`.
@@ -201,7 +201,7 @@ by a fake).
 | "I can't see `owner/repo`." | The account can't see the repository, or the link has a typo. | Check the link, or invite the account named in the message, then run again. |
 | "Private repos aren't set up on this bot" | No `GITHUB_TOKEN` and no `gh` login. | Run `gh auth login`, or set `GITHUB_TOKEN` in `.env`. |
 | "The repo archive is over 50 MB." or "is over 100 MB unpacked" | The repository is too large. | Link to the paper folder, or pass a zip of it. |
-| "I couldn't open the paper: ..." | The zip is too large, has too many entries or an unsafe path, or the `.docx` is not a Word document. | Fix the file and run again. |
+| "I couldn't open the paper: ..." | The zip or `.docx` is too large unpacked, has too many entries, a password or an unsafe path, or the `.docx` is not a Word document. | Fix the file and run again. |
 | `SkillsetError: default skills don't match the lock` | The default skills are missing or differ from the pinned versions. | Restore them with `git checkout -- skills/default`, then run `python scripts/sync_skills.py`. |
 
 The command line has no allowlist and no queue, so those failures do not occur here.

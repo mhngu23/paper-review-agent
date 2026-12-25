@@ -211,3 +211,16 @@ def test_the_reply_is_asked_for_as_a_colleague_would_write_it_in_chat():
     # Short never wins over right: the location and a needed caveat stay.
     assert "Correctness comes before brevity" in told and "still names where it is" in told
     assert "never drop a location or a caveat the requester needs" in told
+
+
+def test_a_folder_that_is_still_in_use_does_not_cost_the_reply(agent, folder, monkeypatch):
+    import review
+
+    def in_use(path):
+        raise PermissionError(13, "in use", str(path))
+    for module in (discuss, review):
+        monkeypatch.setattr(module, "_rmtree", in_use)
+    monkeypatch.setattr(review, "REMOVE_TRIES", 0)
+    reply = asyncio.run(discuss.run_discussion(CONVERSATION, folder))
+    assert reply.text == "You're right: section 4 has it." and not reply.is_error
+    assert not (Path(agent.calls[-1][1].cwd) / "paper" / "main.tex").exists(), "the paper's copy goes at once"

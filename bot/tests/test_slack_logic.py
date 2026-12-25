@@ -2282,3 +2282,52 @@ def test_a_new_version_sent_in_the_reviews_thread_with_re_review_is_compared_wit
         await world.get(mention(text=f"<@{BOT}> re-review", ts="300.9", thread_ts="300.1", files=[pdf("tiny-v2.pdf")]))
         assert [(r["paper"], r["previous"]) for r in world.reviews] == [("tiny-v2.pdf", "# Earlier review")]
     play(scene)
+
+
+# ---------- a result posted as text notifies nobody else ----------
+
+def test_a_result_posted_as_text_never_notifies_the_channel(env):
+    async def scene(world):
+        async def review(paper, **given):
+            return core.ReviewResult("# Review\nThe paper says <!channel> and <!subteam^S1>.", 0.1, 3, failed, "x")
+        world.handler.queue.review_fn = review
+        world.upload_fails = True
+        for failed in (False, True):
+            said = " ".join(await world.get(dm(files=[pdf()], ts=f"10{int(failed)}.1")))
+            assert "The paper says @channel and @subteam." in said and "<!" not in said
+    play(scene)
+
+
+# ---------- a link that waits on an invitation outlives a retry that came to nothing ----------
+
+def test_done_while_another_task_runs_leaves_the_link_waiting(env):
+    async def scene(world):
+        await world.get(dm(text=LINK, ts="1.1"))
+        world.github.visible.add("alice/paper")
+        await world.front.on_event(dm(files=[pdf()], ts="1.2"), BOT)       # queued, and it has not ended yet
+        # A paper sent now replaces the link, so the link is asked for again.
+        world.github.visible.clear()
+        await world.front.on_event(dm(text=LINK, ts="1.3"), BOT)
+        world.github.visible.add("alice/paper")
+        await world.front.on_event(dm(text="done", ts="1.4"), BOT)
+        assert "once it's posted" in world.posts[-1][2] and "U1" in world.handler.pending
+        await world.get(dm(text="thanks", ts="1.5"))                       # the first task ends
+        await world.get(dm(text="done", ts="1.6"))
+        assert [r["paper"] for r in world.reviews] == ["p.pdf", "repo.zip"] and world.handler.pending == {}
+    play(scene)
+
+
+def test_done_when_the_fetch_fails_once_leaves_the_link_waiting(env):
+    async def scene(world):
+        await world.get(dm(text=LINK, ts="1.1"))
+        works = world.handler.fetch
+
+        def down(link, dest, **given):
+            raise core.SourceError("I couldn't reach GitHub: timed out")
+        world.handler.fetch = down
+        assert "couldn't reach GitHub" in (await world.get(dm(text="done", ts="1.2")))[0]
+        world.handler.fetch = works
+        world.github.visible.add("alice/paper")
+        await world.get(dm(text="done", ts="1.3"))
+        assert [r["paper"] for r in world.reviews] == ["repo.zip"] and world.handler.pending == {}
+    play(scene)

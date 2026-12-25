@@ -2458,3 +2458,61 @@ def test_a_new_file_with_another_task_reads_no_history_for_an_earlier_review(env
         await world.send(first.thread.post(ALICE, "summarize", attachments=[Attachment("tiny-v2.zip")]))
         assert world.reviews[1]["previous"] is None
     play(scene)
+
+
+# ---------- Discord refuses a message over 2000 characters ----------
+
+def test_a_long_digest_is_sent_in_parts_and_a_later_part_that_fails_is_not_raised(capsys):
+    async def scene():
+        ch = Channel()
+        client = types.SimpleNamespace(get_channel=lambda place_id: ch)
+        text = "\n".join(f"- paper {n}: " + "x" * 200 for n in range(20))
+        await discord_bot.ReviewBot._send_due(client, ch.id, text)
+        assert len(ch.texts) == 3 and all(len(part) <= discord_bot.TEXT_LIMIT for part in ch.texts)
+        assert "\n".join(ch.texts) == text
+
+        sent, real = [], ch.send
+
+        async def send(part):
+            if sent:
+                raise Refused("500")
+            sent.append(await real(part))
+        ch.send = send
+        await discord_bot.ReviewBot._send_due(client, ch.id, text)     # else the first part would come again
+        assert len(sent) == 1
+        with pytest.raises(Refused):                                   # nothing was posted: tried again later
+            await discord_bot.ReviewBot._send_due(client, ch.id, text)
+    run(scene)
+
+
+def test_a_restart_with_a_very_long_note_is_answered_within_the_limit(env):
+    async def scene(world, ch):
+        world.held = asyncio.Event()
+        await world.handler.handle(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        worker = asyncio.create_task(world.handler.queue.worker())
+        await settle()
+        msg = ch.post(ALICE, "stop, review only the introduction " + "and the proofs " * 125)
+        await world.handler.handle(msg)
+        world.held.set()
+        await world.handler.queue._queue.join()
+        worker.cancel()
+        assert len(msg.said) == 1 and len(msg.said[0]) <= discord_bot.TEXT_LIMIT
+        assert msg.said[0].startswith("Stopped the review of `p.pdf` and started it again") and "\u2026" in msg.said[0]
+        assert world.reviews[-1]["note"].endswith("and the proofs"), "the task gets the whole note"
+    play(scene)
+
+
+def test_done_while_another_task_runs_can_be_said_again_later(env):
+    async def scene(world, ch):
+        world.held = asyncio.Event()
+        await world.handler.handle(ch.post(ALICE, attachments=[Attachment("p.pdf")]))
+        await world.handler.handle(ch.post(ALICE, LINK))
+        world.github.visible.add("alice/paper")
+        msg = ch.post(ALICE, "done")
+        await world.handler.handle(msg)
+        assert "once it's posted" in msg.said[0]
+        world.held.set()
+        await world.finish()
+        await world.send(ch.post(ALICE, "done"))
+        assert [r["paper"] for r in world.reviews] == ["p.pdf", "repo.zip"]
+    play(scene)

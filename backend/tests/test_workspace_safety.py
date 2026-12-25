@@ -194,3 +194,62 @@ def test_a_copy_that_cannot_be_deleted_does_not_stop_a_bot_from_starting(monkeyp
     monkeypatch.setattr(review, "_rmtree", rmtree)
     assert review.sweep_work_root() == 1
     assert [p.name for p in root.iterdir()] == ["inbox-a"]
+
+
+# ---------- a paper whose name the agent's tools would refuse ----------
+
+ODD_NAMES = ["Results 100%.pdf", "Attention\uff1aa study.pdf", "a\u00a0b.pdf", "draft~2.pdf", "cost $5.pdf", "con.pdf"]
+
+
+@pytest.mark.parametrize("name", ODD_NAMES)
+def test_the_agent_can_open_a_paper_whatever_its_file_is_called(tmp_path, name):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    source = tmp_path / "in"
+    source.mkdir()
+    paper = source / name
+    try:
+        paper.write_bytes(b"%PDF-1.4")
+    except OSError:
+        pytest.skip("this system cannot hold the name")
+    where = review.prepare_paper(paper, workspace)
+    (copy,) = (workspace / "paper").iterdir()
+    assert policy.real_path(f"paper/{copy.name}", workspace)[0] is not None
+    assert where == f"PDF at ./paper/{copy.name}"
+
+
+def test_files_in_a_zip_and_word_files_get_names_the_agent_can_open(tmp_path):
+    import docx
+    archive = tmp_path / "p.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("my~paper/main.tex", "\\documentclass{article}\\begin{document}x\\end{document}")
+        z.writestr("my~paper/fig 50%.png", "1")
+        z.writestr("my~paper/fig 50$.png", "2")
+    word = tmp_path / "Results 100%.docx"
+    docx.Document().save(word)
+    for paper, main in ((archive, "./paper/my_paper/main.tex"), (word, "./paper/Results 100_.md")):
+        workspace = tmp_path / f"ws-{paper.suffix[1:]}"
+        workspace.mkdir()
+        assert main in review.prepare_paper(paper, workspace)
+        files = [p.relative_to(workspace).as_posix() for p in (workspace / "paper").rglob("*")]
+        assert all(policy.real_path(f, workspace)[0] is not None for f in files)
+        if paper is archive:
+            assert len(files) == 4, "no file replaced another"
+
+
+@pytest.mark.parametrize("name", ["main.tex", "a b.png", "it's.tex", "b\u00e0i b\u00e1o.pdf", ".claude", "paper"])
+def test_an_ordinary_name_is_kept(name):
+    assert policy.plain_name(name) == name
+
+
+def test_a_zip_with_a_password_says_so(tmp_path):
+    archive = tmp_path / "p.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("main.tex", "x")
+    data = bytearray(archive.read_bytes())
+    data[6] |= 1                                      # the "encrypted" flag in the file's own header
+    data[data.index(b"PK\x01\x02") + 8] |= 1          # and in the archive's directory
+    archive.write_bytes(data)
+    (tmp_path / "ws").mkdir()
+    with pytest.raises(ValueError, match="password"):
+        review.prepare_paper(archive, tmp_path / "ws")

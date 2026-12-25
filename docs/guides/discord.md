@@ -619,7 +619,8 @@ for an unpublished paper.
 Limits:
 
 - Attachments: `.pdf`, `.docx`, `.tex`, `.zip`, 20 MB at most. A zip can hold at most 2000
-  entries and 100 MB uncompressed.
+  entries and 100 MB uncompressed, and may not have a password. The same limits hold for what
+  is inside a `.docx`.
 - Repositories: the downloaded archive can be at most 50 MB, and 100 MB unpacked. Link to the
   paper folder if the repository is larger.
 - Queue: one review runs at a time, with up to five more waiting, and one per requester.

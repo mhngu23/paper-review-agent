@@ -191,8 +191,11 @@ REREVIEW_WORDS = re.compile(
 # "no review, just a summary" does not ask for a review; these are removed before _ASKS_REVIEW is tried.
 _NOT_A_REVIEW = re.compile(r"\b(?:not|no|without|instead\s+of|rather\s+than|skip\s+the)\s+"
                            r"(?:(?:a|the|full)\s+)*review\b")
+# "it's a review paper" says what the paper is, not what is asked for.
+_KIND_OF_PAPER = r"(?!\s+(?:paper|article|manuscript|survey)\b)"
 # The note asks for a review in so many words, whatever else it names.
-_ASKS_REVIEW = re.compile(r"^\W*review\b|\b(?:please|pls|and|also|then|full|normal|regular|a)\s+review\b"
+_ASKS_REVIEW = re.compile(r"^\W*review\b|\b(?:please|pls|and|also|then|full|normal|regular)\s+review\b"
+                          rf"|\ba\s+review\b{_KIND_OF_PAPER}"
                           r"|\breview\s+(?:it|this|that|the|my|our|and|please|again)\b")
 
 
