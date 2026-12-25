@@ -169,10 +169,20 @@ def test_a_reply_that_hits_a_cap_says_so_in_plain_words(agent, folder):
     agent.run = [result(subtype="error_max_turns", is_error=True, result=None)]
     reply = asyncio.run(discuss.run_discussion(CONVERSATION, folder))
     assert reply.is_error and reply.subtype == "error_max_turns"
-    assert "did not finish" in reply.text and "limit" in reply.text
+    assert reply.text == discuss.TOO_MUCH and "did not finish" in reply.text
     assert ".env" not in reply.text and "DISCUSSION_MAX" not in reply.text and "error_" not in reply.text
     assert "DISCUSSION_MAX_TURNS" in reply.detail
     assert not Path(agent.calls[0][1].cwd).exists()
+
+
+def test_a_reply_that_stops_at_its_usage_cap_asks_for_a_narrower_question(agent, folder):
+    agent.run = [result(subtype="error_max_budget_usd", is_error=True, result=None,
+                        errors=["Reached maximum budget ($2)"])]
+    reply = asyncio.run(discuss.run_discussion(CONVERSATION, folder))
+    assert reply.is_error and reply.text == discuss.TOO_MUCH
+    assert "more reading than one reply allows" in reply.text and "one section or one finding" in reply.text
+    assert "$" not in reply.text and "budget" not in reply.text and ".env" not in reply.text
+    assert "DISCUSSION_MAX_BUDGET_USD" in reply.detail and "error_max_budget_usd" in reply.detail
 
 
 def test_a_reply_the_model_did_not_answer_for_says_so_and_keeps_the_cause_for_the_log(agent, folder):

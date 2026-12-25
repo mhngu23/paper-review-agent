@@ -156,16 +156,41 @@ def test_a_result_or_a_message_too_long_for_the_limit_is_cut_and_says_so():
     assert text.count("(cut)") == 2
 
 
-def test_a_discussion_reply_gets_the_conversation_up_to_the_cap_within_what_the_backend_keeps(monkeypatch):
+def test_a_discussion_reply_gets_its_share_of_the_conversation_within_the_cap_and_what_the_backend_keeps(monkeypatch):
     monkeypatch.delenv("CONTEXT_MAX_TOKENS", raising=False)
-    assert discussion.conversation_chars() == discussion.MAX_CONVERSATION_CHARS == 400_000    # 100000 tokens
-    monkeypatch.setenv("CONTEXT_MAX_TOKENS", "2000")
+    monkeypatch.delenv("DISCUSSION_CONTEXT_TOKENS", raising=False)
+    assert discussion.conversation_chars() == 96_000                         # 24000 tokens
+    monkeypatch.setenv("DISCUSSION_CONTEXT_TOKENS", "2000")
     assert discussion.conversation_chars() == 8000
     turns = [discussion.Turn("alice", f"message {i} " + "x" * 500) for i in range(40)]
     text = discussion.transcript(turns)
     assert len(text) <= 8000 and text.endswith(discussion._entry(turns[-1], 8000)) and "message 0 " not in text
-    monkeypatch.setenv("CONTEXT_MAX_TOKENS", "900000")
-    assert discussion.conversation_chars() == 400_000
+    monkeypatch.setenv("DISCUSSION_CONTEXT_TOKENS", "900000")
+    assert discussion.conversation_chars() == discussion.MAX_CONVERSATION_CHARS == 400_000
+    monkeypatch.setenv("CONTEXT_MAX_TOKENS", "2000")
+    assert discussion.conversation_chars() == 8000
+
+
+def test_the_text_of_result_files_counts_against_the_share_and_past_it_older_results_are_only_named():
+    def posted(n):
+        named = f"Review ready.\n[result file review-v{n}.md, posted 2026-12-2{n}]"
+        return discussion.Turn("bot", f"Review ready.\n\n# Review {n}\n" + "r" * 3000, True, short=named)
+
+    turns = [discussion.Turn("alice", f"early message {i} " + "x" * 400) for i in range(10)]
+    turns += [discussion.Turn("alice", "please review"), posted(1), discussion.Turn("alice", "and again"), posted(2),
+              discussion.Turn("alice", "once more"), posted(3), discussion.Turn("alice", "does issue 2 still hold?")]
+    whole = discussion.transcript(turns, limit=20_000)                       # all of it fits: every file is there
+    assert all(f"# Review {n}" in whole for n in (1, 2, 3)) and "[result file" not in whole
+    text = discussion.transcript(turns, limit=6000, summary="alice asked for three reviews")
+    assert len(text) <= 6000 + len(discussion.context.SUMMARY_MARK) + 2
+    assert text.startswith(discussion.context.SUMMARY_MARK + "\nalice asked for three reviews\n\n")   # first
+    assert "# Review 3\n" + "r" * 3000 in text                               # the newest result, read
+    assert "# Review 2" not in text and "# Review 1" not in text
+    assert "[result file review-v2.md, posted 2026-12-22]" in text           # an older one, named only
+    assert "[result file review-v1.md, posted 2026-12-21]" in text and "early message 0 " not in text
+    assert text.index("review-v2.md") < text.index("# Review 3") < text.index("does issue 2 still hold?")
+    kept_out = discussion.left_out(turns, 6000)
+    assert turns[11] not in kept_out and turns[13] not in kept_out and turns[0] in kept_out   # named is not left out
 
 
 # ---------- a long reply in several messages ----------

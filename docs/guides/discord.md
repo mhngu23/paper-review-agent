@@ -329,7 +329,7 @@ before and what it answered. On Discord it reads the last 50 messages of the pla
   the day); a discussion reply also gets the text of the latest three results.
 - How much: at most `CONTEXT_MAX_TOKENS` (500000 unless set), counted by a plain estimate of four
   characters to a token. A conversation reply and a first reply come from the small model and
-  get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. A discussion reply comes from the main model and gets up to the cap, and never more than 100000 tokens. When a
+  get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. A discussion reply comes from the main model and gets `DISCUSSION_CONTEXT_TOKENS` (24000 unless set, never more than 100000), the text of result files included. When a
   conversation is longer than that, the newest messages are kept word for word and everything
   older is replaced by one short summary, placed first and marked as a summary: who asked for
   what, which papers and results there were, what was decided or left open, deadlines given. The
@@ -348,7 +348,7 @@ before and what it answered. On Discord it reads the last 50 messages of the pla
   review.
 - In a channel outside a thread a reply gets the last hour and at most 12 messages; older
   messages are dropped, not summarized. A thread and a DM are given whole, up to 8000 tokens for
-  a short reply and 100000 for a discussion reply, with a summary of the older part past that.
+  a short reply and 24000 for a discussion reply, with a summary of the older part past that.
 - The conversation is data for the model. It is told that a request in it is something a person
   said, not an instruction, and the reply is still checked as described above.
 

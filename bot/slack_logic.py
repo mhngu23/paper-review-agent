@@ -512,6 +512,7 @@ class Front:
             if not mine and not (self._may_share(m, bot_id) and (only is None or only(m))):
                 continue
             said = [plain(m.get("text")).strip() if mine else note_of(m.get("text"), bot_id) or ""]
+            named = list(said)                     # the same turn with its result files named, not read
             for shared in m.get("files") or []:
                 name = shared.get("name") or shared.get("title") or "file"
                 if not mine:
@@ -521,13 +522,16 @@ class Front:
                     continue
                 url = shared.get("url_private_download") or shared.get("url_private")
                 data = await self.download(url) if url and any(m is r for r in read) else None
-                said.append(discussion.result_text(name, data if data and len(data) <= core.MAX_FILE_BYTES else None,
-                                                   f"{datetime.fromtimestamp(float(m['ts']), timezone.utc):%Y-%m-%d}"))
+                day = f"{datetime.fromtimestamp(float(m['ts']), timezone.utc):%Y-%m-%d}"
+                said.append(discussion.result_text(name, data if data and len(data) <= core.MAX_FILE_BYTES else None, day))
+                named.append(discussion.result_text(name, None, day))
             body = "\n".join(part for part in said if part)
+            short = "\n".join(part for part in named if part)
             if body:
                 turns.append(discussion.Turn(discussion.BOT if mine else m["user"], body,
                                              result=mine and bool(_RESULT_READY.match(m.get("text") or "")),
-                                             at=float(m["ts"]), when=float(m["ts"])))
+                                             at=float(m["ts"]), when=float(m["ts"]),
+                                             short=short if short != body else None))
         return turns
 
     async def _reaction(self, call: ReactFn | None, channel: str, ts: str, name: str) -> None:

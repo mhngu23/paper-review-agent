@@ -136,7 +136,8 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   what the bot can do and what a paper contains are limited to the fact sheet and to a task. The cap
   is `CONTEXT_MAX_TOKENS` (500000 unless set), counted as four characters to a token. A reply of
   the small model gets the newest `CONTEXT_SMALL_TOKENS` (8000 unless set); a discussion reply
-  gets up to the cap and never more than 100000 tokens, with the text of the latest results. Past
+  gets `DISCUSSION_CONTEXT_TOKENS` (24000 unless set, never more than 100000), which the text of
+  the latest results counts against: past it the newest result is read and older ones are named. Past
   its budget a reply keeps the newest messages word for word, and the older part becomes one
   short summary placed first and marked as one. The small model writes it, folded piece by
   piece (summary so far + next piece); it is kept per place in memory only, with the point it
@@ -149,8 +150,7 @@ messages addressed to it ([decision record](adr/0001-bot-reads-only-messages-add
   messages; Discord is then asked for the Message Content intent, and only then.
   What this does not do, so that nothing is promised that is not there:
   - No reply is ever given 500000 tokens. `CONTEXT_MAX_TOKENS` is a ceiling on the settings
-    below it. In effect a small-model reply gets 8000 tokens and a discussion reply at most
-    100000.
+    below it. In effect a small-model reply gets 8000 tokens and a discussion reply 24000.
   - In a channel outside a thread, what is older than one hour or beyond the last 12 messages is
     dropped, not summarized. The summary covers only a thread, a direct message or a Teams
     conversation that outgrew the reply's budget.

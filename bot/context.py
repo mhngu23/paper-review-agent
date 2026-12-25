@@ -8,9 +8,9 @@ Nothing in this module writes to disk.
 
 The budget is counted in tokens by a plain estimate: four characters are one token. The cap for
 any reply is CONTEXT_MAX_TOKENS (500000 unless set). A reply of the small model gets a smaller
-slice, CONTEXT_SMALL_TOKENS (8000 unless set), so it stays fast; a reply of the main model gets
-up to the cap, and never more than `MAIN_MODEL_TOKENS`, which is what that model takes beside
-the paper it reads. When a conversation is longer than its budget the newest messages are kept
+slice, CONTEXT_SMALL_TOKENS (8000 unless set), so it stays fast; a reply of the main model (a
+discussion reply) gets DISCUSSION_CONTEXT_TOKENS (24000 unless set): it also reads the paper, and
+both come out of one reply's usage cap. It never gets more than `MAIN_MODEL_TOKENS`. When a conversation is longer than its budget the newest messages are kept
 word for word (`newest`) and everything older becomes one short summary placed first and marked
 as one (`with_summary`).
 
@@ -32,7 +32,8 @@ from typing import Awaitable, Callable, Sequence
 
 DEFAULT_MAX_TOKENS = 500_000
 DEFAULT_SMALL_TOKENS = 8_000
-MAIN_MODEL_TOKENS = 100_000     # of a conversation given to the main model, whatever the cap says
+DEFAULT_DISCUSSION_TOKENS = 24_000
+MAIN_MODEL_TOKENS = 100_000     # of a conversation given to the main model, whatever the settings say
 CHARS_PER_TOKEN = 4
 CUT = " (cut)"
 BOT = "bot"                     # the speaker of the bot's own turns
@@ -72,12 +73,15 @@ AskFn = Callable[[str, str], Awaitable[str]]
 class Turn:
     """One message of a conversation. result: it is a result the bot posted. at: where the
     message stands in its place, a number that only grows (a message ID, a timestamp, a count).
-    when: the time it was posted, in seconds since the epoch, where the front end knows it."""
+    when: the time it was posted, in seconds since the epoch, where the front end knows it.
+    short: for a result whose text holds the text of its file, the same turn with the file only
+    named; what a discussion reply is given of an older result that no longer fits."""
     speaker: str
     text: str
     result: bool = False
     at: float = 0.0
     when: float | None = None
+    short: str | None = None
 
 
 def tokens(text: str) -> int:
@@ -105,9 +109,10 @@ def small_tokens() -> int:
 
 
 def main_tokens() -> int:
-    """What a reply of the main model is given (a discussion reply): the cap, within what the
-    model takes."""
-    return min(max_tokens(), MAIN_MODEL_TOKENS)
+    """What a reply of the main model is given (a discussion reply), the text of result files
+    included: DISCUSSION_CONTEXT_TOKENS, 24000 unless set, never above the cap or what the model
+    takes."""
+    return min(_setting("DISCUSSION_CONTEXT_TOKENS", DEFAULT_DISCUSSION_TOKENS), max_tokens(), MAIN_MODEL_TOKENS)
 
 
 def recent(turns: Sequence[Turn], now: float) -> list[Turn]:

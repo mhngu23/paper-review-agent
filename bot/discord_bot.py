@@ -443,6 +443,7 @@ class Handler:
             if not mine and not self._may_speak(m):
                 continue
             said = [(m.content or "").strip() if mine else self._note(m) or ""]
+            named = list(said)                     # the same turn with its result files named, not read
             for a in m.attachments:
                 if not mine:
                     said.append(discussion.attached(a.filename))
@@ -454,13 +455,17 @@ class Handler:
                         except Exception:          # the file is gone: the conversation goes on without it
                             data = None
                     posted = getattr(m, "created_at", None)
-                    said.append(discussion.result_text(a.filename, data, f"{posted:%Y-%m-%d}" if posted else ""))
+                    day = f"{posted:%Y-%m-%d}" if posted else ""
+                    said.append(discussion.result_text(a.filename, data, day))
+                    named.append(discussion.result_text(a.filename, None, day))
             body = "\n".join(part for part in said if part)
+            short = "\n".join(part for part in named if part)
             if body:
                 speaker = discussion.BOT if mine else getattr(m.author, "display_name", None) or str(m.author.id)
                 posted = getattr(m, "created_at", None)
                 turns.append(discussion.Turn(speaker, body, result=self._is_result(m), at=float(m.id),
-                                             when=posted.timestamp() if posted else None))
+                                             when=posted.timestamp() if posted else None,
+                                             short=short if short != body else None))
         return turns
 
     async def _conversation(self, msg, read: list) -> list[discussion.Turn]:

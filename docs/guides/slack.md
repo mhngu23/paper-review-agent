@@ -465,7 +465,7 @@ before and what it answered. In a thread that is the thread. Outside a thread it
   the day); a discussion reply also gets the text of the latest three results and every allowlisted member's messages in the thread, as before.
 - How much: at most `CONTEXT_MAX_TOKENS` (500000 unless set), counted by a plain estimate of four
   characters to a token. A conversation reply and a first reply come from the small model and
-  get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. A discussion reply comes from the main model and gets at most 100000 tokens, whatever the cap is set to, so no reply is ever given 500000. When a
+  get the newest `CONTEXT_SMALL_TOKENS` (8000 unless set), so they stay fast. A discussion reply comes from the main model and gets `DISCUSSION_CONTEXT_TOKENS` (24000 unless set, never more than 100000), the text of result files included, so no reply is ever given 500000. When a
   conversation is longer than that, the newest messages are kept word for word and everything
   older is replaced by one short summary, placed first and marked as a summary: who asked for
   what, which papers and results there were, what was decided or left open, deadlines given. The

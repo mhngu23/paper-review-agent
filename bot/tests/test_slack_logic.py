@@ -1684,6 +1684,20 @@ def test_only_the_latest_results_of_a_long_thread_are_read(env):
     play(scene)
 
 
+def test_past_the_share_of_a_discussion_reply_only_the_newest_result_is_read_and_older_ones_are_named(env):
+    env.setenv("DISCUSSION_CONTEXT_TOKENS", "1500")                  # 6000 characters
+
+    async def scene(world):
+        thread = reviewed_thread(world)
+        thread += [world.review_in_thread(f"# Review {n}\n" + "r" * 3000, ts=f"300.{n}", name=f"review-v{n}.md")
+                   for n in (5, 6, 7)]
+        await world.get(ask())
+        talk = world.discussed[0]["conversation"]
+        assert "# Review 7\n" + "r" * 3000 in talk and "# Review 6" not in talk and "# Review 5" not in talk
+        assert "[result file review-v6.md, posted 1970-01-01]" in talk and len(talk) <= 6200
+    play(scene)
+
+
 # ---------- watched papers: control words in `decide` ----------
 
 def test_deadline_and_stop_watching_are_fixed_rules_where_the_front_end_has_watched_papers():
